@@ -610,6 +610,34 @@ static const SKDType* verify_dag_type(SKDIRModule* module, SKDContext* ctx, SKDL
 	return type;
 }
 
+static SKDBool verify_feature(Suite* suite) {
+	SKDContext* const ctx = &suite->host.context;
+	SKDString names[1] = { SKD_STRING_INIT("a") };
+	SKDIRModule module;
+	SKDIRGlobal global;
+	SKDIRGlobal* globals = &global;
+	skd_ir_module_init(&module, ctx);
+	skd_memory_fill(&global, 0, sizeof global);
+	const SKDType* const u32 = verify_intern(&module, ctx, skd_type_scalar(SKD_SCALAR_KIND_UINT, 32));
+	const SKDType* parts[1] = { verify_sequential(&module, ctx, SKD_TYPE_KIND_ARRAY, u32, 4) };
+	SKDType value = skd_type_compose(SKD_TYPE_KIND_STRUCT, parts, 1);
+	value.as.structure.name = SKD_STRING("F");
+	value.as.structure.names = names;
+	value.as.structure.flags = SKD_STRUCT_FEATURE;
+	global.symbol.name = SKD_STRING("feat");
+	global.symbol.type = verify_intern(&module, ctx, value);
+	global.symbol.file = SKD_IR_FILE_NONE;
+	global.storage = SKD_IR_STORAGE_CONSTANT;
+	module.globals = skd_agg(SKDIRGlobals){ &globals, 1 };
+	suite_clear_diagnostics(suite);
+	const SKDBool ok = global.symbol.type && skd_ir_verify(&module, ctx) == SKD_STATUS_INVALID
+	                && suite_reported(suite, SKD_STRING("its type: is damaged"));
+	module.globals = skd_agg(SKDIRGlobals){ SKD_NULLPTR, 0 };
+	skd_ir_module_fini(&module);
+	return verify_clear_passed(suite, ok)
+	    || suite_fail(suite, "a feature with an array field: wanted 'its type: is damaged'");
+}
+
 static SKDBool verify_dag_refused(Suite* suite, SKDLength depth) {
 	SKDContext* const ctx = &suite->host.context;
 	SKDIRModule module;
@@ -850,7 +878,7 @@ static SKDBool verify_test(Suite* suite) {
 	  && verify_fold(suite, LANES) && verify_fold(suite, SELECT) && verify_fold(suite, LOGIC)
 	  && verify_aliased_record(suite, &modules.modules[0]) && verify_edges(suite, images[0])
 	  && verify_dag_refused(suite, 48) && verify_dag(suite, 29, 0) && verify_dag(suite, 16, 8)
-	  && verify_generic(suite)
+	  && verify_generic(suite) && verify_feature(suite)
 	  && verify_uncloned(suite)
 	  && verify_pick(suite, SKD_OPERATOR_ADD, SKD_STRING(""))
 	  && verify_pick(suite, SKD_OPERATOR_NONE,

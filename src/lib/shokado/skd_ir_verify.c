@@ -1413,6 +1413,18 @@ static SKDBool skd_ir_verify_inputs(const SKDType* type) {
 	return true;
 }
 
+static SKDBool skd_ir_verify_feature(const SKDType* type) {
+	for skd_slice_each(const SKDType* const, part, type->parts) {
+		const SKDTypeKind kind = (*part)->kind;
+		const SKDBool flag = kind == SKD_TYPE_KIND_SCALAR
+		                  && (*part)->as.scalar.kind == SKD_SCALAR_KIND_BOOL;
+		if (!flag && kind != SKD_TYPE_KIND_ENUM && kind != SKD_TYPE_KIND_DOMAIN) {
+			return false;
+		}
+	}
+	return true;
+}
+
 static SKDBool skd_ir_verify_param_type(const SKDType* param) {
 	const SKDLength n = skd_slice_length(param->parts);
 	if (n == 0) {
@@ -1560,7 +1572,8 @@ static SKDBool skd_ir_verify_kind(const SKDType* type) {
 		    && skd_ir_verify_order(type);
 	case SKD_TYPE_KIND_DOMAIN: return n == 1 && skd_ir_verify_domain(type);
 	case SKD_TYPE_KIND_STRUCT:
-		return (!skd_type_is_generic(type) || m != 0) && skd_ir_verify_inputs(type);
+		return (!skd_type_is_generic(type) || m != 0) && skd_ir_verify_inputs(type)
+		    && (!skd_type_is_feature(type) || skd_ir_verify_feature(type));
 	case SKD_TYPE_KIND_REFERENCE:
 		return n == 2 && p[0]->kind != SKD_TYPE_KIND_REFERENCE
 		    && (!skd_type_in(type, SKD_SPACE_IMAGE) || skd_ir_verify_texel(p[0]));
