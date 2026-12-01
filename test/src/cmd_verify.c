@@ -595,6 +595,39 @@ static SKDBool verify_edges(Suite* suite, SKDString bytes) {
 	return ok || suite_fail(suite, "edges: wanted the inlined module to verify");
 }
 
+static const SKDType* verify_dag_type(SKDIRModule* module, SKDContext* ctx, SKDLength depth) {
+	const SKDType* type = verify_intern(module, ctx, skd_type_scalar(SKD_SCALAR_KIND_FLOAT, 32));
+	for (SKDLength i = 0; type && i < depth; i++) {
+		SKDString names[2] = { SKD_STRING_INIT("a"), SKD_STRING_INIT("b") };
+		SKDUint8 name[2] = { (SKDUint8)('A' + i / 26), (SKDUint8)('a' + i % 26) };
+		const SKDType* parts[2] = { type, type };
+		SKDType value = skd_type_compose(SKD_TYPE_KIND_STRUCT, parts, 2);
+		value.as.structure.name = skd_string_make(name, 2);
+		value.as.structure.names = names;
+		value.as.structure.layout = SKD_LAYOUT_STD430;
+		type = verify_intern(module, ctx, value);
+	}
+	return type;
+}
+
+static SKDBool verify_dag_refused(Suite* suite, SKDLength depth) {
+	SKDContext* const ctx = &suite->host.context;
+	SKDIRModule module;
+	SKDIRBuilder b;
+	skd_ir_module_init(&module, ctx);
+	const SKDType* const type = verify_dag_type(&module, ctx, depth);
+	const SKDIRFunction* f = SKD_NULLPTR;
+	if (type) {
+		const SKDType* const param = verify_buffer(&module, ctx, type);
+		f = verify_compute(&b, &module, ctx, param);
+	}
+	const SKDBool ok = f && verify_finish(&b) && skd_ir_verify(&module, ctx) == SKD_STATUS_INVALID
+	                && suite_reported(suite, SKD_STRING("its type: is damaged"));
+	skd_ir_module_fini(&module);
+	return verify_clear_passed(suite, ok)
+	    || suite_fail(suite, "a struct DAG {} deep: wanted 'its type: is damaged'", depth);
+}
+
 static SKDBool verify_dag(Suite* suite, SKDLength depth, SKDUint32 copies) {
 	static const struct {
 		SKDString target;
@@ -616,18 +649,8 @@ static SKDBool verify_dag(Suite* suite, SKDLength depth, SKDUint32 copies) {
 	SKDBufferStream buffer;
 	SKDGenOptions options = skd_gen_default_options();
 	skd_ir_module_init(&module, ctx);
-	const SKDType* type = verify_intern(&module, ctx, skd_type_scalar(SKD_SCALAR_KIND_FLOAT, 32));
+	const SKDType* const type = verify_dag_type(&module, ctx, depth);
 	SKDBool ok = type;
-	for (SKDLength i = 0; ok && i < depth; i++) {
-		SKDString names[2] = { SKD_STRING_INIT("a"), SKD_STRING_INIT("b") };
-		SKDUint8 name[2] = { (SKDUint8)('A' + i / 26), (SKDUint8)('a' + i % 26) };
-		const SKDType* parts[2] = { type, type };
-		SKDType value = skd_type_compose(SKD_TYPE_KIND_STRUCT, parts, 2);
-		value.as.structure.name = skd_string_make(name, 2);
-		value.as.structure.names = names;
-		value.as.structure.layout = SKD_LAYOUT_STD430;
-		ok = (type = verify_intern(&module, ctx, value));
-	}
 	const SKDType* const pointer = verify_reference(&module, ctx, type, SKD_SPACE_STORAGE);
 	const SKDIRFunction* f = SKD_NULLPTR;
 	if (ok) {
@@ -644,13 +667,11 @@ static SKDBool verify_dag(Suite* suite, SKDLength depth, SKDUint32 copies) {
 		};
 		skd_ir_build(&b, SKD_IR_STORE, o, 2, SKD_NULLPTR, 0);
 	}
-	const SKDBool large = ok && type->size > SKD_TYPE_SIZE_LIMIT;
-	ok = f && verify_finish(&b) && (skd_ir_verify(&module, ctx) == SKD_STATUS_OK) != large
-	  && (!large || suite_reported(suite, SKD_STRING("is damaged")));
+	ok = f && verify_finish(&b) && skd_ir_verify(&module, ctx) == SKD_STATUS_OK;
 	SKDStream* const stream = skd_acquire_scratch_stream(ctx, &buffer);
 	options.entry = SKD_STRING("main");
 	SKDLength i = 0;
-	for (SKDLength n = SKD_COUNTOF(TARGETS); ok && !large && i < n; i++) {
+	for (SKDLength n = SKD_COUNTOF(TARGETS); ok && i < n; i++) {
 		const SKDBool refused = copies != 0 && TARGETS[i].limited;
 		suite_clear_diagnostics(suite);
 		options.environment = TARGETS[i].environment;
@@ -828,7 +849,8 @@ static SKDBool verify_test(Suite* suite) {
 	  && verify_deep(suite, SKD_IR_DEPTH, SKD_STRING("the IR image is damaged"))
 	  && verify_fold(suite, LANES) && verify_fold(suite, SELECT) && verify_fold(suite, LOGIC)
 	  && verify_aliased_record(suite, &modules.modules[0]) && verify_edges(suite, images[0])
-	  && verify_dag(suite, 48, 0) && verify_dag(suite, 16, 8) && verify_generic(suite)
+	  && verify_dag_refused(suite, 48) && verify_dag(suite, 29, 0) && verify_dag(suite, 16, 8)
+	  && verify_generic(suite)
 	  && verify_uncloned(suite)
 	  && verify_pick(suite, SKD_OPERATOR_ADD, SKD_STRING(""))
 	  && verify_pick(suite, SKD_OPERATOR_NONE,
