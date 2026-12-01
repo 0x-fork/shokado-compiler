@@ -1219,8 +1219,12 @@ def feature_values():
 		'-o', NULL, error=r"expected a value of 'PassCount' for 'Lighting.Passes' but found 9")
 	expect.fails(skd_llc, '--feature=Lighting.Shadows=true', sbc, '-o', NULL,
 		error=r"'Lighting.Passes' is not given")
+	expect.fails(skd_llc, '--feature=Lighting.Shadowz=true', '--feature=Lighting.Passes=3', sbc,
+		'-o', NULL, error=r"'Lighting' has no field 'Shadowz'")
+	expect.fails(skd_llc, '--feature=Lighting.Passes=3', '--feature=Lighting.Passes=1', sbc,
+		'-o', NULL, error=r"'Lighting.Passes' already supplied a value")
 	expect.fails(skd_llc, '--feature=Shading.Toon=true', sbc, '-o', NULL,
-		error=r"there is no feature 'Shading' to give")
+		error=r"undeclared feature 'Shading'")
 
 
 # Calls of const fns compiled against an older module must be compile errors, never misreads.

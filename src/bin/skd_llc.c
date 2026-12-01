@@ -190,6 +190,15 @@ static const SKDType* feature_type(SKDIRModule* module, SKDContext* ctx, SKDStri
 	return SKD_NULLPTR;
 }
 
+static SKDBool feature_has(const SKDType* type, SKDString name) {
+	for (SKDLength n = skd_slice_length(skd_type_params(type)), i = 0; i < n; i++) {
+		if (skd_string_equal(type->as.structure.names[i], name)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static SKDStatus payload_encode(SKDContext* ctx, SKDArena* scratch, const FeatureFields* fields,
                                 const SKDType* type, SKDIRFeature* feature)
 {
@@ -223,19 +232,33 @@ static SKDStatus payload_encode(SKDContext* ctx, SKDArena* scratch, const Featur
 static SKDStatus features_instantiate(SKDContext* ctx, SKDIRModule* module,
                                       const FeatureFields* fields)
 {
+	const SKDDiagnostic diag = skd_diagnostic_bare(SKD_STATUS_INVALID);
 	SKDArena* const scratch = skd_acquire_scratch(ctx);
 	const SKDEvalOptions eval = skd_eval_default_options();
 	SKDArray(SKDIRFeature, HOST_LIMIT) list;
 	SKDIRFeatures features;
-	SKDStatus status = SKD_STATUS_OK;
+	SKDStatus status = SKD_STATUS_INVALID;
 	skd_array_init(list);
+	for skd_array_each(const FeatureField, field, *fields) {
+		const SKDType* const type = feature_type(module, ctx, field->feature);
+		if (!type) {
+			skd_report(ctx, diag, "undeclared feature '{}'", field->feature);
+			goto cleanup;
+		} else if (!feature_has(type, field->field)) {
+			skd_report(ctx, diag, "'{}' has no field '{}'", field->feature, field->field);
+			goto cleanup;
+		} else if (field_find(fields, field->feature, field->field) != field) {
+			skd_report(ctx, diag, "'{}.{}' already supplied a value", field->feature, field->field);
+			goto cleanup;
+		}
+	}
 	for skd_array_enumerate(i, *fields) {
 		SKDIRFeature feature = { skd_array_load(*fields, i).feature, { SKD_NULLPTR, 0 } };
 		if (feature_repeats(fields, i)) {
 			continue;
 		}
 		const SKDType* const type = feature_type(module, ctx, feature.name);
-		status = type ? payload_encode(ctx, scratch, fields, type, &feature) : status;
+		status = payload_encode(ctx, scratch, fields, type, &feature);
 		if (status != SKD_STATUS_OK) {
 			goto cleanup;
 		}
