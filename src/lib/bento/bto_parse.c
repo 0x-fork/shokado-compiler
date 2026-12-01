@@ -1106,6 +1106,9 @@ static void bto_parse_attribute(BTOParser* parser, BTOASTNode** attr) {
 	if (parser->token.kind == BTO_TOKEN_EXPORT) {
 		bto_parse_fail(parser, "'export' is a keyword, written after the attributes");
 		return;
+	} else if (parser->token.kind == BTO_TOKEN_CONST) {
+		bto_parse_fail(parser, "'const' is a keyword, written as 'const fn'");
+		return;
 	}
 	const SKDLocation loc = parser->token.location;
 	SKDString name = parser->token.text;

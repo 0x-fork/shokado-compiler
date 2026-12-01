@@ -32,6 +32,8 @@ fn old(t: [enum; Side]f32) -> f32 { // error: expected 'array', 'table', 'layer'
 
 [[export]] fn old() {} // error: 'export' is a keyword, written after the attributes
 
+[[const]] fn older() {} // error: 'const' is a keyword, written as 'const fn'
+
 [[stage(.Compute)]] [[workgroup_size(1)]] fn twice() {} // error: attributes go in a single [[...]]
 
 export [[stage(.Compute), workgroup_size(1)]] fn late() {} // error: attributes go before 'export'
