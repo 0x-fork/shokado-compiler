@@ -1553,7 +1553,8 @@ static SKDBool skd_ir_verify_kind(const SKDType* type) {
 	case SKD_TYPE_KIND_TABLE:
 		return n == 2 && (p[0]->kind == SKD_TYPE_KIND_ENUM
 		               || (p[0]->kind == SKD_TYPE_KIND_DOMAIN
-		                && skd_type_domain_count(p[0]) <= 0xffffffffu));
+		                && skd_type_domain_count(p[0]) <= 0xffffffffu))
+		    && skd_type_key_count(p[0]) != 0;
 	case SKD_TYPE_KIND_ENUM:
 		return n == 1 && skd_ir_verify_lanes_of(p[0], SKD_IR_VERIFY_INT, 1)
 		    && skd_ir_verify_order(type);

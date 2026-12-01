@@ -2149,6 +2149,9 @@ static const SKDType* bto_sema_type_of(BTOSema* sema, BTOASTNode* node, SKDBool 
 		        && skd_type_domain_count(parts[0]) > 0xffffffffu)
 		{
 			return bto_sema_error(sema, index, "tables cannot be keyed by open domains");
+		} else if (skd_type_key_count(parts[0]) == 0) {
+			return bto_sema_error(sema, index, "tables cannot be keyed by '{}', which has no values",
+				parts[0]);
 		}
 		return bto_sema_intern(sema, skd_type_compose(SKD_TYPE_KIND_TABLE, parts, 2));
 	} else if (node->kind == BTO_AST_TYPE_IMAGE || node->kind == BTO_AST_TYPE_SAMPLED
