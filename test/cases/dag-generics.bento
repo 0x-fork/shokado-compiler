@@ -33,7 +33,7 @@ struct S25 { a: S24, b: S24 }
 struct S26 { a: S25, b: S25 }
 struct S27 { a: S26, b: S26 }
 struct S28 { a: S27, b: S27 }
-struct S29 { a: S28, b: S28 }
+struct S29 { a: S28, b: S28 } // error: type 'S29' is too large // note: types cannot be larger than 2 GiB
 struct S30 { a: S29, b: S29 }
 struct S31 { a: S30, b: S30 }
 struct S32 { a: S31, b: S31 }

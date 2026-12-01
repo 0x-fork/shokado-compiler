@@ -176,7 +176,7 @@ struct S28 {
 }
 
 [[layout(.Std430)]]
-struct S29 {
+struct S29 { // error: type 'S29' is too large // note: types cannot be larger than 2 GiB
 	a: S28,
 	b: S28,
 }

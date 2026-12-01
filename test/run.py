@@ -631,12 +631,8 @@ def const_casts():
 @test
 def dag_structs():
 	for opt in RAW_AND_OPT:
-		sbc = compile('dag-structs', *opt, name='dag')
-		for target in ('glsl', 'bto'):
-			skd_llc('--target=' + target, '--entry=main', sbc, '-o', work('dag.out'))
-		for target in ('spirv', 'dxil', 'air'):
-			expect.says(skd_llc, '--target=' + target, '--entry=main', sbc, '-o', work('dag.out'),
-				error=r'error: ')
+		expect.fails(bto_c, *opt, '-o', work('dag.sbc'), source('dag-structs'),
+			error=r"type 'S29' is too large")
 
 
 @test

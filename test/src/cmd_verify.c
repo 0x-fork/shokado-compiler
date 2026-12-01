@@ -644,11 +644,13 @@ static SKDBool verify_dag(Suite* suite, SKDLength depth, SKDUint32 copies) {
 		};
 		skd_ir_build(&b, SKD_IR_STORE, o, 2, SKD_NULLPTR, 0);
 	}
-	ok = f && verify_finish(&b) && skd_ir_verify(&module, ctx) == SKD_STATUS_OK;
+	const SKDBool large = ok && type->size > SKD_TYPE_SIZE_LIMIT;
+	ok = f && verify_finish(&b) && (skd_ir_verify(&module, ctx) == SKD_STATUS_OK) != large
+	  && (!large || suite_reported(suite, SKD_STRING("is damaged")));
 	SKDStream* const stream = skd_acquire_scratch_stream(ctx, &buffer);
 	options.entry = SKD_STRING("main");
 	SKDLength i = 0;
-	for (SKDLength n = SKD_COUNTOF(TARGETS); ok && i < n; i++) {
+	for (SKDLength n = SKD_COUNTOF(TARGETS); ok && !large && i < n; i++) {
 		const SKDBool refused = copies != 0 && TARGETS[i].limited;
 		suite_clear_diagnostics(suite);
 		options.environment = TARGETS[i].environment;
