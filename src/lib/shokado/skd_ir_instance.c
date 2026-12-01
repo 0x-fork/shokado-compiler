@@ -93,6 +93,14 @@ static SKDBool skd_ir_instance_substitute(SKDIRInstancer* instancer, const SKDTy
 	if ((*substituted)->depth > SKD_TYPE_DEPTH) {
 		return skd_ir_instance_fail(instancer, at,
 			"an instance nests this type more than {} levels deep", (SKDUint32)SKD_TYPE_DEPTH);
+	} else if ((*substituted)->size > SKD_TYPE_SIZE_LIMIT) {
+		const SKDDiagnostic error = instancer->locate(instancer->udata, at);
+		SKDDiagnostic note = error;
+		note.kind = SKD_DIAGNOSTIC_NOTE;
+		skd_report(instancer->ctx, error, "an instance would make this type too large");
+		skd_report(instancer->ctx, note, "types cannot be larger than {} GiB",
+			(SKDUint32)(SKD_TYPE_SIZE_LIMIT >> 30));
+		return false;
 	}
 	skd_map_insert(instancer->ctx, skd_pointer, &instancer->substituted, type, *substituted);
 	return true;

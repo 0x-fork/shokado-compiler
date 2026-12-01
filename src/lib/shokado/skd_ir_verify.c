@@ -1657,7 +1657,7 @@ static SKDBool skd_ir_verify_laid_out(const SKDType* type) {
 static SKDBool skd_ir_verify_type(SKDIRVerify* verify, const SKDType* type, SKDBool top) {
 	const SKDLength idx = skd_vec_length(verify->types.values);
 	SKDUint32 found = 0;
-	if (!type || type->depth > SKD_TYPE_DEPTH
+	if (!type || type->depth > SKD_TYPE_DEPTH || type->size > SKD_TYPE_SIZE_LIMIT
 	 || (top && (skd_type_is_const_param(type) || skd_ir_verify_is_space(type))))
 	{
 		return false;

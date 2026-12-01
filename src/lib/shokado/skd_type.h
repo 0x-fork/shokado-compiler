@@ -30,6 +30,7 @@ typedef SKDSlice(SKDArg) SKDArgs;
 typedef SKDSlice(const SKDUint64) SKDValues;
 
 #define SKD_TYPE_SPANS 16
+#define SKD_TYPE_SIZE_LIMIT (2ull << 30)
 
 enum SKDSpace {
 #define SKD(name, ...) SKD_SPACE_##name,

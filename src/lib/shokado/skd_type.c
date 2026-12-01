@@ -553,6 +553,7 @@ static SKDUint64 skd_layout_align(const SKDType* type, SKDLayoutRule rule) {
 static void skd_layout_struct(SKDType* type) {
 	SKDStructType* const structure = &type->as.structure;
 	const SKDLayoutRule rule = (SKDLayoutRule)structure->layout;
+	const SKDUint64 over = SKD_TYPE_SIZE_LIMIT + 1;
 	SKDUint64 size = 0;
 	SKDUint64 align = 1;
 	for skd_slice_enumerate(i, type->parts) {
@@ -562,7 +563,8 @@ static void skd_layout_struct(SKDType* type) {
 		if (structure->offsets) {
 			structure->offsets[i] = offset;
 		}
-		size = offset + field->size;
+		// Saturate to 1B > SKD_TYPE_SIZE_LIMIT.
+		size = SKD_MIN(offset + SKD_MIN(field->size, over), over);
 		align = SKD_MAX(align, boundary);
 	}
 	if (rule == SKD_LAYOUT_STD140) {
@@ -590,9 +592,10 @@ static void skd_layout_type(SKDType* type, const SKDType* member, SKDUint64 leng
 		size = member->size * length;
 		align = member->size * (length == 2 ? 2 : 4);
 	} else if (member) {
-		const SKDUint64 stride = SKD_ALIGN(member->size, member->align);
+		const SKDUint64 over = SKD_TYPE_SIZE_LIMIT + 1;
+		const SKDUint64 stride = SKD_ALIGN(SKD_MIN(member->size, over), member->align);
 		const SKDBool padded = stride % 16 != 0 || (member->flags & SKD_TYPE_PADDED);
-		size = stride * length;
+		size = length != 0 && stride > over / length ? over : stride * length;
 		align = member->align;
 		type->flags |= padded ? SKD_TYPE_PADDED : 0;
 	} else if (skd_type_is_handle(type)) {

@@ -154,6 +154,9 @@ fn inferred(i: u32) -> f32 {
 type Keyed = [table; u32]f32; // error: a table is keyed by an enum or a domain, not 'u32'
 enum Nothing {}
 type Unkeyed = [table; Nothing]f32; // error: tables cannot be keyed by 'Nothing', which has no values
+type Huge = [array; 256][array; 1073741824][array; 67108864]u8; // error: type '[array; 1073741824][array; 67108864]u8' is too large // note: types cannot be larger than 2 GiB
+struct Wide { a: [array; 1073741824]u16, b: u8, } // error: type 'Wide' is too large // note: types cannot be larger than 2 GiB
+type Full = [array; 2147483648]u8;
 
 struct Lifted {
 	[[position]] position: f32x4,

@@ -2247,11 +2247,25 @@ static const SKDType* bto_sema_report_depth(BTOSema* sema, const BTOASTNode* nod
 	return bto_sema_error(sema, node, "this type is nested more than {} levels deep", depth);
 }
 
+static const SKDType* bto_sema_report_size(BTOSema* sema, const BTOASTNode* node,
+                                           const SKDType* type)
+{
+	const SKDUint32 gibibytes = (SKDUint32)(SKD_TYPE_SIZE_LIMIT >> 30);
+	bto_sema_report(sema, node->location[0], "type '{}' is too large", type);
+	bto_sema_note(sema, node->location[0], "types cannot be larger than {} GiB", gibibytes);
+	return &BTO_SEMA_POISON;
+}
+
 static const SKDType* bto_sema_type(BTOSema* sema, BTOASTNode* node) {
 	const SKDBool unsized = bto_sema_has(sema, BTO_SEMA_UNSIZED);
 	bto_sema_mark(sema, BTO_SEMA_UNSIZED, false);
 	const SKDType* const type = bto_sema_type_of(sema, node, unsized);
-	return node->resolved = type->depth > SKD_TYPE_DEPTH ? bto_sema_report_depth(sema, node) : type;
+	if (type->depth > SKD_TYPE_DEPTH) {
+		return node->resolved = bto_sema_report_depth(sema, node);
+	} else if (type->size > SKD_TYPE_SIZE_LIMIT) {
+		return node->resolved = bto_sema_report_size(sema, node, type);
+	}
+	return node->resolved = type;
 }
 
 static SKDBool bto_sema_find_name(BTOSema* sema, const SKDType* type, SKDString name,
@@ -2699,6 +2713,8 @@ static const SKDType* bto_sema_struct(BTOSema* sema, BTOASTNode* node) {
 		return structure;
 	} else if (structure->depth > SKD_TYPE_DEPTH) {
 		return bto_sema_report_depth(sema, node);
+	} else if (structure->size > SKD_TYPE_SIZE_LIMIT) {
+		return bto_sema_report_size(sema, node, structure);
 	} else if (!bound && skd_type_is_runtime_sized(structure) && !skd_type_heap(structure)) {
 		const BTOASTNode* const written = bto_ast_expr(skd_slice_load(fields, count - 1))->type;
 		bto_sema_fail(sema, written, "only a heap struct can end in an unsized array");
@@ -6299,6 +6315,8 @@ static const SKDType* bto_sema_expression(BTOSema* sema, BTOASTNode* node, const
 		return node->resolved = bto_sema_check(sema, node, want, have);
 	} else if (have->depth > SKD_TYPE_DEPTH) {
 		return node->resolved = bto_sema_report_depth(sema, node);
+	} else if (have->size > SKD_TYPE_SIZE_LIMIT) {
+		return node->resolved = bto_sema_report_size(sema, node, have);
 	}
 	return have;
 }
