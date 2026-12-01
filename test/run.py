@@ -535,6 +535,11 @@ def algebra_canonical():
 
 
 @test
+def algebra_templates():
+	expect(opt_ir('optalgebra-templates')).has(r'store %r[0-9]*, \$0x1\.6a09e6p0$')
+
+
+@test
 def memory_paths():
 	ir = opt_ir('optmem-paths')
 	for fn, loads, stored in (('apart', 0, '58'), ('dynamic', 2, ''), ('whole', 1, ''),

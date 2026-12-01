@@ -327,21 +327,21 @@ SKDUint8 skd_ir_pass_effect_of(const SKDUint8* effects, const SKDIRInst* inst) {
 }
 
 SKDBool skd_ir_pass_generic(const SKDIRPass* pass, const SKDIRInst* inst) {
-	const SKDIRFunction* const fn = pass->function;
+	const SKDIREditor* const editor = &pass->editor;
 	const SKDIRValue result = skd_ir_result(inst);
 	const SKDIRValues operands = skd_ir_operands(inst);
-	if (!skd_type_is_generic(fn->symbol.type)) {
+	if (!skd_type_is_generic(pass->function->symbol.type)) {
 		return false;
 	}
 	for (SKDUint32 n = skd_ir_pass_results(pass, inst), i = 0; i < n; i++) {
-		if (skd_type_is_generic(skd_slice_addr(fn->values, result + i)->type)) {
+		if (skd_type_is_generic(skd_ir_edit_type(editor, result + i))) {
 			return true;
 		}
 	}
 	for skd_slice_enumerate(i, operands) {
 		const SKDType* const type = skd_ir_is_literal_at(inst, i)
 			? SKD_NULLPTR
-			: skd_slice_addr(fn->values, skd_slice_load(operands, i))->type;
+			: skd_ir_edit_type(editor, skd_slice_load(operands, i));
 		if (type && skd_type_is_generic(type)) {
 			return true;
 		}

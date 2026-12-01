@@ -27,3 +27,10 @@ fn sized(const n: u32) requires n <= 16 {
 		let a: [array; i]f32; // error: 'i' has no value here // note: 'const for' variables have no value until the loop is unrolled
 	}
 }
+
+fn unchecked() {
+	const for { // error: a 'const for' starts with 'let name = value;'
+		const for k in 0..<4 {}
+	}
+	return;
+}

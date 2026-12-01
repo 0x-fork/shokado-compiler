@@ -7690,9 +7690,12 @@ static SKDUint8 bto_sema_flow(const BTOASTNode* node, SKDBool after) {
 			? (chosen ? bto_sema_flow(chosen, after) : 0)
 			: poison;
 	case BTO_AST_CONST_FOR:
+		if (!bto_sema_ok(node->resolved)) {
+			return poison;
+		}
 		any = bto_sema_flow(bto_ast_child(node, 3), after);
 		all = bto_sema_iterates(node) ? any : 0;
-		return (any & BTO_SEMA_BREAKS) | (bto_sema_ok(node->resolved) ? all & BTO_SEMA_ENDS : poison);
+		return (any & BTO_SEMA_BREAKS) | (all & BTO_SEMA_ENDS);
 	case BTO_AST_RETURN: case BTO_AST_KILL: return BTO_SEMA_ENDS;
 	case BTO_AST_BREAK: return cut | BTO_SEMA_BREAKS;
 	case BTO_AST_CONTINUE: return cut;
