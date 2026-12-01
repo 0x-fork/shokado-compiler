@@ -365,8 +365,8 @@ AIR_ENTRIES = entries('''
 	lower-sampling-compare:compare lower-sampling-compare-implicit:paint lower-queries:forms
 	lower-queries:sizes sampling:joined glsl-sampled:resolve ir-indices:layered
 	air-matrices:project air-matrices:shade spirv-bindless:shade spirv-bindless:fetch
-	spirv-bindless:join spirv-bindless:bound sampling:stored context-samples:shade
-	context-samples:fade builtin-outputs:layered builtin-outputs:deeper
+	spirv-bindless:join spirv-bindless:bound spirv-bindless:stamp sampling:stored
+	context-samples:shade context-samples:fade builtin-outputs:layered builtin-outputs:deeper
 	builtin-outputs:shallower
 ''')
 # Entry points using 8-bit buffers, tuples, struct values, references to structs, or math with no

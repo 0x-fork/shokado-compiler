@@ -1516,8 +1516,11 @@ static SKDUint64 skd_air_bitcast(SKDAIR* air, const SKDIRInst* inst) {
 	const SKDUint32 i64 = skd_llvmbc_int(gen, 64);
 	const SKDUint32 words = skd_llvmbc_vector(gen, n_parts, i64);
 	const SKDUint32 lowered = skd_llvmbc_lower(gen, handle);
-	const SKDUint32 texture = skd_air_texture_pointer(air, handle, false);
-	const SKDUint32 pointers[2] = { texture, skd_air_sampler_pointer(air) };
+	SKDUint32 pointers[2] = { 0, 0 };
+	if (n_parts == 2) {
+		pointers[0] = skd_air_texture_pointer(air, handle, false);
+		pointers[1] = skd_air_sampler_pointer(air);
+	}
 	const SKDUint64 value = skd_llvmbc_value(gen, inst, 1);
 	SKDUint64 parts[2];
 	if (from) {

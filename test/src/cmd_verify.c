@@ -638,6 +638,39 @@ static SKDBool verify_feature(Suite* suite) {
 	    || suite_fail(suite, "a feature with an array field: wanted 'its type: is damaged'");
 }
 
+static SKDIRFunction* verify_caller(const SKDIRModule* module) {
+	for skd_slice_each(SKDIRFunction* const, elem, module->templates) {
+		if (skd_slice_length((*elem)->callees) != 0) {
+			return *elem;
+		}
+	}
+	return SKD_NULLPTR;
+}
+
+static SKDBool verify_callee_type(Suite* suite, SuiteModules* modules) {
+	static const SKDString PATH = SKD_STRING_INIT("cases/build-value-generics.bento");
+	static const SKDString MESSAGE =
+		SKD_STRING_INIT("its calls of templates: include one whose type is damaged");
+	SKDContext* const ctx = &suite->host.context;
+	SKDIRModule* built = SKD_NULLPTR;
+	SKDIRModule module;
+	SKDString bytes;
+	SKDBool ok = suite_build(suite, modules, PATH, &built) == SKD_STATUS_OK
+	          && suite_write_image(suite, built, &bytes) == SKD_STATUS_OK;
+	skd_ir_module_init(&module, ctx);
+	ok = ok && bytecode_read_memory(&module, bytes, ctx) == SKD_STATUS_OK;
+	SKDIRFunction* const caller = ok ? verify_caller(&module) : SKD_NULLPTR;
+	if (caller) {
+		skd_slice_addr(caller->callees, 0)->type = SKD_NULLPTR;
+	}
+	suite_clear_diagnostics(suite);
+	ok = caller && skd_ir_verify(&module, ctx) == SKD_STATUS_INVALID
+	  && suite_reported(suite, MESSAGE);
+	skd_ir_module_fini(&module);
+	return verify_clear_passed(suite, ok)
+	    || suite_fail(suite, "a template's callee with no type: wanted '{}'", MESSAGE);
+}
+
 static SKDBool verify_dag_refused(Suite* suite, SKDLength depth) {
 	SKDContext* const ctx = &suite->host.context;
 	SKDIRModule module;
@@ -878,7 +911,7 @@ static SKDBool verify_test(Suite* suite) {
 	  && verify_fold(suite, LANES) && verify_fold(suite, SELECT) && verify_fold(suite, LOGIC)
 	  && verify_aliased_record(suite, &modules.modules[0]) && verify_edges(suite, images[0])
 	  && verify_dag_refused(suite, 48) && verify_dag(suite, 29, 0) && verify_dag(suite, 16, 8)
-	  && verify_generic(suite) && verify_feature(suite)
+	  && verify_generic(suite) && verify_feature(suite) && verify_callee_type(suite, &modules)
 	  && verify_uncloned(suite)
 	  && verify_pick(suite, SKD_OPERATOR_ADD, SKD_STRING(""))
 	  && verify_pick(suite, SKD_OPERATOR_NONE,

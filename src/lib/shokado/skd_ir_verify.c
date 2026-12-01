@@ -1988,6 +1988,11 @@ static void skd_ir_verify_signature(SKDIRVerify* verify, const SKDIRFunction* fn
 			skd_ir_verify_report_at(verify, "values", "include one whose type is damaged,", i);
 		}
 	}
+	for skd_slice_each(const SKDIRCallee, elem, fn->callees) {
+		if (!skd_ir_verify_type(verify, elem->type, true)) {
+			skd_ir_verify_report(verify, "its calls of templates", "include one whose type is damaged");
+		}
+	}
 	if (!skd_ir_verify_function_generics(verify, fn)) {
 		skd_ir_verify_report(verify, "its type",
 			"has generic parameters that are not its own, or is generic and not a primitive");

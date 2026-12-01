@@ -87,3 +87,13 @@ fn join(fs: Join) -> Pixel {
 	fs.joined[fs.index] = sampled;
 	return { read(sampled, i32x2 { 1, 2 }) };
 }
+
+struct Stamp {
+	[[storage(0)]] slots: [array; _]u64,
+}
+
+[[stage(.Compute), workgroup_size(1)]]
+fn stamp(cs: Stamp) {
+	let filter = cs.slots[1] as sampler;
+	cs.slots[0] = filter as u64;
+}
