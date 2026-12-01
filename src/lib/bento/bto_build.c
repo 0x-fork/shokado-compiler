@@ -611,7 +611,8 @@ static SKDBool bto_build_addressed(BTOBuild* build, const BTOASTNode* target) {
 		target = bto_ast_child(target, 0))
 	{
 		const SKDType* const base = bto_ast_child(target, 0)->resolved;
-		if (bto_build_is_texel(target) || bto_build_is_sample(target)) {
+		const SKDBool image = skd_type_nonref(base)->kind == SKD_TYPE_KIND_IMAGE;
+		if ((target->kind == BTO_AST_INDEX && image) || bto_build_is_sample(target)) {
 			return false;
 		}
 		// Swizzles of two or more lanes are stored by rebuilding the vector and storing it whole.

@@ -379,9 +379,9 @@ DXIL_IMAGE_ENTRIES = entries('''
 	glsl-sampled:resolve glsl-sampled:single glsl-sampled:copy glsl-sampled:fetch
 	spirv-texture:paint spirv-texture:copy spirv-bindless:shade spirv-bindless:fetch
 	spirv-bindless:join bindless-heap:direct bindless-mixed:mixed bindless-whole:paint
-	sampling:paint sampling:level sampling:stored sampling:joined sampling:heaped
-	lower-queries:forms ir-indices:shade ir-indices:inlined ir-indices:fill ir-indices:layered
-	ir-indices:samples ir-indices:inferred
+	bindless-layered:layered sampling:paint sampling:level sampling:stored sampling:joined
+	sampling:heaped lower-queries:forms ir-indices:shade ir-indices:inlined ir-indices:fill
+	ir-indices:layered ir-indices:samples ir-indices:inferred
 ''')
 LINKED_ENTRIES = entries('''
 	lower-integers:integers lower-reals:reals lower-narrow:narrow lower-bytes:narrow
@@ -992,7 +992,7 @@ def demote():
 # descriptor heaps in Vulkan. Otherwise the descriptor arrays are indexed. Metal has no heaps yet.
 @test
 def heaps():
-	for case in ('bindless-heap', 'bindless-mixed', 'bindless-whole'):
+	for case in ('bindless-heap', 'bindless-mixed', 'bindless-whole', 'bindless-layered'):
 		sbcs = {'raw': compile(case, name='raw'), 'opt': compile(case, '--opt', name='opt')}
 		for raw, sbc in sbcs.items():
 			for env in VULKAN_ENVIRONMENTS:
