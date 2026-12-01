@@ -116,6 +116,14 @@
 // limit is necessary to keep the output variables in a fixed array.
 #define SKD_SPIRV_OUTPUT_LIMIT 16
 
+// VM
+
+// Largest live stack, in bytes, copied at loop back-edges to find loops that can never end, where
+// the stack and back-edge repeat with nothing stored outside the stack in between. Loops with
+// larger stacks are stopped only by the step limit. This limit is necessary to bound the copy, as
+// it is made into a fixed buffer.
+#define SKD_VM_SNAPSHOT 4096
+
 // Formatting
 
 // Maximum padding width in a format such as '{:>8}'. Wider is a malformed format. This limit is

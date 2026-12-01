@@ -26,11 +26,12 @@
 //            at points decided by a hash of the input
 //
 // Since libFuzzer ignores arguments starting with --, the stage is given on the command line next
-// to the libFuzzer flags. A separate memory budget is given to the library. Large requests fail as
-// they would for any caller rather than tripping the limit of libFuzzer. Every byte allocated for
-// an input must be freed by the end of it.
+// to the libFuzzer flags. A separate memory budget and a lower step limit are given to the library.
+// Large requests fail as they would for any caller rather than tripping the limit of libFuzzer.
+// Every byte allocated for an input must be freed by the end of it.
 
 #define FUZZ_BUDGET ((SKDLength)256 << 20)
+#define FUZZ_STEPS (1u << 16)
 
 static SKDLength allocated;
 static SKDBool failing;
@@ -175,7 +176,9 @@ static void sema(SKDString source) {
 	bto_parse_init(&parser, &ast);
 	bto_parse(&parser, SKD_STRING("fuzz"), source, &context);
 	if (ast.root) {
-		bto_sema(&ast, skd_agg(SKDIRModules){ SKD_NULLPTR, 0 }, &module, SKD_NULLPTR, &context);
+		BTOSemaOptions options = bto_sema_default_options();
+		options.eval.steps = FUZZ_STEPS;
+		bto_sema(&ast, skd_agg(SKDIRModules){ SKD_NULLPTR, 0 }, &module, &options, &context);
 	}
 	skd_ir_module_fini(&module);
 	bto_ast_fini(&ast);
@@ -250,7 +253,7 @@ static void call(SKDVMLoader* loader, const SKDIRFunction* fn, SKDUint32 entry) 
 	}
 	SKDConst result = { type, { outs, leaves(type) } };
 	if (skd_ir_body(fn) && values && count <= SKD_COUNTOF(zeros)) {
-		skd_vm_loader_call(loader, entry, fn->symbol.type, args, &result, 1u << 16, SKD_LOCATION_NONE);
+		skd_vm_loader_call(loader, entry, fn->symbol.type, args, &result, FUZZ_STEPS, SKD_LOCATION_NONE);
 	}
 }
 
@@ -317,7 +320,8 @@ static void trusted(SKDIRModule* module) {
 	generate(module, &stream);
 	// Verified modules linked alone must still pass the verifier.
 	skd_ir_module_init(&output, &context);
-	const SKDEvalOptions eval = skd_eval_default_options();
+	SKDEvalOptions eval = skd_eval_default_options();
+	eval.steps = FUZZ_STEPS;
 	if (skd_link(&output, given, 1, &eval, &context) == SKD_STATUS_OK) {
 		verify(&output, "the linker");
 	}

@@ -155,7 +155,7 @@ static SKDStatus skd_eval_load(SKDEval* evaluator, const SKDIRModule* module, SK
 #undef SKD_EVAL_SCRATCH
 
 SKDEvalOptions skd_eval_default_options(void) {
-	return skd_agg(SKDEvalOptions){ 1ull << 28, 64ull << 20, true };
+	return skd_agg(SKDEvalOptions){ 1ull << 24, 64ull << 20, true };
 }
 
 void skd_eval_init(SKDEval* evaluator, const SKDEvalOptions* options, SKDIRLocate locate,

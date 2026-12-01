@@ -624,6 +624,11 @@ static void skd_vm_initialize(SKDVM* vm, const SKDUint8* at, SKDUint32 size) {
 	skd_bitset_mark_range(&vm->initialized, skd_vm_address(vm, at), size);
 }
 
+static SKDUint8* skd_vm_stored(SKDVM* vm, SKDUint8* at) {
+	vm->escaped |= skd_vm_address(vm, at) < vm->stack_limit;
+	return at;
+}
+
 static void skd_vm_uninitialize(SKDVM* vm, const SKDUint8* at, SKDUint32 size) {
 	skd_bitset_clear_range(&vm->initialized, skd_vm_address(vm, at), size);
 }
@@ -751,9 +756,33 @@ SKD_VM_HANDLER(jump) {
 	SKD_VM_GOTO(ip + (SKDSint32)ip[1], fp);
 }
 
+static SKDBool skd_vm_repeats(SKDVM* vm, const SKDUint32* ip) {
+	SKDVMSnapshot* const snapshot = &vm->snapshot;
+	const SKDUint64 at = (SKDUint64)(ip - SKD_VM_TEXT);
+	const SKDUint64 sp = skd_vm_address(vm, vm->sp);
+	const SKDUint64 size = skd_slice_length(vm->memory) - sp;
+	if (snapshot->ip == at && snapshot->sp == sp && !vm->escaped
+	 && skd_memory_compare(snapshot->stack, vm->sp, size) == 0)
+	{
+		return true;
+	} else if (snapshot->left != 0) {
+		snapshot->left--;
+		return false;
+	}
+	snapshot->left = snapshot->power;
+	snapshot->power = snapshot->power * 2 + 1;
+	snapshot->ip = size <= SKD_VM_SNAPSHOT ? at : 0;
+	snapshot->sp = sp;
+	vm->escaped = false;
+	skd_memory_copy(snapshot->stack, vm->sp, SKD_MIN(size, SKD_VM_SNAPSHOT));
+	return false;
+}
+
 SKD_VM_HANDLER(jump_back) {
 	if (vm->steps == 0) {
 		return skd_vm_abort(vm, ip, fp, SKD_VM_FAULT(STEPS));
+	} else if (skd_vm_repeats(vm, ip)) {
+		return skd_vm_abort(vm, ip, fp, SKD_VM_FAULT(ENDLESS));
 	}
 	vm->steps--;
 	SKD_VM_GOTO(ip + (SKDSint32)ip[1], fp);
@@ -840,10 +869,10 @@ SKD_VM_NOP(defined, 3, skd_vm_initialize(vm, SKD_VM_AT(1), ip[2]);)
 	SKD_VM_COPY(extract_##w, T, w, SKD_VM_AT(1), SKD_VM_AT(2) + vm->index, 1, 3) \
 	SKD_VM_COPY(insert_##w, T, w, SKD_VM_AT(1) + vm->index, SKD_VM_AT(2), 1, 3) \
 	SKD_VM_COPY(load_##w, T, w, SKD_VM_AT(1), SKD_VM_DEREF(2), 1, 4) \
-	SKD_VM_COPY(store_##w, T, w, SKD_VM_DEREF(1), SKD_VM_AT(2), 1, 4) \
+	SKD_VM_COPY(store_##w, T, w, skd_vm_stored(vm, SKD_VM_DEREF(1)), SKD_VM_AT(2), 1, 4) \
 	SKD_VM_COPY(move_block_##w, T, w, SKD_VM_AT(1), SKD_VM_AT(2), ip[3], 4) \
 	SKD_VM_COPY(load_block_##w, T, w, SKD_VM_AT(1), SKD_VM_DEREF(2), ip[4], 5) \
-	SKD_VM_COPY(store_block_##w, T, w, SKD_VM_DEREF(1), SKD_VM_AT(2), ip[4], 5)
+	SKD_VM_COPY(store_block_##w, T, w, skd_vm_stored(vm, SKD_VM_DEREF(1)), SKD_VM_AT(2), ip[4], 5)
 
 #define SKD_VM_SPLAT(w, T, N) \
 	SKD_VM_HANDLER(splat_##w##_##N) { \
@@ -972,6 +1001,7 @@ SKDStatus skd_vm_run(SKDVM* vm, SKDUint64 entry) {
 	const SKDUint32* ip = SKD_VM_TEXT + entry / 4;
 	vm->faults = 0;
 	vm->frames = 0;
+	vm->snapshot.ip = vm->snapshot.power = vm->snapshot.left = 0;
 #ifdef SKD_VM_MUSTTAIL
 	return SKD_VM_DISPATCH[*ip](vm, ip, vm->fp);
 #else

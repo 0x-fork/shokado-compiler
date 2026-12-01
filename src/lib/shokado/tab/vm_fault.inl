@@ -14,8 +14,9 @@ SKD(INDEX,       "out of range index")
 SKD(UNINIT,      "uninitialized read")
 SKD(NNAN,        "unexpected NaN")
 SKD(NINF,        "unexpected inf")
-SKD(STEPS,       "instruction limit reached")
+SKD(STEPS,       "step limit reached")
 SKD(ILLEGAL,     "illegal instruction")
 SKD(STACK,       "stack overflow")
+SKD(ENDLESS,     "endless loop")
 
 #undef SKD

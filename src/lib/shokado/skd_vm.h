@@ -9,9 +9,10 @@ SKD_EXTERN_C_BEGIN
 #define SKD_VM_TRACE 32
 #define SKD_VM_TYPES 6
 
-typedef SKDUint32           SKDVMFaults;
-typedef struct SKDVM        SKDVM;
-typedef struct SKDVMHeader  SKDVMHeader;
+typedef SKDUint32            SKDVMFaults;
+typedef struct SKDVM         SKDVM;
+typedef struct SKDVMSnapshot SKDVMSnapshot;
+typedef struct SKDVMHeader   SKDVMHeader;
 
 enum SKDVMFault {
 #define SKD(name, text) SKD_VM_FAULT_##name,
@@ -39,20 +40,30 @@ enum SKDVMOpcode {
 	SKD_VM_OP_COUNT
 };
 
+struct SKDVMSnapshot {
+	SKDUint64 ip;
+	SKDUint64 sp;
+	SKDUint64 power;
+	SKDUint64 left;
+	SKDUint8  stack[SKD_VM_SNAPSHOT];
+};
+
 struct SKDVM {
-	SKDBytes    memory;
-	SKDBitset   initialized;
-	const void* table;
-	SKDUint8*   sp;
-	SKDUint8*   fp;
-	SKDUint64   lr;
-	SKDUint64   index;
-	SKDUint64   steps;
-	SKDUint64   stack_limit;
-	SKDUint32   faults;
-	SKDUint32   frames;
-	SKDUint32   trace[SKD_VM_TRACE];
-	SKDStatus   status;
+	SKDBytes      memory;
+	SKDBitset     initialized;
+	const void*   table;
+	SKDUint8*     sp;
+	SKDUint8*     fp;
+	SKDUint64     lr;
+	SKDUint64     index;
+	SKDUint64     steps;
+	SKDUint64     stack_limit;
+	SKDUint32     faults;
+	SKDUint32     frames;
+	SKDUint32     trace[SKD_VM_TRACE];
+	SKDStatus     status;
+	SKDBool       escaped;
+	SKDVMSnapshot snapshot;
 };
 
 struct SKDVMHeader {
