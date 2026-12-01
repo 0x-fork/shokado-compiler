@@ -27,3 +27,9 @@ fn use() -> f32 {
 	let b = skips([array; 6]f32 { 0, 0, 0, 0, 0, 0 }); // error: 'skips' requires 'N' in 1..=2, 4, 8.., not 6
 	return picky(f32x4 { 1, 2, 3, 4 }) + skips([array; 4]f32 { 0, 0, 0, 0 });
 }
+
+struct Scene { scale: f32, }
+
+fn framed[T: Numeric](x: T, v: [vector; const N]f32) -> T with (s: Scene) requires N >= 3 {
+	return x;
+}
