@@ -152,6 +152,8 @@ fn inferred(i: u32) -> f32 {
 }
 
 type Keyed = [table; u32]f32; // error: a table is keyed by an enum or a domain, not 'u32'
+enum Nothing {}
+type Unkeyed = [table; Nothing]f32; // error: tables cannot be keyed by 'Nothing', which has no values
 
 struct Lifted {
 	[[position]] position: f32x4,
