@@ -636,6 +636,21 @@ def dag_structs():
 
 
 @test
+def parameter_limit():
+	contexts = 'struct C0 { a: u32 }\nstruct C1 { b: u32 }\n'
+	for n in (251, 252):
+		names = ', '.join('p%d: u32' % i for i in range(n))
+		types = ', '.join(['u32'] * n)
+		for decl in ('fn g(%s) with (c0: C0, c1: C1) {}' % names, 'type G = fn(%s) with (C0, C1);' % types):
+			text = (contexts + decl + '\n').encode()
+			if n == 251:
+				bto_c('-o', NULL, '-', stdin=text)
+			else:
+				expect.fails(bto_c, '-o', NULL, '-', stdin=text,
+					error='functions can have at most 253 parameters')
+
+
+@test
 def compared_texels():
 	sbc = compile('gen-compared-texels', name='texels')
 	for target in (['--target=glsl'], ['--target=spirv', '--env=opengl4.5']):

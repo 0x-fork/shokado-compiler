@@ -644,6 +644,7 @@ static BTOASTNode* bto_parse_signature(BTOParser* parser, BTOASTKind kind, SKDLo
                                        SKDLength spare);
 static void bto_parse_with_type(BTOParser* parser, BTOASTNode** param);
 static BTOASTNode* bto_parse_with(BTOParser* parser, BTOParseRule rule);
+static void bto_parse_check_params(BTOParser* parser, const BTOASTNode* node, SKDLength count);
 
 static void bto_parse_type_rule(BTOParser* parser, BTOASTNode** type) {
 	const SKDLocation loc = parser->token.location;
@@ -667,7 +668,10 @@ static void bto_parse_type_rule(BTOParser* parser, BTOASTNode** type) {
 		bto_parse_expect(parser, BTO_TOKEN_FN);
 		*type = bto_parse_signature(parser, BTO_AST_TYPE_FUNCTION, loc, 1);
 		(*type)->op = constant ? BTO_TOKEN_CONST : 0;
-		bto_parse_append(*type, bto_parse_with(parser, bto_parse_with_type));
+		BTOASTNode* const with = bto_parse_with(parser, bto_parse_with_type);
+		const SKDLength n_contexts = with ? with->count : 0;
+		bto_parse_check_params(parser, *type, (*type)->count + n_contexts);
+		bto_parse_append(*type, with);
 		return;
 	} else if (!bto_parse_accept(parser, BTO_TOKEN_LBRACKET)) {
 		bto_parse_poison(parser, "a type", type);
@@ -807,7 +811,7 @@ static BTOASTNode* bto_parse_instance(BTOParser* parser, BTOASTNode* callee, SKD
 	BTOASTNode* const node =
 		bto_parse_list(parser, callee, BTO_TOKEN_RPAREN, rule, true, 0, BTO_AST_INSTANCE, loc);
 	const SKDLength n_args = node->count - 1;
-	bto_parse_check_most(parser, node, n_args, SKD_IR_PARAMS, "a function has at most {} parameters");
+	bto_parse_check_params(parser, node, n_args);
 	return node;
 }
 
@@ -1534,8 +1538,6 @@ static BTOASTNode* bto_parse_signature(BTOParser* parser, BTOASTKind kind, SKDLo
 	BTOASTNode* const node =
 		bto_parse_list(parser, SKD_NULLPTR, BTO_TOKEN_RPAREN, bto_parse_param, true, spare, kind, loc);
 	BTOASTNode** const result = &bto_ast_expr(node)->type;
-	const SKDLength count = node->count;
-	bto_parse_check_most(parser, node, count, SKD_IR_PARAMS, "a function has at most {} parameters");
 	if (!bto_parse_accept(parser, BTO_TOKEN_ARROW)) {
 		return node;
 	} else if (parser->token.kind != BTO_TOKEN_LPAREN) {
@@ -1594,6 +1596,11 @@ static BTOASTNode* bto_parse_with(BTOParser* parser, BTOParseRule rule) {
 		bto_parse_group(parser, BTO_TOKEN_LPAREN, BTO_TOKEN_RPAREN, rule, BTO_AST_WITH, at);
 	bto_parse_end(parser, with);
 	return with;
+}
+
+static void bto_parse_check_params(BTOParser* parser, const BTOASTNode* node, SKDLength count) {
+	const SKDLength most = SKD_IR_PARAMS;
+	bto_parse_check_most(parser, node, count, most, "functions can have at most {} parameters");
 }
 
 static BTOASTNode* bto_parse_requires(BTOParser* parser) {
@@ -1780,6 +1787,8 @@ static void bto_parse_function(BTOParser* parser, BTOASTNode** fn) {
 	}
 	(*fn)->op = skd_slice_length(params) != 0 && (*first)->op == BTO_TOKEN_SELF ? BTO_TOKEN_DOT : 0;
 	with = bto_parse_with(parser, bto_parse_with_param);
+	const SKDLength n_contexts = with ? with->count : 0;
+	bto_parse_check_params(parser, *fn, skd_slice_length(params) + n_contexts);
 	BTOASTNode* const requirement = bto_parse_requires(parser);
 	if (parser->token.kind != BTO_TOKEN_SEMI) {
 		bto_parse_block(parser, &body);
