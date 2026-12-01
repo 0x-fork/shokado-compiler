@@ -235,8 +235,9 @@ static SKDLength leaves(const SKDType* type) {
 }
 
 static void call(SKDVMLoader* loader, const SKDIRFunction* fn, SKDUint32 entry) {
-	const SKDTypes params = skd_type_params(fn->symbol.type);
-	const SKDType* const type = skd_type_result(fn->symbol.type);
+	const SKDType* const signature = fn->symbol.type;
+	const SKDTypes params = skd_type_params(signature);
+	const SKDType* const type = skd_type_result(signature);
 	const SKDBool tuple = type->kind == SKD_TYPE_KIND_TUPLE;
 	SKDUint64 outs[SKD_COUNTOF(zeros)];
 	SKDConst args[SKD_IR_LIMIT];
@@ -253,7 +254,7 @@ static void call(SKDVMLoader* loader, const SKDIRFunction* fn, SKDUint32 entry) 
 	}
 	SKDConst result = { type, { outs, leaves(type) } };
 	if (skd_ir_body(fn) && values && count <= SKD_COUNTOF(zeros)) {
-		skd_vm_loader_call(loader, entry, fn->symbol.type, args, &result, FUZZ_STEPS, SKD_LOCATION_NONE);
+		skd_vm_loader_call(loader, entry, signature, args, &result, FUZZ_STEPS, SKD_LOCATION_NONE);
 	}
 }
 

@@ -178,10 +178,10 @@ SKDBool host_parse_math(SKDString list, SKDUint32* flags) {
 		while (i < SKD_IR_FAST_COUNT && !skd_string_equal(skd_ir_fast_name((SKDIRFastBit)i), name)) {
 			i++;
 		}
-		if (i == SKD_IR_FAST_COUNT) {
+		if (i == SKD_IR_FAST_COUNT && !skd_string_equal(name, SKD_STRING("all"))) {
 			return false;
 		}
-		*flags |= 1u << i;
+		*flags |= i == SKD_IR_FAST_COUNT ? (1u << i) - 1 : 1u << i;
 		list = skd_string_drop(list, length + 1);
 	}
 	return true;

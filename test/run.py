@@ -540,6 +540,15 @@ def algebra_templates():
 
 
 @test
+def algebra_contract():
+	ir = expect(opt_ir('optalgebra-contract'))
+	ir.count(r' = fma ', 2)
+	ir.count(r' = fneg ', 2)
+	ir.lacks(r' = fsub ')
+	ir.has(r' = fmul %r[0-9]*, \$-2\.0$')
+
+
+@test
 def memory_paths():
 	ir = opt_ir('optmem-paths')
 	for fn, loads, stored in (('apart', 0, '58'), ('dynamic', 2, ''), ('whole', 1, ''),

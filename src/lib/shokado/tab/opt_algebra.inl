@@ -137,6 +137,7 @@ SKD(OP(FSUB, F(0.0), A),                                               OP(FNEG, 
 SKD(OP(FSUB, A, A),                                                    F(0.0), NONANS | NOINFS)
 SKD(OP(FMUL, A, F(1.0)),                                               A, 0)
 SKD(OP(FMUL, A, F(-1.0)),                                              OP(FNEG, A), 0)
+SKD(OP(FNEG, IF(ONCE, FMUL, A, IS(CONSTANT, 1))),                      OP(FMUL, A, OP(FNEG, B)), 0)
 SKD(OP(FMUL, A, F(0.0)),                                               F(0.0), NONANS | NOINFS | NOSIGNEDZERO)
 SKD(OP(FDIV, A, F(1.0)),                                               A, 0)
 SKD(OP(FDIV, A, F(-1.0)),                                              OP(FNEG, A), 0)
@@ -208,6 +209,8 @@ SKD(OP(ISFINITE, A),                                                   I(1), NON
 SKD(OP(ISFINITE, A),                                                   OP(LNOT, OP(ISINF, A)), NONANS)
 SKD(OP(ISFINITE, A),                                                   OP(LNOT, OP(ISNAN, A)), NOINFS)
 SKD(OP(FADD, IF(ONCE, FMUL, IS(SAME, 0), IS(SAME, 1)), IS(SAME, 2)),   OP(FMA, A, B, C), CONTRACT)
+SKD(OP(FSUB, IF(ONCE, FMUL, IS(SAME, 0), IS(SAME, 1)), IS(SAME, 2)),   OP(FMA, A, B, OP(FNEG, C)), CONTRACT)
+SKD(OP(FSUB, IS(SAME, 2), IF(ONCE, FMUL, IS(SAME, 0), IS(SAME, 1))),   OP(FMA, OP(FNEG, A), B, C), CONTRACT)
 SKD(OP(SIMDSHUFFLE, A, IS(CONSTANT, 1)),                               OP(SIMDBROADCAST, A, B), 0)
 
 #undef IF
