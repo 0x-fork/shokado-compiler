@@ -127,6 +127,13 @@ fn never(v: [vector; const N]f32) -> f32 {
 	return v.y;
 }
 
+fn unchecked(v: [vector; const N]f32) -> f32 {
+	const if N > 4 { // error: no instance takes this arm
+		const for x in v {}
+	}
+	return v.y;
+}
+
 fn narrowed(v: [vector; const N]f32) -> f32 {
 	const if N == 2 {
 		return v.z; // error: 'z' is out of range when 'N' is 2

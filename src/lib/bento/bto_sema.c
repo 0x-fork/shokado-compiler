@@ -7346,6 +7346,7 @@ static void bto_sema_arm(BTOSema* sema, BTOASTNode* condition, SKDBool negate, B
 	}
 	if (empty) {
 		bto_sema_fail(sema, negate ? arm : condition, "no instance takes this arm");
+		arm->resolved = &BTO_SEMA_POISON;
 	} else if (arm->kind == BTO_AST_CONST_IF) {
 		bto_sema_const_if(sema, arm);
 	} else {
@@ -7701,6 +7702,9 @@ static SKDUint8 bto_sema_flow(const BTOASTNode* node, SKDBool after) {
 	case BTO_AST_CONTINUE: return cut;
 	case BTO_AST_POISON: return poison;
 	case BTO_AST_BLOCK:
+		if (!bto_sema_ok(node->resolved)) {
+			return poison;
+		}
 		for (SKDLength n = node->count, i = 0; i < n; i++) {
 			any |= bto_sema_flow(bto_ast_child(node, i), after);
 		}
