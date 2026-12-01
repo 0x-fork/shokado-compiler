@@ -47,8 +47,8 @@ static void skd_vm_loader_ready(SKDVMLoader* loader) {
 		skd_bitset_init(ctx, &initialized, allocator, loader->memory);
 	}
 	skd_vm_init(&loader->vm, skd_agg(SKDBytes){ memory, loader->memory }, initialized, 0);
-	text[0] = SKD_VM_OP_CALL;
-	text[2] = SKD_VM_OP_HALT;
+	text[0] = SKD_VM_OP_CALL * 2;
+	text[2] = SKD_VM_OP_HALT * 2;
 	skd_vec_new(ctx, loader->line_starts, allocator, 256);
 	skd_vec_new(ctx, loader->line_locations, allocator, 256);
 }

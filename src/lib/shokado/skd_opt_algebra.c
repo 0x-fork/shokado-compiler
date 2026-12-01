@@ -469,15 +469,15 @@ enum SKDRuleTest {
 
 struct SKDRuleNode {
 	SKDUint8   kind;
-	SKDUint16  code; // opcode of an op, or index of a variable
 	SKDUint8   test; // extra test for the matched value
-	SKDUint64  bits; // an integer literal, normalized to the type
+	SKDUint16  code; // opcode of an op, or index of a variable
 	SKDFloat32 real;
+	SKDUint64  bits; // an integer literal, normalized to the type
 };
 
 // Maximum number of nodes in the search or replace pattern of one algebra rule, and of variables it
 // binds.
-#define SKD_RULE_NODES  16
+#define SKD_RULE_NODES  13
 #define SKD_RULE_VALUES 4
 
 struct SKDRule {

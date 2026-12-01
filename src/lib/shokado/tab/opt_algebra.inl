@@ -4,17 +4,17 @@
 #endif
 
 #define IF(test, name, ...) \
-	{ SKD_RULE_OP, SKD_IR_##name, SKD_RULE_TEST_##test, 0, 0.0 }, __VA_ARGS__, \
-	{ SKD_RULE_END, 0, SKD_RULE_TEST_NONE, 0, 0.0 }
+	{ SKD_RULE_OP, SKD_RULE_TEST_##test, SKD_IR_##name, 0.0, 0 }, __VA_ARGS__, \
+	{ SKD_RULE_END, SKD_RULE_TEST_NONE, 0, 0.0, 0 }
 #define OP(name, ...) IF(NONE, name, __VA_ARGS__)
-#define LET(var, ...) { SKD_RULE_LET, (var), SKD_RULE_TEST_NONE, 0, 0.0 }, __VA_ARGS__
-#define IS(test, var) { SKD_RULE_VAR, (var), SKD_RULE_TEST_##test, 0, 0.0 }
+#define LET(var, ...) { SKD_RULE_LET, SKD_RULE_TEST_NONE, (var), 0.0, 0 }, __VA_ARGS__
+#define IS(test, var) { SKD_RULE_VAR, SKD_RULE_TEST_##test, (var), 0.0, 0 }
 #define A IS(NONE, 0)
 #define B IS(NONE, 1)
 #define C IS(NONE, 2)
 #define D IS(NONE, 3)
-#define I(bits) { SKD_RULE_INT, 0, SKD_RULE_TEST_NONE, (SKDUint64)(bits), 0.0 }
-#define F(real) { SKD_RULE_REAL, 0, SKD_RULE_TEST_NONE, 0, (real) }
+#define I(bits) { SKD_RULE_INT, SKD_RULE_TEST_NONE, 0, 0.0, (SKDUint64)(bits) }
+#define F(real) { SKD_RULE_REAL, SKD_RULE_TEST_NONE, 0, (real), 0 }
 #define B2F(a) IF(B2F, SELECT, a, F(1.0), F(0.0))
 #define INEXACT      SKD_IR_FAST_ALLOWREASSOC
 #define CONTRACT     SKD_IR_FAST_ALLOWCONTRACT

@@ -122,7 +122,7 @@ static SKDUint32 skd_vm_begin(SKDVMBuilder* b, SKDUint32 op) {
 		skd_vec_push(ctx, b->lines, b->base + at);
 		skd_vec_push(ctx, b->locations, b->location);
 	}
-	skd_vm_word(b, op + (b->unchecked ? SKD_VM_OP_COUNT : 0));
+	skd_vm_word(b, op * 2 + b->unchecked);
 	return at;
 }
 

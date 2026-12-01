@@ -51,7 +51,6 @@ struct SKDVMSnapshot {
 struct SKDVM {
 	SKDBytes      memory;
 	SKDBitset     initialized;
-	const void*   table;
 	SKDUint8*     sp;
 	SKDUint8*     fp;
 	SKDUint64     lr;
@@ -60,6 +59,7 @@ struct SKDVM {
 	SKDUint64     stack_limit;
 	SKDUint32     faults;
 	SKDUint32     frames;
+	SKDUint32     unchecked;
 	SKDUint32     trace[SKD_VM_TRACE];
 	SKDStatus     status;
 	SKDBool       escaped;
