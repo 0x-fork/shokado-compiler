@@ -137,10 +137,14 @@ fn roots() -> f32 {
 		+ sqrt(f32x2 { 9.0, 2.25 }).y;
 }
 
+fn pinch(x: f32, low: f32, high: f32) -> f32 {
+	return clamp(x, low, high);
+}
+
 fn bounds() -> f32 {
 	let i = clamp(i32x2 { -4, 9 }, i32x2 { 0, 0 }, i32x2 { 5, 5 });
 	let u = clamp(7 as u32, 2 as u32, 4 as u32);
-	return clamp(5.0, 0.0, 3.0) + clamp(2.0, 3.0, 1.0) + (i.x + i.y) as f32
+	return clamp(5.0, 0.0, 3.0) + pinch(2.0, 3.0, 1.0) + (i.x + i.y) as f32
 		+ u as f32;
 }
 

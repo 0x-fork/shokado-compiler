@@ -273,6 +273,7 @@ SKD_API const SKDUint64* bto_ast_part_values(const BTOASTNode* item, SKDLength p
 SKD_API SKDBool bto_ast_find_arg_value(const BTOASTNode* list, SKDLength first, SKDLength index,
                                        const BTOASTNode** from, SKDUint64* value);
 SKD_API SKDUint8 bto_ast_stage(const BTOASTNode* fn);
+SKD_API SKDUint8 bto_ast_math(const BTOASTNode* node, SKDUint8 otherwise);
 SKD_API BTOASTNode* bto_ast_body(const BTOASTNode* fn);
 SKD_API BTOASTNode* bto_ast_with(const BTOASTNode* fn);
 SKD_API BTOASTNode* bto_ast_requires(const BTOASTNode* fn);

@@ -281,6 +281,7 @@ struct BTOSemaBody {
 	SKDLength         breaks;
 	SKDLength         leaves;
 	SKDUint8          scope;
+	SKDUint8          fast;
 	SKDUint32         flags;
 };
 
@@ -428,6 +429,24 @@ static void bto_sema_mark(BTOSema* sema, SKDUint32 flag, SKDBool on) {
 
 static SKDBool bto_sema_is_const_fn(const SKDType* callee) {
 	return callee->kind == SKD_TYPE_KIND_SIGNATURE && callee->as.signature.constant;
+}
+
+static SKDIREval bto_sema_eval(const BTOSema* sema) {
+	SKDIREval eval = { SKD_NULLPTR, SKD_NULLPTR, sema->body.fast, 0 };
+	if (sema->portable) {
+		eval.flags = SKD_IR_EVAL_PORTABLE;
+	}
+	return eval;
+}
+
+static SKDIROpcode bto_sema_folding_opcode(const BTOASTNode* call) {
+	const BTOASTNode* const fn = bto_ast_expr(call)->target;
+	const SKDUint32 opcode = fn ? bto_ast_opcode(fn) : 0;
+	return skd_ir_evaluates(opcode) ? (SKDIROpcode)opcode : SKD_IR_NOP;
+}
+
+static SKDBool bto_sema_calls_constant(const BTOASTNode* call) {
+	return bto_sema_is_const_fn(bto_ast_child(call, 0)->resolved) || bto_sema_folding_opcode(call);
 }
 
 // Return poison when either result is poison, or the second when both are good.
@@ -1618,9 +1637,7 @@ static SKDBool bto_sema_compute_constant(BTOSema* sema, const BTOASTNode* node, 
 	case BTO_AST_CALL: case BTO_AST_FIELD_EXPR: case BTO_AST_UNARY: case BTO_AST_CAST:
 	case BTO_AST_BINARY: case BTO_AST_CONDITIONAL: case BTO_AST_INDEX: case BTO_AST_COMPOUND:
 	case BTO_AST_SPREAD: case BTO_AST_RANGE: case BTO_AST_PACK:
-		if (call && rule != BTO_SEMA_CONST_SYNTAX
-		 && !bto_sema_is_const_fn(bto_ast_child(node, 0)->resolved))
-		{
+		if (call && rule != BTO_SEMA_CONST_SYNTAX && !bto_sema_calls_constant(node)) {
 			return false;
 		}
 		for (SKDLength n = node->count, i = call; i < n; i++) {
@@ -5883,6 +5900,8 @@ static const SKDType* bto_sema_conditional(BTOSema* sema, BTOASTNode* node, cons
 		return bto_sema_error(sema, node, "the two sides of ':' are '{}' and '{}'", yes, no);
 	} else if (yes->kind == SKD_TYPE_KIND_REFERENCE || yes->kind == SKD_TYPE_KIND_TUPLE) {
 		return bto_sema_error(sema, node, "'?' can't choose between values of type '{}'", yes);
+	} else if (bto_sema_is_constant(sema, node, BTO_SEMA_CONST_COMPILE_TIME)) {
+		bto_ast_expr(node)->target = node;
 	}
 	return yes;
 }
@@ -5937,9 +5956,11 @@ static const SKDType* bto_sema_check_truncate(BTOSema* sema, BTOASTNode* operand
 			"a float known only for each instance can't be cast to an integer");
 	}
 	const SKDType* const folded = bto_sema_fold(sema, operand);
+	const SKDIREval eval = bto_sema_eval(sema);
 	bto_sema_propagate(folded);
 	for (SKDLength n = skd_slice_length(operand->constant->values), i = 0; i < n; i++) {
-		const SKDUint64 lane = skd_slice_load(operand->constant->values, i);
+		const SKDUint64 bits = skd_slice_load(operand->constant->values, i);
+		const SKDUint64 lane = skd_ir_eval_canonicalize(&eval, from, bits);
 		const SKDFloat32 value = skd_f32_from_bits((SKDUint32)lane);
 		if (!(value >= -skd_f32_pow2(63) && value < skd_f32_pow2(64))) {
 			return bto_sema_error(sema, operand, "this float is out of range for an integer");
@@ -6320,10 +6341,6 @@ static const SKDType* bto_sema_fold_all(BTOSema* sema, BTOASTNode* node) {
 	return folded;
 }
 
-static const SKDIREval BTO_SEMA_EVAL = { SKD_NULLPTR, SKD_NULLPTR, 0, 0 };
-static const SKDIREval BTO_SEMA_PORTABLE_EVAL = {
-	SKD_NULLPTR, SKD_NULLPTR, 0, SKD_IR_EVAL_PORTABLE
-};
 
 static SKDIROpcode bto_sema_opcode(SKDOperator op, const SKDType* left, const SKDType* right) {
 	SKDArg cols;
@@ -6336,22 +6353,24 @@ static SKDIROpcode bto_sema_opcode(SKDOperator op, const SKDType* left, const SK
 	return skd_ir_pick(op, skd_type_scalar_of(left).kind, right ? 2 : 1);
 }
 
-static const SKDType* bto_sema_fold_opcode(BTOSema* sema, const BTOASTNode* node,
-                                           SKDIROpcode opcode, const SKDConst* operands,
-                                           const SKDType* type, SKDConst* result)
+static const SKDType* bto_sema_fold_opcode(BTOSema* sema, BTOASTNode* node, SKDIROpcode opcode,
+                                           const SKDConst* operands, SKDLength count,
+                                           SKDConst* result)
 {
+	const SKDType* const type = node->resolved;
 	SKDString reason = SKD_STRING("expected a constant expression");
 	skd_const_init(sema->ctx, result, bto_sema_tree(sema), type);
 	SKDUint64* const lanes = skd_slice_data(result->values);
-	const SKDIREval* const eval = sema->portable ? &BTO_SEMA_PORTABLE_EVAL : &BTO_SEMA_EVAL;
+	const SKDIREval eval = bto_sema_eval(sema);
 	const SKDIREvalResult evaluated =
-		skd_ir_eval_opcode(eval, opcode, type, operands, 2, lanes, &reason);
+		skd_ir_eval_opcode(&eval, opcode, type, operands, count, lanes, &reason);
 	if (evaluated == SKD_IR_EVAL_OK) {
 		return sema->types[BTO_SEMA_TYPE_VOID];
-	} else if (sema->portable && evaluated == SKD_IR_EVAL_UNSUPPORTED) {
-		return &BTO_SEMA_POISON;
 	}
-	return bto_sema_error(sema, node, "{}", reason);
+	node->constant = SKD_NULLPTR;
+	return sema->portable && evaluated == SKD_IR_EVAL_UNSUPPORTED
+		? &BTO_SEMA_POISON
+		: bto_sema_error(sema, node, "{}", reason);
 }
 
 static const SKDType* bto_sema_fold_operation(BTOSema* sema, BTOASTNode* node) {
@@ -6380,12 +6399,7 @@ static const SKDType* bto_sema_fold_operation(BTOSema* sema, BTOASTNode* node) {
 	const SKDIROpcode opcode = indexed
 		? SKD_IR_EXTRACT
 		: (node->kind == BTO_AST_CAST ? SKD_IR_CONVERT : bto_sema_opcode(op, first->resolved, right));
-	const SKDType* const type = node->resolved;
-	const SKDType* const have = bto_sema_fold_opcode(sema, node, opcode, operands, type, result);
-	if (!bto_sema_ok(have)) {
-		node->constant = SKD_NULLPTR;
-	}
-	return have;
+	return bto_sema_fold_opcode(sema, node, opcode, operands, 2, result);
 }
 
 static const SKDType* bto_sema_fold(BTOSema* sema, BTOASTNode* node) {
@@ -6425,6 +6439,7 @@ static const SKDType* bto_sema_fold(BTOSema* sema, BTOASTNode* node) {
 			? bto_ast_attribute(fn, SKD_STRING("intrinsic"))
 			: SKD_NULLPTR;
 		const BTOASTNode* const callee = bto_ast_child(node, 0);
+		const SKDIROpcode opcode = bto_sema_folding_opcode(node);
 		if (node->constant) {
 			return sema->types[BTO_SEMA_TYPE_VOID];
 		} else if (!intrinsic && fn && fn->kind == BTO_AST_FN
@@ -6434,6 +6449,23 @@ static const SKDType* bto_sema_fold(BTOSema* sema, BTOASTNode* node) {
 		} else if (!intrinsic && bto_sema_is_const_fn(callee->resolved)) {
 			const SKDString name = bto_ast_ref(callee)->name;
 			return bto_sema_error(sema, node, "'{}' is only known for each instance", name);
+		} else if (opcode) {
+			SKDArray(SKDConst, SKD_IR_LIMIT) args;
+			skd_array_init(args);
+			for (SKDLength n = node->count, i = 1; i < n; i++) {
+				BTOASTNode* const arg = bto_ast_child(node, i);
+				folded = bto_sema_join(bto_sema_fold(sema, arg), folded);
+				if (bto_sema_ok(folded)) {
+					skd_array_push(args, *arg->constant);
+				}
+			}
+			bto_sema_propagate(folded);
+			if (skd_ir_is_typed(opcode)) {
+				skd_array_push(args, *skd_array_begin(args));
+			}
+			SKDConst* const result = bto_sema_alloc_constant(sema, node);
+			const SKDConst* const operands = skd_array_begin(args);
+			return bto_sema_fold_opcode(sema, node, opcode, operands, skd_array_length(args), result);
 		} else if (!intrinsic) {
 			return bto_sema_error(sema, node, "expected a constant expression");
 		}
@@ -6459,7 +6491,7 @@ static const SKDType* bto_sema_fold(BTOSema* sema, BTOASTNode* node) {
 		if (base->resolved->kind == SKD_TYPE_KIND_STRUCT) {
 			SKDUint64 field = ref->index;
 			const SKDConst operands[2] = { *base->constant, { &SKD_TYPE_U32, { &field, 1 } } };
-			return bto_sema_fold_opcode(sema, node, SKD_IR_EXTRACT, operands, node->resolved, constant);
+			return bto_sema_fold_opcode(sema, node, SKD_IR_EXTRACT, operands, 2, constant);
 		}
 		skd_const_swizzle(sema->ctx, tree, base->constant, ref->name, node->resolved, constant);
 		return folded;
@@ -6559,7 +6591,7 @@ static SKDBool bto_sema_instanced(BTOSema* sema, const BTOASTNode* node) {
 		               || bto_ast_is_const_param(target) || bto_ast_is_feature(target));
 	} else if (node->kind == BTO_AST_CALL) {
 		const SKDType* const callee = bto_ast_child(node, 0)->resolved;
-		const SKDBool later = bto_sema_is_const_fn(callee) && !node->constant;
+		const SKDBool later = bto_sema_calls_constant(node) && !node->constant;
 		const SKDBool through = !target || target->kind != BTO_AST_FN;
 		if (later && through) {
 			return bto_sema_known_args(sema, node);
@@ -7102,9 +7134,12 @@ static void bto_sema_poison(BTOSema* sema, const BTOASTNode* node) {
 
 static void bto_sema_block(BTOSema* sema, BTOASTNode* node) {
 	const SKDLength scopes = skd_vec_length(sema->scopes);
+	const SKDUint8 outer = sema->body.fast;
+	sema->body.fast = bto_ast_math(node, outer);
 	bto_sema_push_scope(sema);
 	bto_sema_statements(sema, bto_ast_children(node));
 	bto_sema_pop_scopes(sema, scopes);
+	sema->body.fast = outer;
 }
 
 static void bto_sema_condition(BTOSema* sema, BTOASTNode* node) {
@@ -8365,6 +8400,7 @@ static void bto_sema_check_body(BTOSema* sema, BTOASTNode* fn) {
 	bto_sema_mark(sema, BTO_SEMA_BODIED, true);
 	bto_sema_unknowns_of(sema, fn->resolved);
 	sema->body.scope = SKD_IR_SCOPE_WORKGROUP;
+	sema->body.fast = bto_ast_math(fn, 0);
 	bto_sema_mark(sema, BTO_SEMA_DIVERGENT_EXIT, false);
 	bto_sema_mark(sema, BTO_SEMA_DIVERGENT_BREAK, false);
 	const SKDLength count = bto_ast_param_count(fn);
@@ -8399,7 +8435,7 @@ static void bto_sema_check_body(BTOSema* sema, BTOASTNode* fn) {
 }
 
 static const BTOSemaBody BTO_SEMA_EMPTY_BODY = {
-	SKD_NULLPTR, SKD_NULLPTR, SKD_NULLPTR, 0, 0, 0, 0, 0, 0
+	SKD_NULLPTR, SKD_NULLPTR, SKD_NULLPTR, 0, 0, 0, 0, 0, 0, 0
 };
 
 static void bto_sema_save(BTOSema* sema, BTOSemaSaved* saved) {

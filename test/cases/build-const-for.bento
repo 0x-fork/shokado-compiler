@@ -1,6 +1,8 @@
 // const for over values known for each instance. The loop is unrolled for the count of each
 // instance.
 
+import std;
+
 struct Data {
 	[[storage(0)]] values: [array; _]f32,
 }
@@ -128,6 +130,16 @@ fn scan(xs: [array; 4]f32) -> f32 {
 	return s;
 }
 
+fn factorial_ratio(const M: i32, const L: i32) -> f32 {
+	const aM = M < 0 ? -M : M;
+	const bM = std::abs(M);
+	let denom = 1.0;
+	const for let i: i32 = 1 - aM; i <= bM; i += 1 {
+		denom *= (L + i) as f32;
+	}
+	return denom;
+}
+
 [[stage(.Compute), workgroup_size(1)]]
 fn unrolled(cs: Data) {
 	cs.values[0] = sum(f32x3 { 1, 2, 3 });
@@ -142,4 +154,7 @@ fn unrolled(cs: Data) {
 	cs.values[9] = wrapped(254);
 	cs.values[10] = hunt(f32x4 { 1, 2, 3, 4 });
 	cs.values[11] = scan([array; 4]f32 { 1, 2, -1, 4 });
+	cs.values[12] = factorial_ratio(0, 3);
+	cs.values[13] = factorial_ratio(-2, 3);
+	cs.values[14] = factorial_ratio(1, 4);
 }

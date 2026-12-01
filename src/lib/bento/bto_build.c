@@ -1374,6 +1374,11 @@ static SKDIROperand bto_build_conditional(BTOBuild* build, BTOASTNode* node) {
 	if (condition.literal) {
 		const SKDLength arm = skd_ir_literal_imm(&SKD_TYPE_B32, condition) ? 1 : 2;
 		return bto_build_expression(build, parts[arm]);
+	} else if (bto_ast_expr(node)->target == node) {
+		const SKDIROperand yes = bto_build_expression(build, parts[1]);
+		const SKDIROperand no = bto_build_expression(build, parts[2]);
+		const SKDIROperand operands[3] = { condition, yes, no };
+		return bto_build_value(build, SKD_IR_SELECT, node->resolved, operands, 3);
 	}
 	SKDIRBuilder* const builder = &build->builder;
 	const SKDType* const ref = bto_build_intern_reference(build, node->resolved, SKD_SPACE_THREAD);
@@ -2021,22 +2026,10 @@ static SKDUint32 bto_build_attribute_number(const BTOASTNode* attr, SKDLength in
 	return (SKDUint32)value;
 }
 
-static SKDUint8 bto_build_math(const BTOASTNode* node, SKDUint8 otherwise) {
-	const BTOASTNode* const attr = bto_ast_attribute(node, SKD_STRING("math"));
-	SKDUint8 fast = 0;
-	if (!attr) {
-		return otherwise;
-	}
-	for (SKDLength n = bto_ast_count_items(attr, 0), i = 0; i < n; i++) {
-		fast |= 1u << bto_build_attribute_number(attr, i);
-	}
-	return fast;
-}
-
 static void bto_build_block(BTOBuild* build, const BTOASTNode* node) {
 	SKDIRBuilder* const builder = &build->builder;
 	const SKDUint8 outer = skd_ir_builder_current(builder)->fast;
-	skd_ir_build_branch(builder, bto_build_math(node, outer));
+	skd_ir_build_branch(builder, bto_ast_math(node, outer));
 	bto_build_statements(build, bto_ast_children(node));
 	if (!build->unreachable) {
 		skd_ir_build_branch(builder, outer);
@@ -2219,7 +2212,7 @@ static void bto_build_function(BTOBuild* build, const BTOASTNode* fn) {
 	result->inlining = !inlining
 		? SKD_IR_INLINE_AUTO
 		: (bto_build_attribute_number(inlining, 0) ? SKD_IR_INLINE_ALWAYS : SKD_IR_INLINE_NEVER);
-	skd_ir_builder_block(builder, 0)->fast = bto_build_math(fn, 0);
+	skd_ir_builder_block(builder, 0)->fast = bto_ast_math(fn, 0);
 	skd_map_clear(&build->variables);
 	skd_set_clear(&build->indexed);
 	bto_build_find_indexed(build, body);

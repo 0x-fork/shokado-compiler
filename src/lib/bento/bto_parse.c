@@ -105,6 +105,21 @@ SKDUint8 bto_ast_stage(const BTOASTNode* fn) {
 	return skd_ir_stage_find(bto_ast_ref(name)->name, &stage) ? stage : SKD_IR_STAGE_COUNT;
 }
 
+SKDUint8 bto_ast_math(const BTOASTNode* node, SKDUint8 otherwise) {
+	const BTOASTNode* const attr = bto_ast_attribute(node, SKD_STRING("math"));
+	SKDUint8 fast = 0;
+	if (!attr) {
+		return otherwise;
+	}
+	for (SKDLength n = bto_ast_count_items(attr, 0), i = 0; i < n; i++) {
+		const BTOASTNode* from = SKD_NULLPTR;
+		SKDUint64 value = 0;
+		bto_ast_find_arg_value(attr, 0, i, &from, &value);
+		fast |= 1u << value;
+	}
+	return fast;
+}
+
 static BTOASTNode* bto_ast_last_child(const BTOASTNode* fn, SKDLength n, BTOASTKind kind) {
 	BTOASTNode* const last = n != 0 ? bto_ast_child(fn, n - 1) : SKD_NULLPTR;
 	return last && last->kind == kind ? last : SKD_NULLPTR;

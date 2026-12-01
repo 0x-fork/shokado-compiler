@@ -1525,7 +1525,7 @@ def bits():
 
 @gpu
 def const_for():
-	compute('build-const-for', expect=values('6 18 4 36 2 11 210 31 6 26 17 18'))
+	compute('build-const-for', expect=values('6 18 4 36 2 11 210 31 6 26 17 18 1 120 20'))
 
 
 @gpu
