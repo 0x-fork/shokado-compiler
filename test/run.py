@@ -636,6 +636,17 @@ def dag_structs():
 
 
 @test
+def spread_const_args():
+	text = b'''module m;
+fn f(const v: i32x4) -> i32 { return v.w; }
+fn g(const a: i32x4, const b: i32x4) -> i32 { return a.x + b.w; }
+const A = [array; 2]i32x4 { i32x4 { 1, 2, 3, 4 }, i32x4 { 5, 6, 7, 8 } };
+export fn main() -> i32 { return f(...[array; 1]i32x4 { A[1] }) + g(...A); }
+'''
+	expect(bto_c('-o', NULL, '--opt', '--ir', '-', stdin=text).text).has(r'return \$17')
+
+
+@test
 def parameter_limit():
 	contexts = 'struct C0 { a: u32 }\nstruct C1 { b: u32 }\n'
 	for n in (251, 252):

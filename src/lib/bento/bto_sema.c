@@ -3383,7 +3383,8 @@ static SKDArg bto_sema_const_arg(BTOSema* sema, const BTOSemaCall* c, SKDLength 
 		if (!values) {
 			return skd_arg_of(SKD_NULLPTR);
 		}
-		const SKDArg value = bto_sema_arg(sema, c->types[idx], *values);
+		const SKDType* const type = c->types[idx];
+		const SKDArg value = skd_arg_value(type, values, skd_const_count(type));
 		const SKDArg coerced = bto_sema_coerced(sema, param, value);
 		return coerced.type == want ? coerced : skd_arg_of(SKD_NULLPTR);
 	}
