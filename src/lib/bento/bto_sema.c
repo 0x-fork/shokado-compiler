@@ -801,22 +801,18 @@ static const SKDType* bto_sema_bind(BTOSema* sema, BTOSemaVar* var, const SKDTyp
 		} else if (!bto_sema_ok(type)) {
 			node->resolved = type;
 		} else if (node->kind == BTO_AST_SELECTOR) {
-			const SKDType* const found = bto_sema_enumerator(sema, node, type);
-			result = bto_sema_join(result, found);
-			node->resolved = found;
+			node->resolved = bto_sema_enumerator(sema, node, type);
 		} else if (bto_sema_is_literal(node)) {
-			result = bto_sema_join(result, bto_sema_literal(sema, node, type));
+			node->resolved = bto_sema_literal(sema, node, type);
 		} else if (overload && node->kind == BTO_AST_IDENT) {
 			node->resolved = bto_sema_function_value(sema, node, SKD_NULLPTR, type);
-			result = bto_sema_join(result, node->resolved);
 		} else if (node->kind == BTO_AST_BINARY) {
-			node->resolved = type;
-			const SKDType* const checked =
-				bto_sema_check_defined(sema, node, bto_ast_op(node), type, bto_ast_child(node, 1));
-			result = bto_sema_join(result, checked);
+			const BTOTokenKind op = bto_ast_op(node);
+			node->resolved = bto_sema_check_defined(sema, node, op, type, bto_ast_child(node, 1));
 		} else {
 			node->resolved = type;
 		}
+		result = bto_sema_join(result, node->resolved);
 	}
 	return result;
 }

@@ -29,6 +29,11 @@ fn calls(x: f32) -> f32 {
 	return x;
 }
 
+fn negated(a: u32) -> b32 {
+	let b: u32 = -(-4 + 1); // error: -4 does not fit in 'u32'
+	return a == --4; // error: -4 does not fit in 'u32'
+}
+
 fn early(x: f32) -> f32 {
 	return x;
 	let y = 2.0; // warning: unreachable code
