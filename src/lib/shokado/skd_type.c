@@ -997,7 +997,6 @@ static SKDBool skd_arg_deduce_in(SKDTypeWalk* walk, SKDArg pattern, SKDArg arg) 
 }
 
 static SKDBool skd_type_deduce_in(SKDTypeWalk* walk, const SKDType* pattern, const SKDType* type) {
-	SKDContext* const ctx = walk->ctx;
 	const SKDTypePair pair = { walk, pattern, type };
 	const SKDUint64 key = skd_hash_pointer(skd_hash_key(pattern), type);
 	SKDUint32 found = 0;
@@ -1018,6 +1017,7 @@ static SKDBool skd_type_deduce_in(SKDTypeWalk* walk, const SKDType* pattern, con
 	} else if (skd_table_find(&walk->seen, key, skd_type_pair_same, &pair, SKD_NULLPTR, &found)) {
 		return true;
 	}
+	SKDContext* const ctx = walk->ctx;
 	skd_table_insert(ctx, &walk->seen, key, (SKDUint32)skd_vec_length(walk->types));
 	skd_vec_push(ctx, walk->types, pattern);
 	skd_vec_push(ctx, walk->types, type);
@@ -1092,7 +1092,6 @@ static SKDArg skd_arg_substitute_in(SKDTypeWalk* walk, SKDArg arg) {
 }
 
 static const SKDType* skd_type_substitute_in(SKDTypeWalk* walk, const SKDType* type) {
-	SKDContext* const ctx = walk->ctx;
 	SKDUint32 id = 0;
 	if (type->kind == SKD_TYPE_KIND_PARAM) {
 		return walk->bindings[type->as.param.index].type;
@@ -1101,6 +1100,7 @@ static const SKDType* skd_type_substitute_in(SKDTypeWalk* walk, const SKDType* t
 	} else if (skd_table_find_key(&walk->seen, skd_hash_key(type), &id)) {
 		return walk->types[id];
 	}
+	SKDContext* const ctx = walk->ctx;
 	const SKDLength count = skd_slice_length(type->parts);
 	const SKDLength arity = skd_slice_length(type->args);
 	SKDArena* const scratch = skd_acquire_scratch(ctx);
