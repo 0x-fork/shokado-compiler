@@ -1260,7 +1260,7 @@ static SKDIRGlobal* skd_ir_instance_find_feature(SKDIRInstantiation* job, SKDStr
 			return global;
 		}
 	}
-	skd_fail(job->ctx, SKD_STATUS_INVALID, "there is no feature '{}' to give", name);
+	skd_fail(job->ctx, SKD_STATUS_INVALID, "undeclared feature '{}'", name);
 	return SKD_NULLPTR;
 }
 
@@ -1269,7 +1269,7 @@ static void skd_ir_instance_fill_features(SKDIRInstantiation* job) {
 	for skd_slice_each(const SKDIRFeature, feature, job->features) {
 		SKDIRGlobal* const global = skd_ir_instance_find_feature(job, feature->name);
 		if (!skd_ir_global_is_unset(global)) {
-			skd_fail(ctx, SKD_STATUS_INVALID, "'{}' is already given", feature->name);
+			skd_fail(ctx, SKD_STATUS_INVALID, "'{}' already supplied a value", feature->name);
 		}
 		skd_vec_push(ctx, job->feature_globals, global);
 		skd_ir_instance_fill_feature(job, global, feature->payload);
