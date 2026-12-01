@@ -89,7 +89,8 @@ static void skd_lower_ranges_mask(SKDLowerRanges* ranges) {
 	SKDUint64 mask = 0;
 	for (SKDLength n = current->n_spans, i = 0; i < n; i++) {
 		const SKDLowerSpan range = current->spans[i];
-		for (SKDUint64 bit = range.low - first.low; bit <= range.high - first.low; bit++) {
+		const SKDUint64 end = (range.high - first.low) & ranges->mask;
+		for (SKDUint64 bit = (range.low - first.low) & ranges->mask; bit <= end; bit++) {
 			mask |= 1ull << bit;
 		}
 	}

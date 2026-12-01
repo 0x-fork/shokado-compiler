@@ -643,6 +643,11 @@ def const_args():
 
 
 @test
+def signed_ranges():
+	expect(opt_ir('lower-ranges-signed')).has(r'return \$22$')
+
+
+@test
 def parameter_limit():
 	contexts = 'struct C0 { a: u32 }\nstruct C1 { b: u32 }\n'
 	for n in (251, 252):
