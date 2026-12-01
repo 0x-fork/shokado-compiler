@@ -216,14 +216,15 @@ static void skd_opt_promote_loop(SKDOptPromote* promote, SKDIRBlock* block, SKDL
 	SKDIRBlock* const body = skd_ir_block(fn, skd_slice_addr(block->insts, at)->inst, 0);
 	SKDIREditor* const editor = &promote->pass.editor;
 	SKDContext* const ctx = editor->ctx;
-	SKDIROperand operands[SKD_IR_LIMIT];
+	SKDIROperand operands[SKD_IR_LIMIT + 1];
 	SKDOptPromoteLoop frame;
 	frame.start = skd_vec_length(promote->carried);
 	promote->stamp++;
 	skd_ir_visit(fn, body, skd_opt_collect_carries, promote);
 	frame.n_carried = skd_vec_length(promote->carried) - frame.start;
 	const SKDLength mark = skd_vec_length(promote->trail);
-	for (SKDLength m = SKD_MAX(body->continues, body->breaks), j = 1; j <= m; j++) {
+	const SKDLength edges = frame.n_carried != 0 ? SKD_MAX(body->continues, body->breaks) : 0;
+	for (SKDLength j = 1; j <= edges; j++) {
 		operands[j] = SKD_IR_NONE;
 	}
 	for (SKDLength n = frame.n_carried, i = 0; i < n; i++) {
