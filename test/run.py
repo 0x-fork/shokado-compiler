@@ -1217,6 +1217,10 @@ def feature_values():
 		'--feature=Lighting.Passes=1', sbc, '-o', '-')).has(r'= 2\.5')
 	expect.fails(skd_llc, '--feature=Lighting.Shadows=true', '--feature=Lighting.Passes=9', sbc,
 		'-o', NULL, error=r"expected a value of 'PassCount' for 'Lighting.Passes' but found 9")
+	expect.fails(skd_llc, '--feature=Lighting.Shadows=true', '--feature=Lighting.Passes=abc', sbc,
+		'-o', NULL, error=r"expected a value of 'PassCount' for 'Lighting.Passes' but found 'abc'")
+	for steps in ('abc', '0x', '12z', '_', '0x_'):
+		bto_c('--steps=' + steps, source('features-const'), '-o', NULL, fails=True)
 	expect.fails(skd_llc, '--feature=Lighting.Shadows=true', sbc, '-o', NULL,
 		error=r"'Lighting.Passes' is not given")
 	expect.fails(skd_llc, '--feature=Lighting.Shadowz=true', '--feature=Lighting.Passes=3', sbc,

@@ -139,11 +139,11 @@ static SKDBool value_parse(const SKDType* type, SKDString text, SKDUint64* lane)
 		*lane = id < n_names ? (SKDUint64)skd_slice_addr(type->as.enumeration.enums, id)->value : 0;
 		return id < n_names;
 	} else if (type->kind == SKD_TYPE_KIND_DOMAIN && real) {
-		magnitude = skd_const_parse(digits, underlying);
+		const SKDBool parsed = skd_const_parse(digits, SKD_CONST_RADIX_ANY, underlying, &magnitude);
 		*lane = negative ? magnitude ^ 1ull << SKD_F32_SIGN : magnitude;
-		return true;
+		return parsed;
 	} else if (type->kind == SKD_TYPE_KIND_DOMAIN) {
-		const SKDBool parsed = skd_const_parse_integer(digits, &magnitude);
+		const SKDBool parsed = skd_const_parse_integer(digits, SKD_CONST_RADIX_ANY, &magnitude);
 		*lane = negative ? 0 - magnitude : magnitude;
 		return parsed;
 	}

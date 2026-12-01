@@ -11,33 +11,35 @@ SKDString skd_operator_name(SKDOperator op) {
 	return SKD_CONST_OPERATORS[op];
 }
 
-static SKDUint32 skd_const_radix(SKDString text) {
-	return skd_string_length(text) > 2 && *skd_slice_data(text) == '0'
+// Base of literal from its prefix, 10 without one. Zero when radix does not match.
+static SKDUint32 skd_const_base(SKDString text, SKDUint32 radix) {
+	const SKDUint32 prefix = skd_string_length(text) > 2 && *skd_slice_data(text) == '0'
 		? skd_char_radix(skd_slice_load(text, 1))
 		: 0;
+	const SKDUint32 base = prefix ? prefix : 10;
+	return radix == SKD_CONST_RADIX_ANY || radix == base ? base : 0;
 }
 
-SKDBool skd_const_parse_integer(SKDString text, SKDUint64* value) {
-	const SKDUint32 radix = skd_const_radix(text);
-	SKDUint64 base = 10;
-	SKDLength offset = 0;
+SKDBool skd_const_parse_integer(SKDString text, SKDUint32 radix, SKDUint64* value) {
+	const SKDUint64 base = skd_const_base(text, radix);
+	SKDLength n_digits = 0;
 	SKDUint64 result = 0;
-	if (radix) {
-		base = radix;
-		offset = 2;
+	if (!base) {
+		return false;
 	}
-	for (SKDLength n = skd_string_length(text), i = offset; i < n; i++) {
+	for (SKDLength n = skd_string_length(text), i = base == 10 ? 0 : 2; i < n; i++) {
 		const SKDUint8 c = skd_slice_load(text, i);
 		const SKDUint64 digit = skd_char_digit(c);
 		if (c == '_') {
 			continue;
-		} else if (result > (0xffffffffffffffffull - digit) / base) {
+		} else if (digit >= base || result > (0xffffffffffffffffull - digit) / base) {
 			return false;
 		}
 		result = result * base + digit;
+		n_digits++;
 	}
 	*value = result;
-	return true;
+	return n_digits != 0;
 }
 
 #define SKD_CONST_DIGITS 120
@@ -99,25 +101,33 @@ static SKDUint64 skd_const_integral(SKDScalarType scalar, SKDUint64 magnitude, S
 	return value | (SKDUint64)negative << SKD_F32_SIGN;
 }
 
-static SKDSint64 skd_const_parse_exponent(SKDString text) {
+// Exponent after 'e' or 'E', zero without one. False on invalid character or no digit after sign.
+static SKDBool skd_const_parse_exponent(SKDString text, SKDSint64* exponent) {
+	const SKDLength n = skd_string_length(text);
+	const SKDLength start = skd_string_until(text, SKD_STRING("eE")) + 1;
+	const SKDUint8 sign = skd_string_at(text, start);
+	const SKDLength from = start + (sign == '-' || sign == '+');
 	SKDSint64 scale = 0;
-	SKDSint64 sign = 1;
-	const SKDLength exponent = skd_string_until(text, SKD_STRING("eE")) + 1;
-	for (SKDLength n = skd_string_length(text), i = exponent; i < n; i++) {
+	if (start <= n && !skd_char_is_digit(skd_string_at(text, from))) {
+		return false;
+	}
+	for (SKDLength i = from; i < n; i++) {
 		const SKDUint8 c = skd_slice_load(text, i);
-		if (c == '-' || c == '+') {
-			sign = c == '-' ? -1 : 1;
-		} else if (skd_char_is_digit(c)) {
+		if (skd_char_is_digit(c)) {
 			scale = SKD_MIN(scale * 10 + (c - '0'), 100000);
+		} else if (c != '_') {
+			return false;
 		}
 	}
-	return sign * scale;
+	*exponent = sign == '-' ? -scale : scale;
+	return true;
 }
 
 SKDBool skd_const_truncate(SKDString text, SKDBool negate, SKDUint64* magnitude) {
 	const SKDLength end = skd_string_until(text, SKD_STRING("eE"));
-	SKDSint64 n_digits = skd_const_parse_exponent(text);
+	SKDSint64 n_digits = 0;
 	SKDUint64 result = 0;
+	skd_const_parse_exponent(text, &n_digits);
 	for (SKDLength i = 0; i < end && skd_slice_load(text, i) != '.'; i++) {
 		n_digits += skd_char_is_digit(skd_slice_load(text, i));
 	}
@@ -142,27 +152,33 @@ SKDBool skd_const_truncate(SKDString text, SKDBool negate, SKDUint64* magnitude)
 	return !negate || result <= 1ull << 63;
 }
 
-SKDUint64 skd_const_parse(SKDString text, const SKDType* type) {
+SKDBool skd_const_parse(SKDString text, SKDUint32 radix, const SKDType* type, SKDUint64* bits) {
 	const SKDScalarType scalar = skd_type_scalar_of(type);
-	if (skd_const_radix(text)) {
+	if (skd_const_base(text, radix) != 10) {
 		SKDUint64 integer = 0;
-		skd_const_parse_integer(text, &integer);
-		return skd_const_integral(scalar, integer, false);
+		const SKDBool parsed = skd_const_parse_integer(text, radix, &integer);
+		*bits = skd_const_integral(scalar, integer, false);
+		return parsed;
 	}
 	const SKDLength end = skd_string_until(text, SKD_STRING("eE"));
 	SKDBigint digits;
-	SKDSint64 exponent = skd_const_parse_exponent(text);
+	SKDSint64 exponent = 0;
 	SKDLength n_digits = 0;
 	SKDBool fraction = false;
 	SKDBool sticky = false;
+	if (!skd_char_is_digit(skd_string_at(text, 0)) || !skd_const_parse_exponent(text, &exponent)) {
+		return false;
+	}
 	skd_bigint_set(&digits, 0, 0);
 	for (SKDLength i = 0; i < end; i++) {
 		const SKDUint8 c = skd_slice_load(text, i);
 		const SKDUint32 digit = (SKDUint32)(c - '0');
 		if (c == '_') {
 			continue;
-		} else if (c == '.') {
+		} else if (c == '.' && !fraction) {
 			fraction = true;
+		} else if (digit > 9) {
+			return false;
 		} else if (n_digits < SKD_CONST_DIGITS && (n_digits != 0 || digit != 0)) {
 			skd_bigint_mul(&digits, 10, digit);
 			n_digits++;
@@ -181,11 +197,13 @@ SKDUint64 skd_const_parse(SKDString text, const SKDType* type) {
 	}
 	const SKDSint64 lead = (SKDSint64)n_digits - 1 + exponent;
 	if (n_digits == 0 || lead < -47) {
-		return 0;
+		*bits = 0;
 	} else if (lead > 38) {
-		return skd_f32_pack(0, SKD_F32_UEXP_MAX, 0);
+		*bits = skd_f32_pack(0, SKD_F32_UEXP_MAX, 0);
+	} else {
+		*bits = skd_const_nearest(digits, exponent, skd_float_format(scalar.bits));
 	}
-	return skd_const_nearest(digits, exponent, skd_float_format(scalar.bits));
+	return true;
 }
 
 SKDLength skd_const_offset(const SKDType* type, SKDLength index) {

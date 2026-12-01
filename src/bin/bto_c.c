@@ -77,6 +77,7 @@ int main(int argc, char** argv) {
 	SKDString target = none, entry = none, path = none, output = none, derived = none;
 	for (int i = 1; i < argc; i++) {
 		const SKDString arg = host_string(argv[i]);
+		const SKDString value = skd_string_drop(arg, skd_string_index(arg, '=') + 1);
 		SKDUint64 n = 0;
 		if (skd_string_equal(arg, SKD_STRING("-o"))) {
 			if (i + 1 == argc || skd_slice_data(output)) {
@@ -96,21 +97,21 @@ int main(int argc, char** argv) {
 		} else if (skd_string_equal(arg, SKD_STRING("--opt"))) {
 			optimize = true;
 		} else if (skd_string_begins(arg, SKD_STRING("--gen="))) {
-			target = skd_string_drop(arg, 6);
+			target = value;
 		} else if (skd_string_begins(arg, SKD_STRING("--entry="))) {
-			entry = skd_string_drop(arg, 8);
+			entry = value;
 		} else if (skd_string_begins(arg, SKD_STRING("--math-flags="))) {
-			if (!host_parse_math(skd_string_drop(arg, 13), &flags)) {
+			if (!host_parse_math(value, &flags)) {
 				return usage();
 			}
 			math = true;
 		} else if (skd_string_begins(arg, SKD_STRING("--steps="))) {
-			if (!skd_const_parse_integer(skd_string_drop(arg, 8), &n) || n == 0) {
+			if (!skd_const_parse_integer(value, SKD_CONST_RADIX_ANY, &n) || n == 0) {
 				return usage();
 			}
 			limits.eval.steps = n;
 		} else if (skd_string_begins(arg, SKD_STRING("--memory="))) {
-			if (!skd_const_parse_integer(skd_string_drop(arg, 9), &n) || n == 0 || n > 0xffffffffull) {
+			if (!skd_const_parse_integer(value, SKD_CONST_RADIX_ANY, &n) || n == 0 || n > 0xffffffffull) {
 				return usage();
 			}
 			limits.eval.memory = n << 20;

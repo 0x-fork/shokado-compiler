@@ -179,33 +179,15 @@ static void main_values(int argc, char** argv, int at, MainValues* values) {
 	values->count = (SKDLength)(main_skip(argc, argv, at) - at - 1);
 }
 
-static SKDBool main_digits(SKDString text, SKDLength* at) {
-	const SKDLength from = *at;
-	for (; *at < skd_string_length(text) && skd_char_is_digit(skd_slice_load(text, *at)); (*at)++) {
-	}
-	return *at != from;
-}
-
 static SKDBool main_number(SKDString text, SKDFloat32* value) {
 	const SKDType f32 = skd_type_scalar(SKD_SCALAR_KIND_FLOAT, 32);
 	const SKDBool negative = skd_string_at(text, 0) == '-';
 	const SKDString digits = skd_string_drop(text, negative ? 1 : 0);
-	SKDLength at = 0;
-	if (!main_digits(digits, &at)) {
-		return false;
-	} else if (skd_string_at(digits, at) == '.') {
-		at++;
-		main_digits(digits, &at);
-	}
-	if (skd_string_at(digits, at) == 'e' || skd_string_at(digits, at) == 'E') {
-		at += 1 + (skd_string_at(digits, at + 1) == '-' || skd_string_at(digits, at + 1) == '+');
-		if (!main_digits(digits, &at)) {
-			return false;
-		}
-	}
-	const SKDFloat32 magnitude = skd_f32_from_bits((SKDUint32)skd_const_parse(digits, &f32));
+	SKDUint64 bits = 0;
+	const SKDBool parsed = skd_const_parse(digits, 10, &f32, &bits);
+	const SKDFloat32 magnitude = skd_f32_from_bits((SKDUint32)bits);
 	*value = negative ? -magnitude : magnitude;
-	return at == skd_string_length(digits);
+	return parsed;
 }
 
 static SKDBool main_numbers(const MainValues* values) {
@@ -244,8 +226,9 @@ static SKDBool main_parse(int argc, char** argv, MainOptions* options) {
 		} else if (skd_string_equal(arg, SKD_STRING("--std")) && at + 1 < argc) {
 			options->std = host_string(argv[at + 1]);
 		} else if (skd_string_equal(arg, SKD_STRING("--first")) && at + 1 < argc) {
+			const SKDString text = host_string(argv[at + 1]);
 			SKDUint64 first = 0;
-			if (!skd_const_parse_integer(host_string(argv[at + 1]), &first) || first > 1024) {
+			if (!skd_const_parse_integer(text, SKD_CONST_RADIX_ANY, &first) || first > 1024) {
 				return false;
 			}
 			options->first = (SKDUint32)first;

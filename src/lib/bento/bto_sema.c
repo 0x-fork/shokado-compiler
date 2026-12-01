@@ -648,7 +648,7 @@ static SKDBool bto_sema_fits(const BTOASTNode* literal, const SKDType* type, SKD
 	} else if (literal->kind == BTO_AST_LIT_FLOAT) {
 		return type->kind == SKD_TYPE_KIND_SCALAR && type->as.scalar.kind == SKD_SCALAR_KIND_FLOAT;
 	} else if (type->kind != SKD_TYPE_KIND_SCALAR
-	        || !skd_const_parse_integer(bto_ast_literal(literal)->text, &value))
+	        || !skd_const_parse_integer(bto_ast_literal(literal)->text, SKD_CONST_RADIX_ANY, &value))
 	{
 		return false;
 	}
@@ -687,7 +687,7 @@ static const SKDType* bto_sema_literal(BTOSema* sema, BTOASTNode* literal, const
 			? BTO_SEMA_LITERALS[SKD_SCALAR_KIND_FLOAT]
 			: BTO_SEMA_LITERALS[SKD_SCALAR_KIND_BOOL];
 		return bto_sema_error(sema, literal, "expected '{}' but found a {}", type, found);
-	} else if (!skd_const_parse_integer(text, &value)) {
+	} else if (!skd_const_parse_integer(text, SKD_CONST_RADIX_ANY, &value)) {
 		return bto_sema_error(sema, literal, "integer '{}{}' is too large", sign, text);
 	} else if (!bto_sema_scalar_like(type, BTO_SEMA_NUMBERS)) {
 		return bto_sema_error(sema, literal, "expected '{}' but found an integer literal", type);
@@ -3559,7 +3559,8 @@ static void bto_sema_trace_part(const BTOASTNode* node, BTOSemaPath* path) {
 			bto_sema_add_step(path, false, *skd_slice_data(constant->values));
 		} else {
 			const SKDBool literal = idx->kind == BTO_AST_LIT_INT;
-			const SKDBool parsed = literal && skd_const_parse_integer(bto_ast_literal(idx)->text, &value);
+			const SKDBool parsed =
+				literal && skd_const_parse_integer(bto_ast_literal(idx)->text, SKD_CONST_RADIX_ANY, &value);
 			bto_sema_add_step(path, !parsed, value);
 		}
 	} else if (type->kind == SKD_TYPE_KIND_STRUCT) {
@@ -5985,7 +5986,7 @@ static const SKDType* bto_sema_cast(BTOSema* sema, BTOASTNode* node) {
 	{
 		const SKDBool integral = (skd_type_kinds(target) & BTO_SEMA_INTEGERS) != 0;
 		const SKDString text = bto_ast_literal(literal)->text;
-		if (!real && !skd_const_parse_integer(text, &value)) {
+		if (!real && !skd_const_parse_integer(text, SKD_CONST_RADIX_ANY, &value)) {
 			return bto_sema_error(sema, literal, "{} does not fit in 'u64'", text);
 		} else if (real && integral && !skd_const_truncate(text, literal != operand, &value)) {
 			return bto_sema_error(sema, operand, "this float is out of range for an integer");

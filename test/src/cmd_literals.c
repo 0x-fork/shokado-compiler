@@ -49,6 +49,12 @@ static const SKDString LITERALS_CASES[] = {
 	SKD_STRING_INIT("2050")
 };
 
+static const SKDString LITERALS_MALFORMED[] = {
+	SKD_STRING_INIT(""), SKD_STRING_INIT("_"), SKD_STRING_INIT("."), SKD_STRING_INIT("e5"),
+	SKD_STRING_INIT("1e"), SKD_STRING_INIT("1e+"), SKD_STRING_INIT("1.2.3"), SKD_STRING_INIT("abc"),
+	SKD_STRING_INIT("12z"), SKD_STRING_INIT("0x_"), SKD_STRING_INIT("0b2")
+};
+
 static void big_set(Big* big, SKDUint64 value) {
 	big->limbs[0] = (SKDUint32)value;
 	big->limbs[1] = (SKDUint32)(value >> 32);
@@ -318,7 +324,9 @@ static SKDBool literals_check(Suite* suite, SKDString text, SKDLength* wrong) {
 		big_mul_add(&den, 10, 0);
 	}
 	for (SKDLength i = 0; i < 2; i++) {
-		have[i] = skd_f32_from_bits((SKDUint32)skd_const_parse(text, &types[i]));
+		SKDUint64 bits = 0;
+		skd_const_parse(text, SKD_CONST_RADIX_ANY, &types[i], &bits);
+		have[i] = skd_f32_from_bits((SKDUint32)bits);
 		want[i] = literals_nearest(&num, &den, magnitude, &LITERALS_SEMANTICS[i], &overflow);
 	}
 	if (overflow || num.overflow || den.overflow) {
@@ -334,12 +342,22 @@ static SKDBool literals_check(Suite* suite, SKDString text, SKDLength* wrong) {
 }
 
 static SKDBool literals_test(Suite* suite) {
+	const SKDType f32 = skd_type_scalar(SKD_SCALAR_KIND_FLOAT, 32);
 	LiteralsText texts[3];
 	SKDUint64 seed = 7;
 	SKDLength wrong = 0;
 	SKDBool ok = true;
 	for (SKDLength n = SKD_COUNTOF(LITERALS_CASES), i = 0; i < n; i++) {
 		ok = literals_check(suite, LITERALS_CASES[i], &wrong) && ok;
+	}
+	for (SKDLength n = SKD_COUNTOF(LITERALS_MALFORMED), i = 0; i < n; i++) {
+		const SKDString text = LITERALS_MALFORMED[i];
+		SKDUint64 bits = 0;
+		const SKDBool real = skd_const_parse(text, SKD_CONST_RADIX_ANY, &f32, &bits);
+		const SKDBool integer = skd_const_parse_integer(text, SKD_CONST_RADIX_ANY, &bits);
+		if (real || integer) {
+			ok = suite_fail(suite, "'{}' is malformed but parsed", text);
+		}
 	}
 	texts[0].length = 0;
 	literals_append(&texts[0], '9', 200);

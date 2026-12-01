@@ -280,25 +280,27 @@ SKDOperator bto_token_operator(BTOTokenKind kind) {
 SKDUint64 bto_lex_literal(BTOTokenKind token, SKDString text, const SKDType* type, SKDBool negate) {
 	const SKDScalarKind kind = skd_type_scalar_of(type).kind;
 	const SKDBool real = token == BTO_TOKEN_LIT_FLOAT;
+	const SKDUint64 sign = (SKDUint64)negate << SKD_F32_SIGN;
 	SKDUint64 integer = 0;
+	SKDUint64 bits[2] = { 0, 0 };
 	if (!real && token != BTO_TOKEN_LIT_INT) {
 		return token == BTO_TOKEN_TRUE;
 	} else if (type->kind == SKD_TYPE_KIND_PARAM && skd_const_floating(type)) {
 		const SKDType single = skd_type_scalar(SKD_SCALAR_KIND_FLOAT, 32);
 		const SKDType half = skd_type_scalar(SKD_SCALAR_KIND_FLOAT, 16);
-		const SKDUint64 sign = (SKDUint64)negate << SKD_F32_SIGN;
-		const SKDUint64 s = skd_const_parse(text, &single) ^ sign;
-		const SKDUint64 h = skd_const_parse(text, &half) ^ sign;
-		return skd_const_pack(s, h);
+		skd_const_parse(text, SKD_CONST_RADIX_ANY, &single, &bits[0]);
+		skd_const_parse(text, SKD_CONST_RADIX_ANY, &half, &bits[1]);
+		return skd_const_pack(bits[0] ^ sign, bits[1] ^ sign);
 	} else if (type->kind == SKD_TYPE_KIND_PARAM) {
-		skd_const_parse_integer(text, &integer);
+		skd_const_parse_integer(text, SKD_CONST_RADIX_ANY, &integer);
 		return negate ? 0 - integer : integer;
 	} else if (kind == SKD_SCALAR_KIND_FLOAT) {
-		return skd_const_parse(text, type) ^ (SKDUint64)negate << SKD_F32_SIGN;
+		skd_const_parse(text, SKD_CONST_RADIX_ANY, type, &bits[0]);
+		return bits[0] ^ sign;
 	} else if (real) {
 		skd_const_truncate(text, negate, &integer);
 	} else {
-		skd_const_parse_integer(text, &integer);
+		skd_const_parse_integer(text, SKD_CONST_RADIX_ANY, &integer);
 	}
 	return skd_const_normalize(type, negate ? 0 - integer : integer);
 }
