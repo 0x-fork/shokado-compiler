@@ -20,14 +20,12 @@ typedef struct SKDIRInstantiation SKDIRInstantiation;
 #define SKD_IR_INSTANCE_RESTORE(o, name, ...) instancer->name = (o)->name;
 
 struct SKDIRInstantiation {
-	SKDContext*          ctx;
-	SKDIRModule*         module;
-	SKDIRFeatures        features;
-	SKDVec(SKDIRGlobal*) feature_globals;
-	SKDEval*             evaluator;
-	SKDIRLocate          locate;
-	const void*          udata;
-	SKDBool              done;
+	SKDContext*   ctx;
+	SKDIRModule*  module;
+	SKDIRFeatures features;
+	SKDEval*      evaluator;
+	SKDIRLocate   locate;
+	const void*   udata;
 };
 
 #define skd_ir_instance_fail(instancer, at, ...) \
@@ -1279,7 +1277,6 @@ static void skd_ir_instance_fill_features(SKDIRInstantiation* job) {
 		if (!skd_ir_global_is_unset(global)) {
 			skd_fail(ctx, SKD_STATUS_INVALID, "'{}' already supplied a value", feature->name);
 		}
-		skd_vec_push(ctx, job->feature_globals, global);
 		skd_ir_instance_fill_feature(job, global, feature->payload);
 	}
 }
@@ -1295,34 +1292,26 @@ static void skd_ir_instance_execute(void* udata) {
 	skd_ir_builder_init(&builder, job->module, ctx);
 	skd_eval_acquire(job->evaluator);
 	skd_ir_instancer_init(&instancer, &builder, allocator, job->evaluator, job->locate, job->udata);
-	job->done = skd_ir_instancer_instantiate(&instancer)
-	         && skd_ir_builder_finish(&builder) == SKD_STATUS_OK;
+	const SKDBool done = skd_ir_instancer_instantiate(&instancer)
+	                  && skd_ir_builder_finish(&builder) == SKD_STATUS_OK;
 	skd_ir_instancer_fini(&instancer);
 	skd_ir_builder_fini(&builder);
 	skd_eval_release(job->evaluator);
 	skd_release_scratch(ctx, scratch);
+	if (!done) {
+		skd_raise(ctx, SKD_STATUS_INVALID);
+	}
 }
 
-SKDBool skd_ir_instantiate(SKDIRModule* module, SKDIRFeatures features,
-                           const SKDEvalOptions* options, SKDContext* ctx, SKDIRLocate locate,
-                           const void* udata)
+SKDStatus skd_ir_instantiate(SKDIRModule* module, SKDIRFeatures features,
+                             const SKDEvalOptions* options, SKDContext* ctx, SKDIRLocate locate,
+                             const void* udata)
 {
-	const SKDIRFunctions functions = module->functions;
 	SKDEval evaluator;
-	SKDIRInstantiation job = { ctx, module, features, SKD_NULLPTR, &evaluator, locate, udata, false };
+	SKDIRInstantiation job = { ctx, module, features, &evaluator, locate, udata };
 	skd_eval_init(&evaluator, options, locate, udata, ctx);
-	job.feature_globals = skd_acquire_scratch_vec(ctx, SKDIRGlobal*, skd_slice_length(features));
 	skd_profile_begin(ctx, SKD_STRING("instantiate"));
 	const SKDStatus status = skd_context_execute(ctx, skd_ir_instance_execute, &job);
 	skd_eval_fini(&evaluator);
-	const SKDBool done = status == SKD_STATUS_OK && job.done;
-	if (!done) {
-		module->functions = functions;
-		for skd_vec_each(SKDIRGlobal* const, elem, job.feature_globals) {
-			(*elem)->data = skd_agg(SKDIRImms){ SKD_NULLPTR, 0 };
-		}
-	}
-	skd_release_scratch_vec(ctx, job.feature_globals);
-	skd_profile_end(ctx, SKD_STATUS_OK);
-	return done;
+	return skd_profile_end(ctx, status);
 }

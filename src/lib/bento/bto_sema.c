@@ -15,6 +15,7 @@
 #include "skd_ir_eval.h"
 #include "bto_build.h"
 #include "bto_eval.h"
+#include "skd_opt_pass.h"
 
 typedef struct BTOSema          BTOSema;
 typedef struct BTOSemaSymbol    BTOSemaSymbol;
@@ -9027,10 +9028,36 @@ static void bto_sema_execute(void* udata) {
 	bto_sema_check_samplers(sema);
 	if (sema->errors == 0) {
 		skd_profile_begin(sema->ctx, SKD_STRING("build"));
-		const SKDStatus built = bto_build_rest(sema->build, &sema->options.eval);
+		const SKDStatus built = bto_build_rest(sema->build);
 		sema->errors += skd_profile_end(sema->ctx, built) != SKD_STATUS_OK;
 	}
 	bto_sema_fini(sema);
+}
+
+static void bto_sema_promote(void* udata) {
+	BTOSema* const sema = (BTOSema*)udata;
+	SKDLength promoted = 0;
+	skd_opt_mem2reg(sema->module, &promoted, sema->ctx);
+}
+
+static SKDStatus bto_sema_run(BTOSema* sema) {
+	SKDContext* const ctx = sema->ctx;
+	const SKDIRFeatures none = { SKD_NULLPTR, 0 };
+	const SKDEvalOptions* const options = &sema->options.eval;
+	const SKDStatus checked = skd_context_execute(ctx, bto_sema_execute, sema);
+	if (checked != SKD_STATUS_OK) {
+		return checked;
+	} else if (sema->errors != 0) {
+		return SKD_STATUS_SEMA;
+	}
+	const SKDStatus instanced =
+		skd_ir_instantiate(sema->module, none, options, ctx, bto_ast_locate, sema->ast);
+	if (instanced == SKD_STATUS_INVALID) {
+		return SKD_STATUS_SEMA;
+	} else if (instanced != SKD_STATUS_OK) {
+		return instanced;
+	}
+	return skd_context_execute(ctx, bto_sema_promote, sema);
 }
 
 BTOSemaOptions bto_sema_default_options(void) {
@@ -9050,8 +9077,7 @@ SKDStatus bto_sema(BTOAST* ast, SKDIRModules imports, SKDIRModule* module,
 	sema.options = options ? *options : bto_sema_default_options();
 	bto_eval_init(&sema.eval, ast, module, imports, &sema.options.eval, ctx);
 	skd_profile_begin(ctx, SKD_STRING("sema"));
-	const SKDStatus status = skd_context_execute(ctx, bto_sema_execute, &sema);
-	const SKDBool invalid = status == SKD_STATUS_OK && sema.errors != 0;
+	const SKDStatus status = bto_sema_run(&sema);
 	bto_eval_fini(&sema.eval);
-	return skd_profile_end(ctx, invalid ? SKD_STATUS_SEMA : status);
+	return skd_profile_end(ctx, status);
 }

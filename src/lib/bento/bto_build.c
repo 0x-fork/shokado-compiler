@@ -1,7 +1,6 @@
 #include "bto_build.h"
 #include "bto_config.h"
 #include "skd_context.h"
-#include "skd_opt_pass.h"
 #include "skd_system.h"
 #include "skd_table.h"
 #include "skd_type.h"
@@ -2406,21 +2405,11 @@ SKDStatus bto_build_part(BTOBuild* build, BTOASTNodes fns) {
 	return bto_build_end(build, build->builder.status);
 }
 
-SKDStatus bto_build_rest(BTOBuild* build, const SKDEvalOptions* options) {
-	SKDIRModule* const module = build->builder.module;
+SKDStatus bto_build_rest(BTOBuild* build) {
 	const BTOASTNodes decls = bto_ast_children(build->ast->root);
-	SKDLength changed = 0;
 	bto_build_nodes(build, decls, BTO_BUILD_PASS_IMPORT);
 	bto_build_nodes(build, build->ast->imported, BTO_BUILD_PASS_IMPORT);
 	bto_build_nodes(build, decls, BTO_BUILD_PASS_REGISTER);
 	bto_build_nodes(build, decls, BTO_BUILD_PASS_DEFINE);
-	if (bto_build_end(build, skd_ir_builder_finish(&build->builder)) != SKD_STATUS_OK) {
-		return build->status;
-	}
-	const SKDIRFeatures none = { SKD_NULLPTR, 0 };
-	if (!skd_ir_instantiate(module, none, options, build->ctx, bto_ast_locate, build->ast)) {
-		build->status = SKD_STATUS_SEMA;
-	}
-	skd_opt_mem2reg(module, &changed, build->ctx);
-	return build->status;
+	return bto_build_end(build, skd_ir_builder_finish(&build->builder));
 }

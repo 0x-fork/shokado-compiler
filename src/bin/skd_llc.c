@@ -265,9 +265,7 @@ static SKDStatus features_instantiate(SKDContext* ctx, SKDIRModule* module,
 		skd_array_push(list, feature);
 	}
 	features = skd_agg(SKDIRFeatures){ skd_array_begin(list), skd_array_length(list) };
-	if (!skd_ir_instantiate(module, features, &eval, ctx, location_bare, SKD_NULLPTR)) {
-		status = SKD_STATUS_INVALID;
-	}
+	status = skd_ir_instantiate(module, features, &eval, ctx, location_bare, SKD_NULLPTR);
 cleanup:
 	skd_release_scratch(ctx, scratch);
 	return status;

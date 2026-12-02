@@ -929,9 +929,9 @@ struct SKDIRFeature {
 
 typedef SKDSlice(const SKDIRFeature) SKDIRFeatures;
 
-SKD_API SKDBool skd_ir_instantiate(SKDIRModule* module, SKDIRFeatures features,
-                                   const SKDEvalOptions* options, SKDContext* ctx,
-                                   SKDIRLocate locate, const void* udata);
+SKD_API SKDStatus skd_ir_instantiate(SKDIRModule* module, SKDIRFeatures features,
+                                     const SKDEvalOptions* options, SKDContext* ctx,
+                                     SKDIRLocate locate, const void* udata);
 
 struct SKDIREditor {
 	SKDIRModule*           module;
