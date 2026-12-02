@@ -22,6 +22,7 @@ typedef struct BTOASTStmt     BTOASTStmt;
 typedef struct BTOASTExpr     BTOASTExpr;
 typedef struct BTOASTRef      BTOASTRef;
 typedef struct BTOASTDecl     BTOASTDecl;
+typedef struct BTOASTPart     BTOASTPart;
 typedef struct BTOAST         BTOAST;
 typedef struct BTOParser      BTOParser;
 typedef SKDSlice(BTOASTNode*) BTOASTNodes;
@@ -79,6 +80,15 @@ struct BTOASTDecl {
 	BTOASTRef   ref;
 	BTOASTNode* attrs;
 	SKDString   doc;
+};
+
+struct BTOASTPart {
+	BTOASTNode*    item;
+	const SKDType* type;
+	SKDLength      child;
+	SKDLength      part;
+	SKDLength      slot;
+	SKDLength      offset;
 };
 
 static const SKDUint8 BTO_AST_CLASSES[] = {
@@ -186,13 +196,47 @@ SKD_INLINE SKDBool bto_ast_templated(const BTOASTNode* fn) {
 	return skd_type_is_generic(fn->resolved) || skd_type_takes_functions(fn->resolved);
 }
 
+SKD_INLINE SKDBool bto_ast_is_whole(const BTOASTNode* item) {
+	return item->kind != BTO_AST_SPREAD && item->kind != BTO_AST_KEY_VALUE;
+}
+
 SKD_INLINE SKDLength bto_ast_count_parts(const BTOASTNode* item) {
-	return item->kind == BTO_AST_SPREAD && item->resolved ? skd_type_length(item->resolved) : 1;
+	if (item->kind == BTO_AST_KEY_VALUE) {
+		return bto_ast_ref(item)->index;
+	}
+	return bto_ast_is_whole(item) ? 1 : skd_type_length(item->resolved);
 }
 
 SKD_INLINE const SKDType* bto_ast_part_type(const BTOASTNode* item, SKDLength part) {
-	return item->kind == BTO_AST_SPREAD ? skd_type_member(item->resolved, part) : item->resolved;
+	if (item->kind == BTO_AST_KEY_VALUE) {
+		return bto_ast_child(item, 1)->resolved;
+	}
+	return bto_ast_is_whole(item) ? item->resolved : skd_type_member(item->resolved, part);
 }
+
+SKD_INLINE const SKDUint64* bto_ast_part_values(const BTOASTPart* part) {
+	return part->item->constant
+		? skd_slice_data(part->item->constant->values) + part->offset
+		: SKD_NULLPTR;
+}
+
+SKD_INLINE SKDArg bto_ast_part_arg(const BTOASTPart* part) {
+	const SKDType* const type = bto_ast_part_type(part->item, part->part);
+	const SKDUint64* const values = bto_ast_part_values(part);
+	return skd_arg_value(type, values, values ? skd_const_count(type) : 0);
+}
+
+SKD_INLINE SKDConst bto_ast_part_const(const BTOASTPart* part) {
+	const SKDType* const type = bto_ast_part_type(part->item, part->part);
+	SKDUint64* const values = skd_slice_data(part->item->constant->values) + part->offset;
+	const SKDConst value = { type, { values, skd_const_count(type) } };
+	return value;
+}
+
+#define bto_ast_each_part(it, list, first) \
+	(BTOASTPart it = bto_ast_part_first(list, first); it.item; bto_ast_part_next(list, &it))
+#define bto_ast_each_arg(it, call) \
+	(BTOASTPart it = bto_ast_arg_first(call); it.item; bto_ast_part_next(call, &it))
 
 SKD_INLINE SKDBool bto_ast_is_placeholder(const BTOASTNode* binding) {
 	return skd_string_equal(bto_ast_ref(binding)->name, SKD_STRING("_"));
@@ -267,10 +311,12 @@ struct BTOParser {
 SKD_API SKDString bto_ast_kind_name(BTOASTKind kind);
 SKD_API const BTOASTNode* bto_ast_attribute(const BTOASTNode* node, SKDString name);
 SKD_API SKDLength bto_ast_count_items(const BTOASTNode* list, SKDLength first);
-SKD_API const BTOASTNode* bto_ast_find_item(const BTOASTNode* list, SKDLength first,
-                                            SKDLength index, SKDLength* part);
-SKD_API const SKDUint64* bto_ast_part_values(const BTOASTNode* item, SKDLength part);
-SKD_API SKDBool bto_ast_find_arg_value(const BTOASTNode* list, SKDLength first, SKDLength index,
+SKD_API BTOASTPart bto_ast_part_first(const BTOASTNode* list, SKDLength first);
+SKD_API BTOASTPart bto_ast_arg_first(const BTOASTNode* call);
+SKD_API void bto_ast_part_next(const BTOASTNode* list, BTOASTPart* part);
+SKD_API BTOASTPart bto_ast_find_part(const BTOASTNode* list, SKDLength first, SKDLength slot);
+SKD_API BTOASTPart bto_ast_find_arg(const BTOASTNode* call, SKDLength slot);
+SKD_API SKDBool bto_ast_find_arg_value(const BTOASTNode* list, SKDLength first, SKDLength slot,
                                        const BTOASTNode** from, SKDUint64* value);
 SKD_API SKDUint8 bto_ast_stage(const BTOASTNode* fn);
 SKD_API SKDUint8 bto_ast_math(const BTOASTNode* node, SKDUint8 otherwise);

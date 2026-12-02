@@ -641,6 +641,7 @@ def const_args():
 	ir.has(r'return \$17$')
 	ir.has(r'return \$14$')
 	ir.has(r'return \$6\.0$')
+	ir.has(r'imul %r\d+, \$3$')
 
 
 @test

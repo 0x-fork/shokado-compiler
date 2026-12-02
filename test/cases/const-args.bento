@@ -14,3 +14,16 @@ const fn added(a: f32, b: f32, c: u32) -> f32 { return a + b + c as f32; }
 const HALVES = [array; 2]f32 { 1.0, 2.0 };
 const ADDED = added(...HALVES, 3);
 export fn evaluated() -> f32 { return ADDED; }
+
+fn halves(x: f32) -> [array; 2]f32 { return [array; 2]f32 { x, x * 0.5 }; }
+fn twice(x: f32) -> (f32, f32) { return x, x; }
+fn summed(a: f32, b: f32) -> f32 { return a + b; }
+export fn unpacked(x: f32) -> f32 {
+	let parts = [array; 4]f32 { ...halves(x), ...twice(x) };
+	return summed(...halves(x)) + summed(...twice(x)) + parts[3];
+}
+
+fn scaled(const k: u32, const j: u32, x: u32) -> u32 { return x * k + j; }
+fn apply(f: fn(u32) -> u32, x: u32) -> u32 { return f(x); }
+const STEPS = u32x2 { 3, 4 };
+export fn instanced(x: u32) -> u32 { return apply(scaled!(...STEPS, _), x); }

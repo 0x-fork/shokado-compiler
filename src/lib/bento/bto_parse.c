@@ -59,36 +59,62 @@ SKDLength bto_ast_count_items(const BTOASTNode* list, SKDLength first) {
 	return n_items;
 }
 
-const BTOASTNode* bto_ast_find_item(const BTOASTNode* list, SKDLength first, SKDLength index,
-                                    SKDLength* part)
-{
-	for (SKDLength n = list->count, i = first; i < n; i++) {
-		const BTOASTNode* const item = bto_ast_child(list, i);
-		const SKDLength n_parts = bto_ast_count_parts(item);
-		if (index < n_parts) {
-			*part = index;
-			return item;
+static void bto_ast_part_seek(const BTOASTNode* list, BTOASTPart* part) {
+	for (; part->child < list->count; part->child++, part->part = 0, part->offset = 0) {
+		BTOASTNode* const item = bto_ast_child(list, part->child);
+		if (part->part < bto_ast_count_parts(item)) {
+			part->item = item;
+			part->type = bto_ast_part_type(item, part->part);
+			return;
 		}
-		index -= n_parts;
 	}
-	return SKD_NULLPTR;
+	part->item = SKD_NULLPTR;
 }
 
-const SKDUint64* bto_ast_part_values(const BTOASTNode* item, SKDLength part) {
-	SKDLength offset = 0;
-	for (SKDLength j = 0; j < part; j++) {
-		offset += skd_const_count(skd_type_member(item->resolved, j));
-	}
-	return item->constant ? skd_slice_data(item->constant->values) + offset : SKD_NULLPTR;
+BTOASTPart bto_ast_part_first(const BTOASTNode* list, SKDLength first) {
+	BTOASTPart part = { SKD_NULLPTR, SKD_NULLPTR, first, 0, 0, 0 };
+	bto_ast_part_seek(list, &part);
+	return part;
 }
 
-SKDBool bto_ast_find_arg_value(const BTOASTNode* list, SKDLength first, SKDLength index,
+BTOASTPart bto_ast_arg_first(const BTOASTNode* call) {
+	const BTOASTNode* const callee = bto_ast_child(call, 0);
+	if (callee->kind != BTO_AST_FIELD_EXPR) {
+		return bto_ast_part_first(call, 1);
+	}
+	BTOASTNode* const receiver = bto_ast_child(callee, 0);
+	const BTOASTPart part = { receiver, receiver->resolved, 0, 0, 0, 0 };
+	return part;
+}
+
+void bto_ast_part_next(const BTOASTNode* list, BTOASTPart* part) {
+	part->offset += part->item->kind == BTO_AST_SPREAD ? skd_const_count(part->type) : 0;
+	part->part++;
+	part->slot++;
+	bto_ast_part_seek(list, part);
+}
+
+static BTOASTPart bto_ast_part_at(const BTOASTNode* list, BTOASTPart part, SKDLength slot) {
+	while (part.item && part.slot < slot) {
+		bto_ast_part_next(list, &part);
+	}
+	return part;
+}
+
+BTOASTPart bto_ast_find_part(const BTOASTNode* list, SKDLength first, SKDLength slot) {
+	return bto_ast_part_at(list, bto_ast_part_first(list, first), slot);
+}
+
+BTOASTPart bto_ast_find_arg(const BTOASTNode* call, SKDLength slot) {
+	return bto_ast_part_at(call, bto_ast_arg_first(call), slot);
+}
+
+SKDBool bto_ast_find_arg_value(const BTOASTNode* list, SKDLength first, SKDLength slot,
                                const BTOASTNode** from, SKDUint64* value)
 {
-	SKDLength part = 0;
-	const BTOASTNode* const item = bto_ast_find_item(list, first, index, &part);
-	const SKDUint64* const values = item ? bto_ast_part_values(item, part) : SKD_NULLPTR;
-	*from = item;
+	const BTOASTPart part = bto_ast_find_part(list, first, slot);
+	const SKDUint64* const values = part.item ? bto_ast_part_values(&part) : SKD_NULLPTR;
+	*from = part.item;
 	*value = values ? *values : 0;
 	return values;
 }
@@ -111,11 +137,9 @@ SKDUint8 bto_ast_math(const BTOASTNode* node, SKDUint8 otherwise) {
 	if (!attr) {
 		return otherwise;
 	}
-	for (SKDLength n = bto_ast_count_items(attr, 0), i = 0; i < n; i++) {
-		const BTOASTNode* from = SKD_NULLPTR;
-		SKDUint64 value = 0;
-		bto_ast_find_arg_value(attr, 0, i, &from, &value);
-		fast |= 1u << value;
+	for bto_ast_each_part(it, attr, 0) {
+		const SKDUint64* const values = bto_ast_part_values(&it);
+		fast |= 1u << (values ? *values : 0);
 	}
 	return fast;
 }

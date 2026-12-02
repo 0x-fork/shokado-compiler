@@ -9,6 +9,14 @@ const TAPS = [array; 3]u32 { 1, 2, 4 };
 
 domain Tap : u32 { ...TAPS, 8 }
 
+const LOW = f32x2 { 0.0, 1.0 };
+const LEAST = std::min(...LOW);
+
+const fn added(a: f32, b: f32, c: f32) -> f32 { return a + b + c; }
+const NONE = added(...[array; 2]f32 { 1.0, -2.0 }, 1.0);
+
+fn sum(a: f32, b: f32) -> f32 { return a + b; }
+
 struct Data {
 	[[storage(0)]] values: [array; _]f32,
 	[[texture(0)]] flat:   [sampled; 2]f32,
@@ -23,5 +31,8 @@ fn spread(cs: Data) with (t: std::Dispatch) {
 	let taps = [table; Tap]f32 { 0.5, 1.5, 2.5, 3.5 };
 	let key = [array; 1]Tap { 4 };
 	let at = u32x3 { 0, 0, i % 4 };
-	cs.values[i] = weights[...one] + cs.flat[...at].z * 100.0 + taps[...key];
+	let zero = (i as f32) * 0.0;
+	let pieces = [array; 4]f32 { ...f32x2 { zero, zero }, ...[array; 2]f32 { zero, zero } };
+	let nothing = sum(...f32x2 { zero, zero }) + pieces[3] + LEAST + NONE;
+	cs.values[i] = weights[...one] + cs.flat[...at].z * 100.0 + taps[...key] + nothing;
 }
