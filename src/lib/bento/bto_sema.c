@@ -8563,20 +8563,36 @@ static SKDBool bto_sema_passes(const SKDType* signature, SKDLength param) {
 	    && !skd_type_is_const_param_at(signature, param);
 }
 
+static SKDConst bto_sema_part(const BTOASTNode* arg, SKDLength part) {
+	if (arg->kind != BTO_AST_SPREAD) {
+		return *arg->constant;
+	}
+	const SKDType* const type = skd_type_member(arg->resolved, part);
+	SKDUint64* const values = (SKDUint64*)bto_ast_part_values(arg, part);
+	const SKDConst value = { type, { values, skd_const_count(type) } };
+	return value;
+}
+
 static const SKDType* bto_sema_evaluate(BTOSema* sema, BTOASTNode* call, BTOASTNode* fn) {
 	const SKDType* const signature = fn->resolved;
 	const SKDType* result = sema->types[BTO_SEMA_TYPE_VOID];
 	SKDArray(SKDConst, SKD_IR_LIMIT) args;
 	SKDUint32 id = 0;
+	SKDLength param = 0;
 	skd_array_init(args);
 	for (SKDLength n = call->count, i = 1; i < n; i++) {
 		BTOASTNode* const arg = bto_ast_child(call, i);
-		if (!bto_sema_passes(signature, i - 1)) {
-			continue;
-		}
-		result = bto_sema_join(bto_sema_fold(sema, arg), result);
-		if (bto_sema_ok(result)) {
-			skd_array_push(args, *arg->constant);
+		SKDBool folded = false;
+		for (SKDLength n_parts = bto_ast_count_parts(arg), part = 0; part < n_parts; part++, param++) {
+			if (!bto_sema_passes(signature, param)) {
+				continue;
+			} else if (!folded) {
+				result = bto_sema_join(bto_sema_fold(sema, arg), result);
+				folded = true;
+			}
+			if (bto_sema_ok(result)) {
+				skd_array_push(args, bto_sema_part(arg, part));
+			}
 		}
 	}
 	result = bto_sema_then(result, bto_sema_compile(sema, call, fn, &id));

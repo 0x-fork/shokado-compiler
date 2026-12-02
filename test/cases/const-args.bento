@@ -9,3 +9,8 @@ fn final(const v: [array; 300]i32) -> i32 { return v[299]; }
 const SEVENS = [array; 300]i32 { 0..=299 = 7 };
 const NESTED = [array; 1][array; 300]i32 { SEVENS };
 export fn stored() -> i32 { return final(SEVENS) + final(...NESTED); }
+
+const fn added(a: f32, b: f32, c: u32) -> f32 { return a + b + c as f32; }
+const HALVES = [array; 2]f32 { 1.0, 2.0 };
+const ADDED = added(...HALVES, 3);
+export fn evaluated() -> f32 { return ADDED; }

@@ -640,6 +640,7 @@ def const_args():
 	ir = expect(opt_ir('const-args'))
 	ir.has(r'return \$17$')
 	ir.has(r'return \$14$')
+	ir.has(r'return \$6\.0$')
 
 
 @test
