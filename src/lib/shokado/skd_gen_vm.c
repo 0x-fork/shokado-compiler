@@ -738,7 +738,7 @@ static SKDBool skd_vm_is_unchecked(const SKDVMBuilder* b, const SKDIRBlock* bloc
 		return false;
 	}
 	for skd_slice_enumerate(i, skd_ir_operands(inst)) {
-		if (skd_ir_is_literal_at(inst, i)) {
+		if (skd_ir_is_literal_at(inst, i) || skd_ir_is_none(skd_ir_operand(inst, i))) {
 			continue;
 		} else if (b->live[skd_ir_index(inst, i)].tracked
 		        || (promised && skd_type_is_float(skd_vm_operand_type(b, inst, i))))

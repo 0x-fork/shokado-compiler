@@ -119,7 +119,8 @@ enum SKDIRTyping {
 typedef enum SKDIRTyping SKDIRTyping;
 
 typedef struct SKDIROperandType SKDIROperandType;
-typedef struct SKDIRInstTypes        SKDIRInstTypes;
+typedef struct SKDIRInstTypes   SKDIRInstTypes;
+typedef struct SKDIRArgOperand  SKDIRArgOperand;
 
 struct SKDIROperandType {
 	const SKDType* type;
@@ -134,6 +135,21 @@ struct SKDIRInstTypes {
 	SKDUint32               opcode;
 	SKDLength               count;
 	SKDLength               n_results;
+};
+
+enum SKDIRArgKind {
+	SKD_IR_ARG_VALUE,
+	SKD_IR_ARG_FIELD,
+	SKD_IR_ARG_MASK,
+	SKD_IR_ARG_TYPE
+};
+typedef enum SKDIRArgKind SKDIRArgKind;
+
+struct SKDIRArgOperand {
+	SKDIRArgKind kind;
+	SKDUint32    param;
+	SKDUint32    field;
+	SKDUint32    mask;
 };
 
 enum SKDIRScope {
@@ -774,6 +790,10 @@ SKD_API SKDBool skd_ir_is_declarable(SKDUint32 opcode);
 SKD_API SKDBool skd_ir_takes_matrices(SKDUint32 opcode);
 SKD_API SKDBool skd_ir_names_type(SKDUint32 opcode);
 SKD_API SKDBool skd_ir_is_masked(SKDUint32 opcode);
+SKD_API SKDLength skd_ir_arg_operands(const SKDType* callee, SKDUint32 opcode,
+                                      SKDIRArgOperand* operands);
+SKD_API const SKDType* skd_ir_arg_operand_type(const SKDType* callee, SKDIRArgOperand operand);
+SKD_API SKDBool skd_ir_fits_opcode(const SKDType* callee, SKDUint32 opcode);
 SKD_API SKDBool skd_ir_is_atomic(SKDUint32 opcode);
 SKD_API SKDBool skd_ir_is_scan(SKDUint32 opcode);
 SKD_API SKDLength skd_ir_find_invalid_operand(SKDUint32 opcode, SKDIRValues operands);

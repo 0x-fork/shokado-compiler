@@ -111,27 +111,13 @@ static SKDStream* skd_gen_bto_indent(const SKDGenBTO* gen) {
 
 #define skd_gen_bto_line(gen, ...) skd_fmt(skd_gen_bto_indent(gen), __VA_ARGS__)
 
-static SKDStream* skd_gen_bto_quote(SKDStream* stream, SKDString text) {
-	skd_stream_print_char(stream, '"');
-	for skd_slice_each(const SKDUint8, elem, text) {
-		const SKDUint8 c = *elem;
-		if (c < 0x20 || c > 0x7e || c == '"' || c == '\\') {
-			skd_fmt(stream, "\\{}{}{}", (c >> 6) & 7, (c >> 3) & 7, c & 7);
-		} else {
-			skd_stream_print_char(stream, c);
-		}
-	}
-	skd_stream_print_char(stream, '"');
-	return stream;
-}
-
 #define skd_gen_bto_print_named(gen, text, name) \
 	skd_gen_bto_print_named_((gen), SKD_STRING(text), (name))
 
 // Print the start of a line up to the quoted name. The rest of the line is left to the caller.
 static SKDStream* skd_gen_bto_print_named_(const SKDGenBTO* gen, SKDString text, SKDString name) {
 	skd_stream_print(skd_gen_bto_indent(gen), text);
-	return skd_gen_bto_quote(gen->base.stream, name);
+	return skd_stream_print_quoted(gen->base.stream, name);
 }
 
 static void skd_gen_bto_open(SKDGenBTO* gen) {
@@ -378,7 +364,7 @@ static void skd_gen_bto_write_header(SKDGenBTO* gen) {
 		skd_gen_bto_clone_string(gen, file->name, "skd_slice_addr(m->files, {})->name", i);
 		skd_gen_bto_clone_string(gen, file->path, "skd_slice_addr(m->files, {})->path", i);
 		skd_gen_bto_line(gen, "skd_memory_copy(skd_slice_addr(m->files, {})->hash.bytes, ", i);
-		skd_fmt(skd_gen_bto_quote(stream, hash), ", {});\n", skd_string_length(hash));
+		skd_fmt(skd_stream_print_quoted(stream, hash), ", {});\n", skd_string_length(hash));
 	}
 	skd_fmt(stream, "\treturn true;\n}}\n\n");
 }

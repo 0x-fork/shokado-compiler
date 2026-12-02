@@ -10,7 +10,7 @@ typedef struct Mutation Mutation;
 
 enum Field {
 	STAGES, SCOPE, MODES, INPUT, OUTPUT, BINDING, GLOBAL, STORE, OPCODE, OPERAND, ARGUMENT, BLOCK,
-	TUPLE
+	TUPLE, NAME, TYPE, PRIMITIVE, UNBOUND, EDGE
 };
 
 enum Fold { LANES, SELECT, LOGIC };
@@ -62,7 +62,15 @@ static const Mutation VERIFY_MUTATIONS[] = {
 		"has arguments of other types than its type's parameters"),
 	VERIFY_MUTATION(0, "paint", BLOCK, SKD_IR_IF, 0,
 		"names a block that doesn't exist, is the body, or another instruction names"),
-	VERIFY_MUTATION(0, "paint", TUPLE, 0, 0, "include one whose type is damaged")
+	VERIFY_MUTATION(0, "paint", TUPLE, 0, 0, "include one whose type is damaged"),
+	VERIFY_MUTATION(0, "bend", NAME, 0, 0, "in @?, its name: isn't an identifier"),
+	VERIFY_MUTATION(0, "paint", UNBOUND, 0, SKD_IR_BIND_STORAGE,
+		"its binding: is set on a global that isn't bound"),
+	VERIFY_MUTATION(0, "fill", STORE, 0, SKD_IR_BIND_COUNT, "its binding: doesn't fit its type"),
+	VERIFY_MUTATION(2, "fib", TYPE, 0, 0, "in @fib, its type: is damaged or not a function's"),
+	VERIFY_MUTATION(3, "scan", EDGE, 0, 0, "phi: has a value from an edge no jump takes"),
+	VERIFY_MUTATION(4, "scaled", PRIMITIVE, 0, SKD_IR_FSIN, "it: is an instance and a primitive"),
+	VERIFY_MUTATION(5, "saturate", PRIMITIVE, 0, SKD_IR_FSTEP, "its type: doesn't fit its opcode")
 };
 
 enum Space { SPACE_STORAGE, SPACE_THREAD, SPACE_IMAGE, SPACE_NONE };
@@ -139,6 +147,31 @@ static SKDIRGlobal* verify_bound(const SKDIRModule* module, SKDUint32 ordinal) {
 	return SKD_NULLPTR;
 }
 
+static SKDIRGlobal* verify_unbound(const SKDIRModule* module) {
+	for skd_slice_each(SKDIRGlobal* const, elem, module->globals) {
+		if ((*elem)->storage != SKD_IR_STORAGE_BOUND) {
+			return *elem;
+		}
+	}
+	return SKD_NULLPTR;
+}
+
+// The head's first phi is given itself as the value of the first edge no jump takes.
+static SKDBool verify_take_edge(SKDIRFunction* fn) {
+	const SKDIRInst* const loop = verify_first(fn, SKD_IR_LOOP);
+	const SKDIRBlock* const body = loop ? skd_ir_block(fn, loop, 0) : SKD_NULLPTR;
+	SKDIRInst* const phi = body && skd_ir_count_phis(body, 0) != 0
+		? skd_slice_load(body->insts, 0).inst
+		: SKD_NULLPTR;
+	for (SKDLength n = phi ? skd_slice_length(skd_ir_operands(phi)) : 0, i = 0; i < n; i++) {
+		if (skd_ir_is_none(skd_ir_operand(phi, i))) {
+			skd_ir_store_operand(phi, i, skd_ir_value(skd_ir_result(phi)));
+			return true;
+		}
+	}
+	return false;
+}
+
 static const SKDType* verify_intern(SKDIRModule* module, SKDContext* ctx, SKDType type) {
 	const SKDType* made = SKD_NULLPTR;
 	return skd_type_intern(&module->types, ctx, type, &made) ? made : SKD_NULLPTR;
@@ -176,15 +209,26 @@ static const SKDType* verify_reference(SKDIRModule* module, SKDContext* ctx, con
 static SKDBool verify_mutate(SKDIRModule* module, SKDContext* ctx, const Mutation* mutation) {
 	SKDIRFunction* const fn = verify_find(module, mutation->function);
 	SKDIRGlobal* const global = verify_bound(module, mutation->index);
+	SKDIRGlobal* const unbound = verify_unbound(module);
 	const SKDType* parts[2] = { SKD_NULLPTR, SKD_NULLPTR };
 	const SKDType* made = SKD_NULLPTR;
 	const SKDType** slot = SKD_NULLPTR;
 	SKDType type = skd_type_void();
 	SKDSequentialType array;
-	if (!fn || (!global && (mutation->field == BINDING || mutation->field == STORE))) {
+	if (!fn || (!global && (mutation->field == BINDING || mutation->field == STORE))
+	 || (!unbound && mutation->field == UNBOUND))
+	{
 		return false;
 	}
 	switch (mutation->field) {
+	case NAME: fn->symbol.name = SKD_STRING("a\n#error "); return true;
+	case PRIMITIVE: fn->opcode = mutation->value; return true;
+	case EDGE: return verify_take_edge(fn);
+	case UNBOUND: unbound->binding.kind = (SKDUint8)mutation->value; return true;
+	case TYPE:
+		slot = &fn->symbol.type;
+		type = skd_type_scalar(SKD_SCALAR_KIND_UINT, 32);
+		break;
 	case STAGES: fn->stages = (SKDUint8)mutation->value; return true;
 	case SCOPE: fn->scope = (SKDUint8)mutation->value; return true;
 	case MODES: fn->modes = (SKDUint8)mutation->value; return true;
@@ -1031,13 +1075,59 @@ static SKDBool verify_literal_case(Suite* suite, const LiteralCase* test) {
 	    || suite_fail(suite, "{} on place {}: wanted '{}'", name, test->space, want);
 }
 
+// An array of 0 values is unsized and is only allowed behind a reference.
+static SKDBool verify_unsized(Suite* suite, SKDUint64 count, SKDString message) {
+	SKDContext* const ctx = &suite->host.context;
+	SKDIRModule module;
+	SKDIRBuilder b;
+	SKDSequentialType array;
+	skd_ir_module_init(&module, ctx);
+	const SKDType* const u32 = verify_intern(&module, ctx, skd_type_scalar(SKD_SCALAR_KIND_UINT, 32));
+	const SKDType* parts[1] = { verify_intern(&module, ctx, skd_type_void()) };
+	const SKDType* const fn = verify_signature(&module, ctx, parts, 1, SKD_NULLPTR);
+	const SKDType* values = SKD_NULLPTR;
+	if (u32) {
+		skd_type_sequential(&array, SKD_TYPE_KIND_ARRAY, u32, count);
+		values = verify_intern(&module, ctx, array.type);
+	}
+	skd_ir_builder_init(&b, &module, ctx);
+	if (fn && values) {
+		skd_ir_function_begin(&b, SKD_STRING("unused"), fn, SKD_IR_LINKAGE_INTERNAL, false);
+		skd_ir_build_value(&b, SKD_IR_UNDEF, values, SKD_NULLPTR, 0);
+		skd_ir_build_terminator(&b, SKD_IR_RETURN, SKD_NULLPTR, 0);
+		skd_ir_function_end(&b);
+	}
+	const SKDString want = skd_string_length(message) != 0 ? message : SKD_STRING("no error");
+	return verify_expect(suite, &module, &b, fn && values, message)
+	    || suite_fail(suite, "an undef of {} values: wanted '{}'", count, want);
+}
+
+static SKDBool verify_more_inputs(Suite* suite, SuiteModules* modules, SKDString* images) {
+	static const SKDString PATHS[3] = {
+		SKD_STRING_INIT("cases/build-const-fn.bento"), SKD_STRING_INIT("cases/build-const-for.bento"),
+		SKD_STRING_INIT("cases/build-value-generics.bento")
+	};
+	const SKDIRModule* const std = suite_std(suite);
+	for (SKDLength i = 0; i < 3; i++) {
+		SKDIRModule* built = SKD_NULLPTR;
+		if (suite_build(suite, modules, PATHS[i], &built) != SKD_STATUS_OK
+		 || suite_write_image(suite, built, &images[i]) != SKD_STATUS_OK)
+		{
+			return false;
+		}
+	}
+	return std && suite_write_image(suite, std, &images[3]) == SKD_STATUS_OK;
+}
+
 static SKDBool verify_test(Suite* suite) {
 	SuiteModules modules;
-	SKDString images[2];
+	SKDString images[6];
 	suite_modules_init(&modules, &suite->host.context);
 	SKDBool ok = verify_inputs(suite, &modules, &modules.linked, images)
-	          && verify_check(suite, images[0], SKD_NULLPTR)
-	          && verify_check(suite, images[1], SKD_NULLPTR);
+	          && verify_more_inputs(suite, &modules, images + 2);
+	for (SKDLength i = 0; ok && i < SKD_COUNTOF(images); i++) {
+		ok = verify_check(suite, images[i], SKD_NULLPTR);
+	}
 	for (SKDLength n = SKD_COUNTOF(VERIFY_MUTATIONS), i = 0; ok && i < n; i++) {
 		ok = verify_check(suite, images[VERIFY_MUTATIONS[i].module], &VERIFY_MUTATIONS[i]);
 	}
@@ -1080,6 +1170,9 @@ static SKDBool verify_test(Suite* suite) {
 	  && verify_kind_parts(suite, SKD_TYPE_KIND_ENUM)
 	  && verify_kind_parts(suite, SKD_TYPE_KIND_VECTOR)
 	  && verify_kind_parts(suite, SKD_TYPE_KIND_ARRAY)
+	  && verify_unsized(suite, 4, SKD_STRING(""))
+	  && verify_unsized(suite, 0,
+	                    SKD_STRING("undef: has operands or results its opcode does not allow"))
 	  && verify_classify(suite, false, SKD_STRING(""))
 	  && verify_classify(suite, true,
 	                     SKD_STRING("isnormal: has operands or results its opcode does not allow"));

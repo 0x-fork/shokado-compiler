@@ -162,6 +162,20 @@ void skd_stream_print_repeat(SKDStream* stream, SKDUint8 c, SKDLength count) {
 	}
 }
 
+SKDStream* skd_stream_print_quoted(SKDStream* stream, SKDString text) {
+	skd_stream_print_char(stream, '"');
+	for skd_slice_each(const SKDUint8, elem, text) {
+		const SKDUint8 c = *elem;
+		if (c < 0x20 || c > 0x7e || c == '"' || c == '\\') {
+			skd_fmt(stream, "\\{}{}{}", (c >> 6) & 7, (c >> 3) & 7, c & 7);
+		} else {
+			skd_stream_print_char(stream, c);
+		}
+	}
+	skd_stream_print_char(stream, '"');
+	return stream;
+}
+
 static SKDStatus skd_memory_stream_read(SKDStream* stream, SKDOffset offset, void* data,
                                         SKDUint64 length, SKDUint64* transferred)
 {

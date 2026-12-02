@@ -96,6 +96,7 @@ SKD_API void skd_stream_print_s64(SKDStream* stream, SKDSint64 value);
 SKD_API void skd_stream_print_base(SKDStream* stream, SKDUint64 value, SKDUint32 base,
                                    SKDUint32 digits);
 SKD_API void skd_stream_print_repeat(SKDStream* stream, SKDUint8 c, SKDLength count);
+SKD_API SKDStream* skd_stream_print_quoted(SKDStream* stream, SKDString text);
 
 SKD_API SKDStream* skd_memory_stream_init(SKDMemoryStream* memory_stream, SKDString memory);
 SKD_INLINE SKDString skd_memory_stream_text(const SKDMemoryStream* memory_stream) {

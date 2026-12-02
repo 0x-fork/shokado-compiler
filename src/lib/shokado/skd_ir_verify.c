@@ -57,6 +57,48 @@ struct SKDIRVerify {
 static void skd_ir_verify_block(SKDIRVerify* verify, const SKDIRBlock* block,
                                 SKDIRVerifyOwners owners);
 
+static SKDBool skd_ir_verify_all(SKDString text, SKDBool (*in)(SKDUint8 c)) {
+	for (SKDLength n = skd_string_length(text), i = 0; i < n; i++) {
+		if (!in(skd_string_at(text, i))) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static SKDBool skd_ir_verify_is_identifier(SKDString name) {
+	return skd_char_is_alpha(skd_string_at(name, 0)) && skd_ir_verify_all(name, skd_char_is_alnum);
+}
+
+// Identifiers and numbers joined by '.'. Overloads and instances end in a number. A struct written
+// in place is named after the field it is written for.
+static SKDBool skd_ir_verify_is_unqualified(SKDString name) {
+	SKDString rest = name;
+	for (SKDBool first = true;; first = false) {
+		const SKDLength dot = skd_string_index(rest, '.');
+		const SKDString part = skd_string_slice(rest, 0, dot);
+		const SKDBool number = !first && skd_string_length(part) != 0
+		                    && skd_ir_verify_all(part, skd_char_is_digit);
+		if (!number && !skd_ir_verify_is_identifier(part)) {
+			return false;
+		} else if (dot == skd_string_length(rest)) {
+			return true;
+		}
+		rest = skd_string_drop(rest, dot + 1);
+	}
+}
+
+static SKDBool skd_ir_verify_is_name(SKDString name) {
+	const SKDLength split = skd_string_index(name, ':');
+	const SKDString rest = skd_string_drop(name, split);
+	if (split == skd_string_length(name)) {
+		return skd_ir_verify_is_unqualified(name);
+	}
+	return skd_ir_verify_is_identifier(skd_string_slice(name, 0, split))
+	    && skd_string_begins(rest, SKD_STRING("::"))
+	    && skd_ir_verify_is_unqualified(skd_string_drop(rest, 2));
+}
+
 static SKDString skd_ir_verify_label(const SKDIRInst* inst) {
 	return inst ? SKD_IR_OPCODES[skd_ir_opcode(inst)].name : SKD_STRING("parameters");
 }
@@ -66,7 +108,9 @@ static void skd_ir_verify_report_(SKDIRVerify* verify, SKDString subject, SKDStr
 {
 	SKDContext* const ctx = verify->ctx;
 	const SKDDiagnostic diag = skd_diagnostic_bare(SKD_STATUS_INVALID);
-	const SKDString owner = verify->owner;
+	const SKDString named = verify->owner;
+	const SKDBool shown = skd_string_length(named) == 0 || skd_ir_verify_is_name(named);
+	const SKDString owner = shown ? named : SKD_STRING("?");
 	if (value != SKD_IR_VALUE_NONE) {
 		skd_report(ctx, diag, "in @{}, {}: {} %r{}", owner, subject, message, value);
 	} else {
@@ -185,6 +229,16 @@ static void skd_ir_verify_edge(SKDIRVerify* verify, const SKDIRInst* jump, SKDIR
 		const SKDBool literal = present && skd_ir_is_literal_at(phi, edge);
 		if (!literal && !skd_ir_verify_is_defined(verify, value)) {
 			skd_ir_verify_fail_at(verify, jump, "leaves a phi without a defined value,", value);
+		}
+	}
+}
+
+static void skd_ir_verify_untaken(SKDIRVerify* verify, SKDIRInsts phis, SKDLength edge) {
+	for skd_slice_each(const SKDIRSlot, elem, phis) {
+		const SKDIRInst* const phi = elem->inst;
+		const SKDBool present = edge < skd_slice_length(skd_ir_operands(phi));
+		if (present && !skd_ir_is_none(skd_ir_operand(phi, edge))) {
+			skd_ir_verify_fail(verify, phi, "has a value from an edge no jump takes");
 		}
 	}
 }
@@ -502,6 +556,16 @@ static void skd_ir_verify_nested(SKDIRVerify* verify, const SKDIRInst* inst,
 		skd_ir_verify_block(verify, skd_ir_block(fn, inst, i), inner);
 	}
 	if (body) {
+		const SKDIRInsts heads = { skd_slice_data(body->insts), skd_ir_count_phis(body, 0) };
+		for (SKDLength n = (SKDLength)body->continues + body->breaks, i = 0; i < n; i++) {
+			if (skd_bitset_test(&edges, i)) {
+				continue;
+			} else if (i < body->continues) {
+				skd_ir_verify_untaken(verify, heads, i + 1);
+			} else {
+				skd_ir_verify_untaken(verify, after, i - body->continues);
+			}
+		}
 		skd_bitset_fini(&edges);
 	}
 }
@@ -943,6 +1007,24 @@ static SKDBool skd_ir_verify_order(const SKDType* enumeration) {
 	return true;
 }
 
+static SKDBool skd_ir_verify_enum_names(const SKDType* enumeration) {
+	for skd_slice_each(const SKDEnumerator, elem, enumeration->as.enumeration.enums) {
+		if (!skd_ir_verify_is_identifier(elem->name)) {
+			return false;
+		}
+	}
+	return skd_ir_verify_is_name(enumeration->as.enumeration.name);
+}
+
+static SKDBool skd_ir_verify_field_names(const SKDType* structure) {
+	for skd_slice_enumerate(i, structure->parts) {
+		if (!skd_ir_verify_is_identifier(structure->as.structure.names[i])) {
+			return false;
+		}
+	}
+	return skd_ir_verify_is_name(structure->as.structure.name);
+}
+
 static SKDBool skd_ir_verify_first(const SKDTypeKindRow* row, const SKDType* first) {
 	const SKDUint32 kinds = skd_type_kinds(first);
 	return (row->first >> first->kind & 1u) != 0
@@ -963,17 +1045,19 @@ static SKDBool skd_ir_verify_kind(const SKDType* type) {
 	switch (type->kind) {
 	case SKD_TYPE_KIND_PARAM:
 		return skd_ir_verify_param_type(type) && skd_ir_verify_values(type)
-		    && skd_string_length(type->as.param.name) != 0;
+		    && skd_ir_verify_is_identifier(type->as.param.name);
 	case SKD_TYPE_KIND_FUNCTION:
 		return skd_slice_length(skd_type_generics(p[0])) == 0
-		    && skd_string_length(type->as.function) != 0;
+		    && skd_ir_verify_is_name(type->as.function);
 	case SKD_TYPE_KIND_TABLE:
 		return (p[0]->kind != SKD_TYPE_KIND_DOMAIN || skd_type_domain_count(p[0]) <= 0xffffffffu)
 		    && skd_type_key_count(p[0]) != 0;
-	case SKD_TYPE_KIND_ENUM: return skd_ir_verify_order(type);
-	case SKD_TYPE_KIND_DOMAIN: return skd_ir_verify_domain(type);
+	case SKD_TYPE_KIND_ENUM: return skd_ir_verify_order(type) && skd_ir_verify_enum_names(type);
+	case SKD_TYPE_KIND_DOMAIN:
+		return skd_ir_verify_domain(type) && skd_ir_verify_is_name(type->as.domain.name);
 	case SKD_TYPE_KIND_STRUCT:
 		return (!skd_type_is_generic(type) || m != 0) && skd_ir_verify_inputs(type)
+		    && skd_ir_verify_field_names(type)
 		    && (!skd_type_is_feature(type) || skd_ir_verify_feature(type));
 	case SKD_TYPE_KIND_REFERENCE:
 		return !skd_type_in(type, SKD_SPACE_IMAGE)
@@ -1225,17 +1309,11 @@ static SKDBool skd_ir_verify_is_instance_signature(const SKDType* type, const SK
 	return true;
 }
 
-static SKDBool skd_ir_verify_is_unqualified(SKDString name) {
-	return skd_string_length(name) != 0 && skd_string_index(name, ':') == skd_string_length(name);
-}
-
 static SKDBool skd_ir_verify_imported(const SKDIRVerify* verify, SKDString name) {
 	const SKDLength split = skd_string_index(name, ':');
-	const SKDString rest = skd_string_drop(name, split);
 	const SKDString module = skd_string_slice(name, 0, split);
-	const SKDString tail = skd_string_drop(rest, 2);
 	SKDUint32 found = 0;
-	return skd_string_begins(rest, SKD_STRING("::")) && skd_ir_verify_is_unqualified(tail)
+	return split < skd_string_length(name) && skd_ir_verify_is_name(name)
 	    && skd_set_find(skd_string, &verify->imports, module, &found);
 }
 
@@ -1255,13 +1333,13 @@ static SKDBool skd_ir_verify_writes_depth(const SKDIRFunction* fn) {
 static void skd_ir_verify_header(SKDIRVerify* verify) {
 	const SKDIRModule* const module = verify->module;
 	verify->owner = module->name;
-	if (skd_string_length(module->name) != 0 && !skd_ir_verify_is_unqualified(module->name)) {
-		skd_ir_verify_report(verify, "its module name", "is qualified");
+	if (skd_string_length(module->name) != 0 && !skd_ir_verify_is_identifier(module->name)) {
+		skd_ir_verify_report(verify, "its module name", "isn't an identifier");
 	}
 	for skd_slice_each(const SKDString, elem, module->imports) {
 		verify->owner = *elem;
-		if (!skd_ir_verify_is_unqualified(*elem)) {
-			skd_ir_verify_report(verify, "an import", "is not an unqualified module name");
+		if (!skd_ir_verify_is_identifier(*elem)) {
+			skd_ir_verify_report(verify, "an import", "isn't an identifier");
 		}
 		skd_set_insert(verify->ctx, skd_string, &verify->imports, *elem);
 	}
@@ -1309,7 +1387,9 @@ static void skd_ir_verify_signature(SKDIRVerify* verify, const SKDIRFunction* fn
 	const SKDBool primitive = fn->opcode != SKD_IR_NOP || fn->intrinsic != SKD_IR_INTRINSIC_NONE;
 	const SKDType* const signature = fn->symbol.type;
 	verify->owner = fn->symbol.name;
-	if (fn->symbol.linkage > SKD_IR_LINKAGE_IMPORT) {
+	if (!skd_ir_verify_is_name(fn->symbol.name)) {
+		skd_ir_verify_report(verify, "its name", "isn't an identifier");
+	} else if (fn->symbol.linkage > SKD_IR_LINKAGE_IMPORT) {
 		skd_ir_verify_report(verify, "its linkage", "is none that exists");
 	} else if (!skd_ir_is_declarable(fn->opcode)) {
 		skd_ir_verify_report(verify, "its opcode", "is none a function can be lowered to");
@@ -1341,12 +1421,14 @@ static void skd_ir_verify_signature(SKDIRVerify* verify, const SKDIRFunction* fn
 	        && (fn->stage != SKD_IR_STAGE_NONE || fn->opcode != SKD_IR_NOP || fn->instance))
 	{
 		skd_ir_verify_report(verify, "it", "is a template and an entry point, primitive, or instance");
+	} else if (fn->instance && primitive) {
+		skd_ir_verify_report(verify, "it", "is an instance and a primitive");
 	} else if (!fn->instance
 	        && !skd_ir_body(fn) != (primitive || fn->symbol.linkage == SKD_IR_LINKAGE_IMPORT))
 	{
 		skd_ir_verify_report(verify, "its body",
 			"is there for a primitive or an import, or missing for anything else");
-	} else if (fn->symbol.linkage == SKD_IR_LINKAGE_IMPORT
+	} else if ((fn->symbol.linkage == SKD_IR_LINKAGE_IMPORT || (fn->instance && !skd_ir_body(fn)))
 	        && !skd_ir_verify_imported(verify, fn->symbol.name))
 	{
 		skd_ir_verify_report(verify, "its name", "isn't qualified by a module it imports");
@@ -1360,6 +1442,8 @@ static void skd_ir_verify_signature(SKDIRVerify* verify, const SKDIRFunction* fn
 	         || skd_type_result(signature) != &SKD_TYPE_U32))
 	{
 		skd_ir_verify_report(verify, "its type", "isn't an intrinsic's, 'fn[T]() -> u32'");
+	} else if (fn->opcode != SKD_IR_NOP && !skd_ir_fits_opcode(signature, fn->opcode)) {
+		skd_ir_verify_report(verify, "its type", "doesn't fit its opcode");
 	} else if (fn->method
 	        && (fn->stage != SKD_IR_STAGE_NONE || skd_slice_length(skd_type_params(signature)) == 0))
 	{
@@ -1585,12 +1669,17 @@ static SKDBool skd_ir_verify_callee(SKDIRVerify* verify, const SKDIRFunction* fn
 	return skd_ir_verify_binds(verify, pattern, type);
 }
 
+static void skd_ir_verify_template_signatures(SKDIRVerify* verify) {
+	verify->generic = true;
+	for skd_slice_each(SKDIRFunction* const, elem, verify->module->templates) {
+		skd_ir_verify_signature(verify, *elem);
+	}
+	verify->generic = false;
+}
+
 static void skd_ir_verify_templates(SKDIRVerify* verify) {
 	const SKDIRFunctions templates = verify->module->templates;
 	verify->generic = true;
-	for skd_slice_each(SKDIRFunction* const, elem, templates) {
-		skd_ir_verify_signature(verify, *elem);
-	}
 	for skd_slice_each(SKDIRFunction* const, elem, templates) {
 		const SKDIRFunction* const fn = *elem;
 		verify->owner = fn->symbol.name;
@@ -1610,7 +1699,9 @@ static SKDBool skd_ir_verify_bound(const SKDIRGlobal* global) {
 	const SKDIRBinding binding = global->binding;
 	const SKDIRBind kind = (SKDIRBind)binding.kind;
 	const SKDType* const type = global->symbol.type;
-	if (skd_slice_length(global->data) != 0 || binding.interpolate != 0 || binding.index != 0) {
+	if (kind >= SKD_IR_BIND_COUNT || skd_slice_length(global->data) != 0 || binding.interpolate != 0
+	 || binding.index != 0)
+	{
 		return false;
 	} else if (skd_ir_bind_is_handle(kind)) {
 		return skd_ir_bind_takes(kind, type);
@@ -1622,6 +1713,11 @@ static SKDBool skd_ir_verify_bound(const SKDIRGlobal* global) {
 	    && type->kind != SKD_TYPE_KIND_REFERENCE
 	    && (kind == SKD_IR_BIND_STORAGE || !skd_type_unsized(type))
 	    && (leaf->kind != SKD_TYPE_KIND_STRUCT || skd_type_layout(leaf) != SKD_LAYOUT_NONE);
+}
+
+static SKDBool skd_ir_verify_unbound(SKDIRBinding binding) {
+	return binding.number == 0 && binding.kind == SKD_IR_BIND_NONE && binding.interpolate == 0
+	    && binding.index == 0;
 }
 
 static SKDBool skd_ir_verify_data(const SKDIRGlobal* global) {
@@ -1640,12 +1736,14 @@ static void skd_ir_verify_module(SKDIRVerify* verify) {
 	const SKDIRModule* const module = verify->module;
 	SKDLength* start = verify->starts;
 	skd_ir_verify_header(verify);
-	skd_ir_verify_templates(verify);
+	skd_ir_verify_template_signatures(verify);
 	for skd_slice_each(SKDIRGlobal* const, elem, module->globals) {
 		const SKDIRGlobal* const global = *elem;
 		const SKDType* const type = global->symbol.type;
 		verify->owner = global->symbol.name;
-		if (!skd_ir_verify_type(verify, type, true) || skd_type_is_generic(type)) {
+		if (!skd_ir_verify_is_name(global->symbol.name)) {
+			skd_ir_verify_report(verify, "its name", "isn't an identifier");
+		} else if (!skd_ir_verify_type(verify, type, true) || skd_type_is_generic(type)) {
 			skd_ir_verify_report(verify, "its type", "is damaged");
 		} else if (global->symbol.linkage > SKD_IR_LINKAGE_IMPORT) {
 			skd_ir_verify_report(verify, "its linkage", "is none that exists");
@@ -1655,6 +1753,8 @@ static void skd_ir_verify_module(SKDIRVerify* verify) {
 		const SKDBool bound = global->storage == SKD_IR_STORAGE_BOUND;
 		if (bound && !skd_ir_verify_bound(global)) {
 			skd_ir_verify_report(verify, "its binding", "doesn't fit its type");
+		} else if (!bound && !skd_ir_verify_unbound(global->binding)) {
+			skd_ir_verify_report(verify, "its binding", "is set on a global that isn't bound");
 		} else if (!bound && !skd_ir_verify_data(global)) {
 			skd_ir_verify_report(verify, "its data", "doesn't fit its type and storage");
 		}
@@ -1663,6 +1763,7 @@ static void skd_ir_verify_module(SKDIRVerify* verify) {
 	for skd_slice_each(SKDIRFunction* const, elem, module->functions) {
 		skd_ir_verify_signature(verify, *elem);
 	}
+	skd_ir_verify_templates(verify);
 	for skd_slice_each(SKDIRFunction* const, elem, module->functions) {
 		verify->has_const_ops = false;
 		skd_ir_verify_function(verify, *elem);

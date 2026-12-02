@@ -249,6 +249,72 @@ SKDBool skd_ir_is_masked(SKDUint32 opcode) {
 	return skd_ir_image_mask(opcode) < SKD_IR_FIXED_LIMIT;
 }
 
+static SKDUint32 skd_ir_operand_bit(const SKDType* param, SKDBool masked) {
+	return masked && param->kind == SKD_TYPE_KIND_STRUCT ? param->as.structure.operand : 0;
+}
+
+static void skd_ir_push_arg_operand(SKDIRArgOperand* operands, SKDLength* count,
+                                    SKDIRArgOperand operand)
+{
+	if (*count < SKD_IR_LIMIT) {
+		operands[*count] = operand;
+	}
+	*count += 1;
+}
+
+SKDLength skd_ir_arg_operands(const SKDType* callee, SKDUint32 opcode, SKDIRArgOperand* operands) {
+	const SKDTypes params = skd_type_params(callee);
+	const SKDBool masked = skd_ir_is_masked(opcode);
+	SKDLength count = 0;
+	SKDUint32 mask = 0;
+	if (skd_ir_names_type(opcode)) {
+		const SKDIRArgOperand type = { SKD_IR_ARG_TYPE, 0, 0, 0 };
+		skd_ir_push_arg_operand(operands, &count, type);
+	}
+	for skd_slice_enumerate(i, params) {
+		const SKDUint32 group = skd_ir_operand_bit(skd_slice_load(params, i), masked);
+		const SKDIRArgOperand value = { SKD_IR_ARG_VALUE, (SKDUint32)i, 0, 0 };
+		mask |= group;
+		if (group == 0) {
+			skd_ir_push_arg_operand(operands, &count, value);
+		}
+	}
+	if (!masked) {
+		return count;
+	}
+	const SKDIRArgOperand bits = { SKD_IR_ARG_MASK, 0, 0, mask };
+	skd_ir_push_arg_operand(operands, &count, bits);
+	for (SKDUint32 bit = 1; bit != 0 && bit <= mask; bit <<= 1) {
+		for skd_slice_enumerate(i, params) {
+			const SKDType* const group = skd_slice_load(params, i);
+			const SKDBool grouped = skd_ir_operand_bit(group, masked) == bit;
+			for (SKDLength n_fields = grouped ? skd_type_length(group) : 0, j = 0; j < n_fields; j++) {
+				const SKDIRArgOperand field = { SKD_IR_ARG_FIELD, (SKDUint32)i, (SKDUint32)j, 0 };
+				skd_ir_push_arg_operand(operands, &count, field);
+			}
+		}
+	}
+	return count;
+}
+
+const SKDType* skd_ir_arg_operand_type(const SKDType* callee, SKDIRArgOperand operand) {
+	const SKDType* const param = skd_slice_load(skd_type_params(callee), operand.param);
+	switch (operand.kind) {
+	case SKD_IR_ARG_FIELD: return skd_type_member(param, operand.field);
+	case SKD_IR_ARG_MASK: return &SKD_TYPE_U32;
+	default: return param;
+	}
+}
+
+SKDBool skd_ir_fits_opcode(const SKDType* callee, SKDUint32 opcode) {
+	const SKDIROpcodeRow* const row = &SKD_IR_OPCODES[opcode];
+	const SKDType* const result = skd_type_result(callee);
+	const SKDLength n_results = result->kind == SKD_TYPE_KIND_TUPLE ? skd_type_length(result) : 1;
+	SKDIRArgOperand operands[SKD_IR_LIMIT];
+	const SKDLength n_operands = skd_ir_arg_operands(callee, opcode, operands);
+	return n_operands >= row->least && n_operands <= row->most && n_results == row->results;
+}
+
 SKDBool skd_ir_is_atomic(SKDUint32 opcode) {
 	return SKD_IR_OPCODES[opcode].typing == SKD_IR_TYPING_ATOMIC;
 }
@@ -1526,7 +1592,7 @@ static const SKDIRTypingRow* skd_ir_typing_row(SKDUint32 opcode) {
 
 static SKDBool skd_ir_is_value_type(const SKDType* type, SKDBool refers) {
 	return type->kind != SKD_TYPE_KIND_SIGNATURE && !skd_type_is_function(type)
-	    && (refers || type->kind != SKD_TYPE_KIND_REFERENCE);
+	    && (refers || type->kind != SKD_TYPE_KIND_REFERENCE) && !skd_type_is_runtime_sized(type);
 }
 
 SKDBool skd_ir_check_typing(const SKDIRInstTypes* types) {
@@ -2848,16 +2914,15 @@ const SKDIRInst* skd_ir_image_source(const SKDIRFunction* fn, SKDIRValue image) 
 void skd_ir_mark_sample(const SKDIRFunction* fn, const SKDIRInst* inst, SKDUint8* marks) {
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
 	const SKDIROpcode dense = skd_ir_dense(opcode);
-	const SKDIRValue operand = skd_ir_index(inst, 0);
-	const SKDType* const image = skd_ir_value_type(fn, operand);
-	SKDUint8 mark;
-	if (skd_ir_uncompared(dense) != dense) {
-		mark = SKD_IR_SAMPLE_COMPARED;
-	} else if (opcode == SKD_IR_IMGLOAD && image->as.image.kind != SKD_IMAGE_STORAGE) {
-		mark = SKD_IR_SAMPLE_FETCHED;
-	} else {
+	const SKDBool compared = skd_ir_uncompared(dense) != dense;
+	if (!compared && opcode != SKD_IR_IMGLOAD) {
 		return;
 	}
+	const SKDIRValue operand = skd_ir_index(inst, 0);
+	if (!compared && skd_ir_value_type(fn, operand)->as.image.kind == SKD_IMAGE_STORAGE) {
+		return;
+	}
+	const SKDUint8 mark = compared ? SKD_IR_SAMPLE_COMPARED : SKD_IR_SAMPLE_FETCHED;
 	const SKDIRInst* const source = skd_ir_image_source(fn, operand);
 	if (source && skd_ir_opcode(source) == SKD_IR_GLOBAL) {
 		marks[skd_ir_index(source, 0)] |= mark;
@@ -3508,7 +3573,9 @@ void skd_ir_print(SKDStream* stream, const SKDIRModule* module) {
 	}
 	for (SKDLength n = skd_slice_length(module->files), i = 0; i < n; i++) {
 		const SKDIRFile* const file = skd_slice_addr(module->files, i);
-		skd_fmt(stream, "file {} \"{}\" \"{}\" ", i, file->name, file->path);
+		skd_fmt(stream, "file {} ", i);
+		skd_stream_print_char(skd_stream_print_quoted(stream, file->name), ' ');
+		skd_stream_print_char(skd_stream_print_quoted(stream, file->path), ' ');
 		for (SKDLength m = sizeof file->hash.bytes, j = 0; j < m; j++) {
 			skd_stream_print_base(stream, file->hash.bytes[j], 16, 2);
 		}

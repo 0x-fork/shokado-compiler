@@ -69,7 +69,7 @@ struct BTOBuild {
 	SKDVec(SKDIROperand)                        values;          // backed by a scratch arena of the context
 	SKDVec(SKDIROperand)                        inputs;          // backed by a scratch arena of the context
 	SKDVec(BTOBuildScope)                       scopes;          // contexts given in each open block, backed by a scratch arena of the context
-	SKDVec(BTOOperand)                          call_operands;   // operands of the opcode being called, backed by a scratch arena of the context
+	SKDVec(SKDIRArgOperand)                     call_operands;   // operands of the opcode being called, backed by a scratch arena of the context
 	SKDTable                                    globals_by_node; // backed by a scratch arena of the context
 	SKDTable                                    bound;           // bound globals by name, type, and binding, backed by a scratch arena of the context
 	SKDLength                                   first;           // the generic of the function's first value argument
@@ -834,71 +834,16 @@ static SKDIROpcode bto_build_callee(BTOBuild* build, const BTOASTNode* call, SKD
 	return SKD_IR_CALL;
 }
 
-static SKDUint32 bto_build_operand_bit(const SKDType* param, SKDBool masked) {
-	return masked && param->kind == SKD_TYPE_KIND_STRUCT ? param->as.structure.operand : 0;
-}
-
-static void bto_build_push_operand(BTOOperand* operands, SKDLength* count, BTOOperand operand) {
-	if (*count < SKD_IR_LIMIT) {
-		operands[*count] = operand;
-	}
-	*count += 1;
-}
-
-SKDLength bto_build_call_operands(const SKDType* callee, SKDUint32 opcode, BTOOperand* operands) {
-	const SKDTypes params = skd_type_params(callee);
-	const SKDBool masked = skd_ir_is_masked(opcode);
-	SKDLength count = 0;
-	SKDUint32 mask = 0;
-	if (skd_ir_names_type(opcode)) {
-		const BTOOperand type = { BTO_OPERAND_TYPE, 0, 0, 0 };
-		bto_build_push_operand(operands, &count, type);
-	}
-	for skd_slice_enumerate(i, params) {
-		const SKDUint32 group = bto_build_operand_bit(skd_slice_load(params, i), masked);
-		const BTOOperand value = { BTO_OPERAND_VALUE, (SKDUint32)i, 0, 0 };
-		mask |= group;
-		if (group == 0) {
-			bto_build_push_operand(operands, &count, value);
-		}
-	}
-	if (!masked) {
-		return count;
-	}
-	const BTOOperand bits = { BTO_OPERAND_MASK, 0, 0, mask };
-	bto_build_push_operand(operands, &count, bits);
-	for (SKDUint32 bit = 1; bit != 0 && bit <= mask; bit <<= 1) {
-		for skd_slice_enumerate(i, params) {
-			const SKDType* const group = skd_slice_load(params, i);
-			const SKDBool grouped = bto_build_operand_bit(group, masked) == bit;
-			for (SKDLength n_fields = grouped ? skd_type_length(group) : 0, j = 0; j < n_fields; j++) {
-				const BTOOperand field = { BTO_OPERAND_FIELD, (SKDUint32)i, (SKDUint32)j, 0 };
-				bto_build_push_operand(operands, &count, field);
-			}
-		}
-	}
-	return count;
-}
-
-const SKDType* bto_build_operand_type(const SKDType* callee, BTOOperand operand) {
-	const SKDType* const param = skd_slice_load(skd_type_params(callee), operand.param);
-	switch (operand.kind) {
-	case BTO_OPERAND_FIELD: return skd_type_member(param, operand.field);
-	case BTO_OPERAND_MASK: return &SKD_TYPE_U32;
-	default: return param;
-	}
-}
-
 static SKDIROperand bto_build_operand(BTOBuild* build, const BTOASTNode* call,
                                       const SKDType* callee, const SKDIROperand* args,
-                                      BTOOperand operand)
+                                      SKDIRArgOperand operand)
 {
-	if (operand.kind == BTO_OPERAND_MASK) {
+	if (operand.kind == SKD_IR_ARG_MASK) {
 		return skd_ir_literal(operand.mask);
 	}
-	const SKDType* const type = bto_build_operand_type(callee, operand);
+	const SKDType* const type = skd_ir_arg_operand_type(callee, operand);
 	const SKDType* const param = skd_slice_load(skd_type_params(callee), operand.param);
-	const SKDBool field = operand.kind == BTO_OPERAND_FIELD;
+	const SKDBool field = operand.kind == SKD_IR_ARG_FIELD;
 	if (!skd_type_is_const_param_at(callee, operand.param)) {
 		return field
 			? bto_build_extract(build, type, args[operand.param], operand.field)
@@ -1056,7 +1001,7 @@ static SKDIROperand bto_build_call(BTOBuild* build, BTOASTNode* call, SKDLength 
 		return skd_ir_build_cast(builder, opcode, result, args[0], from);
 	}
 	skd_vec_resize(build->ctx, build->call_operands, SKD_IR_LIMIT);
-	const SKDLength n_operands = bto_build_call_operands(type, opcode, build->call_operands);
+	const SKDLength n_operands = skd_ir_arg_operands(type, opcode, build->call_operands);
 	for (SKDLength i = 0; i < n_operands; i++) {
 		operands[i] = bto_build_operand(build, call, type, args, build->call_operands[i]);
 	}
@@ -2363,7 +2308,7 @@ static void bto_build_files(BTOBuild* build) {
 	S(o, functions, 64) S(o, templates, 16) S(o, indexed, 16) M(o, keys, 16) H(o, globals_by_node) \
 	H(o, bound) M(o, variables, 64) V(o, loops, BTOBuildLoop, 16) V(o, branches, SKDBool, 16) \
 	V(o, values, SKDIROperand, 256) V(o, inputs, SKDIROperand, 16) V(o, scopes, BTOBuildScope, 8) \
-	V(o, call_operands, BTOOperand, SKD_IR_LIMIT)
+	V(o, call_operands, SKDIRArgOperand, SKD_IR_LIMIT)
 
 BTOBuild* bto_build_new(BTOAST* ast, SKDIRModule* module, SKDContext* ctx) {
 	BTOBuild* const build = SKD_ALLOC(ctx, &module->arena.allocator, BTOBuild, true);

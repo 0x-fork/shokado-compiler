@@ -213,7 +213,7 @@ static SKDBool skd_opt_fold_splice(SKDOptFold* fold, const SKDIRInst* inst, SKDL
 	const SKDLength n_heads = skd_ir_count_phis(block, 0);
 	const SKDIRInst* const last = skd_ir_block_tail(block);
 	const SKDBool ends = skd_ir_opcode(last) == (loop ? SKD_IR_BREAK : SKD_IR_YIELD);
-	const SKDLength edge = loop ? skd_ir_index(last, 0) : pick;
+	const SKDLength edge = loop && ends ? skd_ir_index(last, 0) : pick;
 	for (SKDLength n = skd_slice_length(inner) - ends, i = n_heads; i < n; i++) {
 		skd_vec_push(pass->ctx, *out, skd_slice_load(inner, i));
 	}

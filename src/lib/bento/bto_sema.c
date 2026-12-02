@@ -3733,18 +3733,18 @@ static void bto_sema_add_edge(BTOSema* sema, const BTOASTNode* call, const BTOAS
 }
 
 static SKDBool bto_sema_operand_type(const SKDType* instance, const BTOASTPart* args,
-                                     BTOOperand operand, SKDIROperandType* type)
+                                     SKDIRArgOperand operand, SKDIROperandType* type)
 {
-	type->type = bto_build_operand_type(instance, operand);
+	type->type = skd_ir_arg_operand_type(instance, operand);
 	type->value = operand.mask;
-	type->literal = operand.kind == BTO_OPERAND_MASK || operand.kind == BTO_OPERAND_TYPE;
+	type->literal = operand.kind == SKD_IR_ARG_MASK || operand.kind == SKD_IR_ARG_TYPE;
 	if (type->literal || !skd_type_is_static(instance, operand.param)) {
 		return true;
 	}
 	const BTOASTPart* const arg = &args[operand.param];
 	const SKDType* const param = skd_slice_load(skd_type_params(instance), operand.param);
 	const SKDUint64* const values = bto_ast_part_values(arg);
-	const SKDLength offset = operand.kind == BTO_OPERAND_FIELD
+	const SKDLength offset = operand.kind == SKD_IR_ARG_FIELD
 		? skd_const_offset(param, operand.field)
 		: 0;
 	type->literal = true;
@@ -3766,11 +3766,11 @@ static const SKDType* bto_sema_check_operands(BTOSema* sema, const BTOASTNode* c
 		return call->resolved;
 	}
 	SKDArena* const scratch = skd_acquire_scratch(sema->ctx);
-	BTOOperand* const layout = BTO_SEMA_TEMP(sema, scratch, BTOOperand, SKD_IR_LIMIT);
+	SKDIRArgOperand* const layout = BTO_SEMA_TEMP(sema, scratch, SKDIRArgOperand, SKD_IR_LIMIT);
 	SKDIROperandType* const operands = BTO_SEMA_TEMP(sema, scratch, SKDIROperandType, SKD_IR_LIMIT);
 	SKDUint32* const words = BTO_SEMA_TEMP(sema, scratch, SKDUint32, SKD_IR_LIMIT);
 	BTOASTPart* const args = BTO_SEMA_TEMP(sema, scratch, BTOASTPart, SKD_IR_LIMIT + 1);
-	const SKDLength count = bto_build_call_operands(instance, opcode, layout);
+	const SKDLength count = skd_ir_arg_operands(instance, opcode, layout);
 	const SKDType* checked = call->resolved;
 	for bto_ast_each_arg(it, call) {
 		args[it.slot] = it;
@@ -8511,8 +8511,8 @@ static const SKDType* bto_sema_check_opcode(BTOSema* sema, const BTOASTNode* att
 	const SKDUint64 least = row->least;
 	const SKDUint64 most = row->most;
 	SKDArena* const scratch = skd_acquire_scratch(sema->ctx);
-	BTOOperand* const operands = BTO_SEMA_TEMP(sema, scratch, BTOOperand, SKD_IR_LIMIT);
-	const SKDUint64 n_operands = bto_build_call_operands(signature, opcode, operands);
+	SKDIRArgOperand* const operands = BTO_SEMA_TEMP(sema, scratch, SKDIRArgOperand, SKD_IR_LIMIT);
+	const SKDUint64 n_operands = skd_ir_arg_operands(signature, opcode, operands);
 	const SKDString noun = least == 1 ? SKD_STRING("operand") : SKD_STRING("operands");
 	bto_sema_release(sema, scratch);
 	if (!skd_ir_is_declarable(opcode)) {
