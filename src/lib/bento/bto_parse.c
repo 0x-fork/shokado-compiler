@@ -420,8 +420,11 @@ static BTOASTNode* bto_parse_make_node(BTOParser* parser, BTOASTKind kind) {
 static BTOASTNode* bto_parse_poison_at(BTOParser* parser, BTOASTKind kind, SKDLocation loc) {
 	BTOASTNode* const poison = bto_parse_make_node_at(parser, kind, loc);
 	parser->ast->failed = true;
+	poison->resolved = &SKD_TYPE_POISON;
 	if (kind == BTO_AST_POISON_DECL) {
-		bto_ast_expr(poison)->type = bto_parse_make_node_at(parser, BTO_AST_POISON_TYPE, loc);
+		BTOASTNode* const type = bto_parse_make_node_at(parser, BTO_AST_POISON_TYPE, loc);
+		type->resolved = &SKD_TYPE_POISON;
+		bto_ast_expr(poison)->type = type;
 	}
 	return poison;
 }
