@@ -4,7 +4,6 @@
 #include "bto_sema.h"
 #include "skd_ir.h"
 #include "skd_ir_image.h"
-#include "skd_ir_verify.h"
 #include "skd_opt.h"
 #include "skd_gen.h"
 #include "skd_const.h"
@@ -162,11 +161,6 @@ int main(int argc, char** argv) {
 		SKDOptStats stats;
 		status = skd_opt(&module, SKD_OPT_ALL, &stats, ctx);
 	}
-#if defined(BENTO_DEBUG)
-	if (status == SKD_STATUS_OK) {
-		status = skd_ir_verify(&module, ctx);
-	}
-#endif
 	if (status == SKD_STATUS_OK && image) {
 		status = round_trip(&host, &module);
 	}

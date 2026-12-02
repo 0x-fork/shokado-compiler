@@ -7,7 +7,7 @@ SKD_EXTERN_C_BEGIN
 
 typedef struct SKDIRModule SKDIRModule;
 
-SKD_API SKDStatus skd_ir_verify(SKDIRModule* module, SKDContext* ctx);
+SKD_API SKDStatus skd_ir_verify(const SKDIRModule* module, SKDContext* ctx);
 
 SKD_EXTERN_C_END
 

@@ -73,7 +73,9 @@ fn real() {
 }
 
 fn huge() {
-	let a: [array; 2000000]u32 = 0..<2000000; // error: this constant has more than 1048576 values
+	let a: [array; 2000000]u32 = 0..<2000000; // error: constant has too many values
+	let b = 0..=524288; // error: constant has too many values
+	let c = 0..=524287;
 }
 
 fn counted(n: u32) {

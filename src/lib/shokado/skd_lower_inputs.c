@@ -122,6 +122,7 @@ static void skd_lower_inputs_signature(SKDLowerInputs* inputs, SKDIRFunction* fn
 	if (n_params == skd_slice_length(params)) {
 		return;
 	}
+	fn->method = fn->method && !skd_lower_inputs_is_empty(skd_slice_load(params, 0));
 	value.parts = skd_agg(SKDTypes){ parts, 1 + n_params };
 	value.as.signature.arity = n_params;
 	value.as.signature.contexts = n_contexts;

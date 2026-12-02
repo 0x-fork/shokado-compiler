@@ -5374,14 +5374,13 @@ static const SKDType* bto_sema_range(BTOSema* sema, BTOASTNode* node, const SKDT
 	const SKDUint64 to = *skd_slice_data(high->constant->values);
 	const SKDBool inclusive = node->op == BTO_TOKEN_IRANGE;
 	const SKDType* const order = bto_sema_check_range_order(sema, node, type->as.scalar, from, to);
-	if (!bto_sema_ok(order)) {
-		return order;
-	} else if (to - from > SKD_CONST_LIMIT - inclusive) {
-		const SKDUint32 limit = (SKDUint32)SKD_CONST_LIMIT;
-		return bto_sema_error(sema, node, "this constant has more than {} values", limit);
+	bto_sema_propagate(order);
+	const SKDArg count = bto_sema_count(sema, SKD_MIN(to - from, SKD_CONST_LIMIT) + inclusive);
+	const SKDType* const array = bto_sema_repeat(sema, SKD_TYPE_KIND_ARRAY, type, count);
+	if (!skd_const_bounded(array)) {
+		return bto_sema_error(sema, node, "constant has too many values");
 	}
-	const SKDArg count = bto_sema_count(sema, to - from + inclusive);
-	bto_sema_annotate(sema, node, bto_sema_repeat(sema, SKD_TYPE_KIND_ARRAY, type, count));
+	bto_sema_annotate(sema, node, array);
 	const SKDType* const folded = bto_sema_fold(sema, node);
 	return bto_sema_join(folded, node->resolved);
 }
@@ -6668,8 +6667,7 @@ static const SKDType* bto_sema_fold(BTOSema* sema, BTOASTNode* node) {
 		if (!bto_sema_ok(folded)) {
 			return folded;
 		} else if (!skd_const_bounded(node->resolved)) {
-			const SKDUint32 limit = (SKDUint32)SKD_CONST_LIMIT;
-			return bto_sema_error(sema, node, "this constant has more than {} values", limit);
+			return bto_sema_error(sema, node, "constant has too many values");
 		}
 		SKDConst* const constant = bto_sema_alloc_constant(sema, node);
 		skd_const_init(sema->ctx, constant, bto_sema_tree(sema), node->resolved);

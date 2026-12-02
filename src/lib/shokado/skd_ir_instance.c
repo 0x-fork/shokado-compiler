@@ -344,9 +344,11 @@ static SKDBool skd_ir_instance_evaluate(SKDIRInstancer* instancer, const SKDIRFu
 	SKDIRModule* const module = instancer->module;
 	const SKDIRValue result = skd_ir_result(inst);
 	const SKDType* const type = skd_ir_value_type(source, result);
-	const SKDIRGlobal* const loaded = skd_ir_loaded_constant(module, source, inst);
+	SKDLength first = 0;
+	const SKDIRGlobal* const loaded = skd_ir_loaded_constant(module, source, inst, &first);
 	if (loaded && !skd_ir_global_is_unset(loaded)) {
-		instancer->constants[result] = skd_agg(SKDConst){ type, loaded->data };
+		const SKDLanes values = { skd_slice_data(loaded->data) + first, skd_const_count(type) };
+		instancer->constants[result] = skd_agg(SKDConst){ type, values };
 	}
 	const SKDAllocator* const allocator = &instancer->scratch->allocator;
 	if (skd_ir_result_count(module, source, inst) != 1 || skd_type_is_generic(type)) {

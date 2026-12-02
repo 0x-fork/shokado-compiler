@@ -546,12 +546,19 @@ static SKDBool skd_ir_check_unset_read(void* udata, SKDIRInst* inst) {
 }
 
 const SKDIRGlobal* skd_ir_loaded_constant(const SKDIRModule* module, const SKDIRFunction* fn,
-                                          const SKDIRInst* inst)
+                                          const SKDIRInst* inst, SKDLength* first)
 {
+	*first = 0;
 	if (skd_ir_opcode(inst) != SKD_IR_LOAD) {
 		return SKD_NULLPTR;
 	}
-	const SKDIRInst* const source = skd_ir_value_def(fn, skd_ir_index(inst, 0));
+	const SKDIRInst* source = skd_ir_value_def(fn, skd_ir_index(inst, 0));
+	for (; source && skd_ir_opcode(source) == SKD_IR_ACCESS && skd_ir_is_literal_at(source, 1);
+	     source = skd_ir_value_def(fn, skd_ir_index(source, 0)))
+	{
+		const SKDType* const base = skd_type_nonref(skd_ir_value_type(fn, skd_ir_index(source, 0)));
+		*first += skd_const_offset(base, skd_ir_index(source, 1));
+	}
 	if (!source || skd_ir_opcode(source) != SKD_IR_GLOBAL) {
 		return SKD_NULLPTR;
 	}
@@ -3727,6 +3734,36 @@ static SKDBool skd_ir_edit_sort(SKDIREditor* editor) {
 	return ok;
 }
 
+static void skd_ir_edit_hoist_allocas(SKDIREditor* editor) {
+	SKDIRBlock* const body = skd_ir_body(editor->function);
+	SKDIRSlot* const insts = skd_slice_data(body->insts);
+	SKDLength n_allocas = 0;
+	for skd_slice_each(const SKDIRSlot, elem, body->insts) {
+		n_allocas += skd_ir_opcode(elem->inst) == SKD_IR_ALLOCA;
+	}
+	if (skd_ir_count_allocas(body) == n_allocas) {
+		return;
+	}
+	SKDArena* const scratch = skd_acquire_scratch(editor->ctx);
+	const SKDLength n_others = skd_slice_length(body->insts) - n_allocas;
+	SKDIRSlot* const others = scratch
+		? SKD_ALLOC_ARRAY(editor->ctx, &scratch->allocator, SKDIRSlot, n_others, false)
+		: SKD_NULLPTR;
+	SKDLength n_placed = 0;
+	SKDLength n_moved = 0;
+	if (skd_ir_edit_check(editor, others)) {
+		for skd_slice_each(const SKDIRSlot, elem, body->insts) {
+			if (skd_ir_opcode(elem->inst) == SKD_IR_ALLOCA) {
+				insts[n_placed++] = *elem;
+			} else {
+				others[n_moved++] = *elem;
+			}
+		}
+		skd_memory_copy(insts + n_placed, others, sizeof *others * n_moved);
+	}
+	skd_release_scratch(editor->ctx, scratch);
+}
+
 void skd_ir_edit_end(SKDIREditor* editor) {
 	SKDContext* const ctx = editor->ctx;
 	const SKDAllocator* const allocator = &editor->module->arena.allocator;
@@ -3763,6 +3800,7 @@ void skd_ir_edit_end(SKDIREditor* editor) {
 		block->insts = grown;
 		start = i;
 	}
+	skd_ir_edit_hoist_allocas(editor);
 	editor->values = skd_slice_length(editor->function->values);
 	skd_vec_clear(editor->infos);
 	skd_vec_clear(editor->edits);

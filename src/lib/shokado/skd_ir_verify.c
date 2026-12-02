@@ -30,7 +30,7 @@ struct SKDIRVerifyOwners {
 
 struct SKDIRVerify {
 	SKDContext*                     ctx;
-	SKDIRModule*                    module;
+	const SKDIRModule*              module;
 	const SKDIRFunction*            function;
 	SKDString                       owner;        // function or global being verified, for reports
 	SKDMap(const SKDType*, SKDBool) types;        // done when checked, backed by a scratch arena of the context
@@ -547,7 +547,8 @@ static SKDBool skd_ir_verify_is_compile_time(const SKDIRVerify* verify, const SK
 	const SKDIRFunction* const fn = verify->function;
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
 	const SKDLength count = skd_slice_length(skd_ir_operands(inst));
-	if (opcode == SKD_IR_IV_CONST || skd_ir_loaded_constant(verify->module, fn, inst)) {
+	SKDLength first = 0;
+	if (opcode == SKD_IR_IV_CONST || skd_ir_loaded_constant(verify->module, fn, inst, &first)) {
 		return true;
 	} else if (opcode == SKD_IR_CALL || opcode == SKD_IR_CALL_CONST) {
 		return skd_ir_verify_calls_const_fn(verify, inst)
@@ -1681,7 +1682,7 @@ static void skd_ir_verify_execute(void* udata) {
 	skd_ir_verify_release(verify);
 }
 
-SKDStatus skd_ir_verify(SKDIRModule* module, SKDContext* ctx) {
+SKDStatus skd_ir_verify(const SKDIRModule* module, SKDContext* ctx) {
 	SKDIRVerify verify;
 	skd_profile_begin(ctx, SKD_STRING("verify"));
 	skd_memory_fill(&verify, 0, sizeof verify);

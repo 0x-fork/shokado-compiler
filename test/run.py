@@ -938,7 +938,7 @@ def opengl_heaps():
 
 
 # Stored handles are generated for SPIR-V in every environment and for GLSL. Handles bound to an
-# entry point cannot be stored. Combined image samplers are for Vulkan alone, and a sampled texture
+# entry point cannot be stored. Combined image samplers are for Vulkan alone. A sampled texture
 # joined in the shader has no combined handle to store. Samplers stored alone are refused for
 # OpenGL and bindless textures for GLSL ES.
 @test
@@ -1048,10 +1048,29 @@ def heap_samplers():
 		expect(spirv_dis(work('heaped.vulkan1.2.spv'))).has(r'SamplerHeapEXT')
 
 
-# A texture and a sampler that are each bound, stored, or read from the heap are joined in every
-# pairing and pass the validators: for Vulkan with descriptor indexing, combined image samplers and
-# descriptor heaps, for DXIL, and for AIR when no part is in a heap. A join is never read as a
-# combined image sampler.
+# Promoting locals and splitting arguments leaves the allocas at the top of the body.
+@test
+def allocas_first():
+	for opt in RAW_AND_OPT:
+		skd_dis(compile('build-allocas', *opt, name='allocas'), '-o', NULL)
+
+
+# Feature fields read through narrowed loads are still compile-time values.
+@test
+def narrowed_features():
+	sbc = compile('optnarrow-features', '--opt', name='narrowed')
+	both = expect(skd_llc('--target=glsl', '--feature=F.On=true', '--feature=F.Level=.High', sbc,
+		'-o', '-'))
+	both.has(r'\* 2\.0')
+	both.has(r'\+ 1\.0')
+	expect(skd_llc('--target=glsl', '--feature=F.On=false', '--feature=F.Level=.Mid', sbc, '-o',
+		'-')).lacks(r'\* 2\.0|\+ 1\.0')
+
+
+# Joins of textures and samplers that are bound, stored, or read from the heap pass the validators
+# in every pairing. Vulkan is validated with descriptor indexing, combined image samplers, and
+# descriptor heaps. The heap parts are left out for AIR. A join is never read as a combined image
+# sampler.
 @test
 def joins():
 	heaped = 'bound_heap stored_heap heap_bound heap_stored heap_heap'.split()

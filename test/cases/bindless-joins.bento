@@ -1,6 +1,6 @@
-// Sampled textures joined from a texture and a sampler that are each bound to the entry point,
-// stored in a buffer, or read from the heap, in every pairing. Each join is sampled, gathered,
-// fetched and queried, passed to functions, and marked non-uniform before and after the call.
+// Textures and samplers are joined in every pairing of bound to the entry point, stored in a
+// buffer, and read from the heap. Every join is sampled, gathered, fetched, queried, passed to
+// functions, and marked non-uniform before and after the call.
 
 import std;
 

@@ -555,6 +555,14 @@ SKDStatus host_close(const Host* host, SKDString path, HostOutput* output) {
 
 SKDStatus bytecode_write(Host* host, const SKDIRModule* module, SKDString path) {
 	HostOutput output;
+#if defined(BENTO_DEBUG)
+	if (skd_ir_verify(module, &host->context) != SKD_STATUS_OK) {
+		SKDDiagnostic note = skd_diagnostic_bare(SKD_STATUS_INVALID);
+		note.kind = SKD_DIAGNOSTIC_NOTE;
+		skd_report(&host->context, note, "internal error: module failed verification");
+		return SKD_STATUS_INVALID;
+	}
+#endif
 	const SKDStatus opened = host_open(host, path, &output);
 	if (opened != SKD_STATUS_OK) {
 		return opened;

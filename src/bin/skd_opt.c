@@ -27,19 +27,13 @@ int main(int argc, char** argv) {
 	SKDIRModule module;
 	SKDOptStats stats;
 	SKDStatus status = bytecode_read(&host, path, &module);
-	// The module is verified going in, as passes depend on what the verifier guarantees. Builds with
-	// BENTO_DEBUG verify it coming out as well.
+	// The module is verified going in, as passes depend on what the verifier guarantees.
 	if (status == SKD_STATUS_OK) {
 		status = skd_ir_verify(&module, &host.context);
 	}
 	if (status == SKD_STATUS_OK) {
 		status = skd_opt(&module, SKD_OPT_ALL, &stats, &host.context);
 	}
-#if defined(BENTO_DEBUG)
-	if (status == SKD_STATUS_OK) {
-		status = skd_ir_verify(&module, &host.context);
-	}
-#endif
 	if (status == SKD_STATUS_OK) {
 		status = bytecode_write(&host, &module, skd_slice_data(output) ? output : path);
 	}
