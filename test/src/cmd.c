@@ -55,19 +55,23 @@ SKDBool suite_fini(Suite* suite) {
 }
 
 void suite_begin(Suite* suite) {
+	const SKDClock* const clock = &suite->host.clock;
 	skd_vec_clear(suite->diagnostics);
 	skd_arena_reset(&suite->arena);
+	suite->started = clock->now(clock->udata);
 }
 
 void suite_end(Suite* suite, SKDString name, SKDBool ok) {
+	const SKDClock* const clock = &suite->host.clock;
+	const SKDUint64 took = (clock->now(clock->udata) - suite->started + 500000u) / 1000000u;
 	SKDStream* const out = suite->out;
 	if (ok) {
 		suite->passed++;
-		skd_fmt(out, "ok   {}\n", name);
+		skd_fmt(out, "ok   {} {}ms\n", name, took);
 		return;
 	}
 	suite->failed++;
-	skd_fmt(out, "FAIL {}\n", name);
+	skd_fmt(out, "FAIL {} {}ms\n", name, took);
 	for skd_vec_each(const SuiteDiagnostic, diagnostic, suite->diagnostics) {
 		const SKDBool file = skd_string_length(diagnostic->file) != 0;
 		skd_stream_print(out, SKD_STRING("  "));

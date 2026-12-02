@@ -38,6 +38,7 @@ struct Suite {
 	SKDVec(SuiteDiagnostic) diagnostics;
 	SKDLength               passed;
 	SKDLength               failed;
+	SKDUint64               started; // nanoseconds on the host clock when the test began
 };
 
 struct Cmd {

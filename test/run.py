@@ -6,11 +6,14 @@
 
 import argparse
 import fnmatch
+import inspect
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
+from functools import partial
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -21,6 +24,12 @@ NULL = os.devnull
 OUT = BIN = STD = WORK = None
 FUZZ_SECONDS = 60
 TESTS = {'test': [], 'gpu': [], 'gpu-vk': [], 'gpu-gl': [], 'gpu-dx': [], 'fuzz': []}
+# Commands run by the running test, each seconds and arguments.
+COMMANDS = []
+BENTO_TEST_RESULT = re.compile(r'^(ok|FAIL) +(.*) ([0-9]+)ms$')
+# Progress and colors are left out when the output isn't a terminal.
+TERMINAL = sys.stdout.isatty()
+COLOR = TERMINAL and 'NO_COLOR' not in os.environ
 
 
 class Failed(Exception):
@@ -73,7 +82,9 @@ class Result:
 
 def run(args, stdin=None, fails=False):
 	args = [str(arg) for arg in args]
+	start = time.perf_counter()
 	done = subprocess.run(args, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+	COMMANDS.append((time.perf_counter() - start, args))
 	result = Result(args, done.returncode, done.stdout, done.stderr.decode('utf-8', 'replace'))
 	if fails is not None and (done.returncode != 0) != fails:
 		what = 'succeeded' if fails else 'failed with status %d' % done.returncode
@@ -108,6 +119,39 @@ def skd_link(*args, stdin=None, fails=False):
 
 def bento_test(*args, fails=False):
 	return run([HERE / ('bento-test' + EXE), *args], fails=fails)
+
+
+# The result bento-test printed for each test, whether it passed, its milliseconds, and the lines
+# printed for it after.
+def bento_results(text):
+	results = {}
+	lines = []
+	for printed in text.splitlines():
+		match = BENTO_TEST_RESULT.match(printed)
+		if match:
+			lines = []
+			results[match[2]] = (match[1] == 'ok', int(match[3]), lines)
+		elif printed.startswith('  '):
+			lines.append(printed.strip())
+	return results
+
+
+# A part for each of 'names', all run by one bento-test in 'mode'. Each part is given the time
+# bento-test printed for it.
+def bento_tests(mode, names):
+	ran = once(lambda: bento_test(mode, *names, fails=None))
+
+	def check(name):
+		result = ran()
+		passed, took, lines = bento_results(result.text).get(name, (False, 0, None))
+		if lines is None:
+			fail('bento-test exited with status %d before it\n%s' % (result.code, result.err.strip()))
+		elif not passed:
+			fail('\n'.join(lines))
+		return took, [('bento-test', True, took)]
+
+	for name in map(str, names):
+		yield name, partial(check, name)
 
 
 def found(name):
@@ -450,7 +494,7 @@ for case in CASES:
 @test
 def checked():
 	compiling = [case.relative_to(HERE) for case in CASES if '// error:' not in case.read_text()]
-	bento_test('--compile', *compiling)
+	yield from bento_tests('--compile', compiling)
 
 
 @test
@@ -460,7 +504,7 @@ def std():
 
 @test
 def native():
-	bento_test('--execute', 'bitset', 'eval', 'except', 'literals', 'vm', 'oom', 'verify')
+	yield from bento_tests('--execute', ['bitset', 'eval', 'except', 'literals', 'vm', 'oom', 'verify'])
 
 
 @test
@@ -472,22 +516,29 @@ def piped_ir():
 
 @test
 def glsl_entries():
-	sweep()
 	shaders = []
-	for case, entry in TEST_ENTRIES:
+
+	def check(case, entry):
 		name = entry.split('.')[0]
 		out = Path(source(case)).stem + '.' + entry
 		code = glsl(case, name, '--opt')
 		expect.same(code, glsl(case, name, '--opt', '--image'), 'GLSL through an image')
 		expect.same(code, skd_llc('-', '--opt', '--entry=' + name, '-o', '-',
 			stdin=piped(case)).out, 'GLSL through the tools')
-		shaders += [write(out, code), write('raw.' + out, glsl(case, name))]
-	for case, entry in ES_ENTRIES:
+		shaders.extend([write(out, code), write('raw.' + out, glsl(case, name))])
+
+	def check_es(case, entry):
 		sbc = compile(case, '--opt')
 		out = work('es.%s.%s' % (case, entry))
 		skd_llc('--es', '--entry=' + entry.split('.')[0], sbc, '-o', out)
 		shaders.append(out)
-	glslang(shaders)
+
+	yield 'sweep', sweep
+	for case, entry in TEST_ENTRIES:
+		yield case + ':' + entry, partial(check, case, entry)
+	for case, entry in ES_ENTRIES:
+		yield 'es ' + case + ':' + entry, partial(check_es, case, entry)
+	yield 'glslangValidator', partial(glslang, shaders)
 
 
 @test
@@ -676,12 +727,16 @@ def compared_texels():
 @test
 def rebuilt_in_c():
 	cc = os.environ.get('CC') or next((c for c in ('cc', 'clang', 'gcc') if found(c)), None)
-	for case in ('test', 'raymarch', 'air-kernel', 'lower-columns'):
+
+	def check(case):
 		sbc = compile(case, '--opt', name='rebuild')
 		skd_llc('--target=bto', sbc, '-o', work('rebuild.c'))
 		if cc:
 			includes = ['-I' + str(ROOT / 'src' / part) for part in ('bin', 'lib/shokado', 'lib/bento')]
 			run([cc, '-std=c11', '-fsyntax-only', *includes, work('rebuild.c')])
+
+	for case in ('test', 'raymarch', 'air-kernel', 'lower-columns'):
+		yield case, partial(check, case)
 
 
 # In OpenGL these entry points are generated as SPIR-V 1.3 for the simdgroup builtins in them and
@@ -694,8 +749,8 @@ SPIRV_1_3 = {('test', 'gather.comp'), ('spirv-fragment', 'main.frag'),
 def spirv_entries():
 	if not found('spirv-val'):
 		return
-	sweep()
-	for case, entry in TEST_ENTRIES:
+
+	def check(case, entry):
 		name = entry.split('.')[0]
 		for opt in RAW_AND_OPT:
 			sbc = compile(case, *opt)
@@ -705,6 +760,10 @@ def spirv_entries():
 				opengl = env == 'opengl4.5' and (case, entry) in SPIRV_1_3
 				spirv_val(out, 'spv1.3' if opengl else env)
 
+	yield 'sweep', sweep
+	for case, entry in TEST_ENTRIES:
+		yield case + ':' + entry, partial(check, case, entry)
+
 
 # Atomics, barriers, and simdgroup operations are generated raw and optimized for SPIR-V from 1.3,
 # for OpenGL where supported, and for GLSL and GLSL ES. Atomics on floats and 64-bit integers
@@ -713,7 +772,8 @@ def spirv_entries():
 @test
 def atomics():
 	shaders = []
-	for case, name in ATOMIC_ENTRIES:
+
+	def check(case, name):
 		wide = name in ('floats', 'extremes', 'wide')
 		for raw, opt in (('raw', ()), ('opt', ('--opt',))):
 			sbc = compile(case, *opt, name=raw)
@@ -729,17 +789,20 @@ def atomics():
 			shaders.append(work(out + '.comp'))
 			skd_llc(*GL_ATOMIC_OPTIONS, '--entry=' + name, sbc, '-o', shaders[-1])
 			if not wide:
-				shaders += [work(out + '.bare.comp'), work(out + '.es.comp')]
+				shaders.extend([work(out + '.bare.comp'), work(out + '.es.comp')])
 				skd_llc('--entry=' + name, sbc, '-o', shaders[-2])
 				skd_llc('--es', '--entry=' + name, sbc, '-o', shaders[-1])
-	glslang(shaders)
+
+	for case, name in ATOMIC_ENTRIES:
+		yield case + ':' + name, partial(check, case, name)
+	yield 'glslangValidator', partial(glslang, shaders)
 
 
 # DXIL is checked the same way, raw and optimized. Simdgroup operations lacking a DXIL instruction
 # are lowered to other operations first. Since DXIL has no atomics on floats, those are refused.
 @test
 def atomics_dxil():
-	for case, name in DXIL_SIMD_ENTRIES:
+	def check(case, name):
 		for opt in RAW_AND_OPT:
 			sbc = compile(case, *opt, name='atomic')
 			if name in ('floats', 'extremes'):
@@ -750,6 +813,9 @@ def atomics_dxil():
 			skd_llc('--target=dxil', '--entry=' + name, sbc, '-o', out)
 			dxv(out)
 
+	for case, name in DXIL_SIMD_ENTRIES:
+		yield case + ':' + name, partial(check, case, name)
+
 
 # AIR is checked the same way on Metal 3.2, the first release with fences to order atomics, and on
 # Metal 4.0, where texture atomics require an offset. Where llvm-dis and llvm-as are found, every
@@ -757,7 +823,7 @@ def atomics_dxil():
 # atomics on 64-bit integers only as minimums and maximums that return nothing.
 @test
 def atomics_air():
-	for case, name in DXIL_SIMD_ENTRIES:
+	def check(case, name):
 		for opt in RAW_AND_OPT:
 			sbc = compile(case, *opt, name='atomic')
 			for env in ('macos15', 'macos26'):
@@ -771,9 +837,15 @@ def atomics_air():
 				if llvm():
 					metallib('extract', out, work('air') / env)
 					llvm_check(work('air') / env / name)
-	sbc = compile('atomics', '--opt', name='atomic')
-	expect.says(skd_llc, '--target=air', '--entry=counters', sbc, '-o', NULL,
-		error=r'need Metal 3\.2')
+
+	def refuse():
+		sbc = compile('atomics', '--opt', name='atomic')
+		expect.says(skd_llc, '--target=air', '--entry=counters', sbc, '-o', NULL,
+			error=r'need Metal 3\.2')
+
+	for case, name in DXIL_SIMD_ENTRIES:
+		yield case + ':' + name, partial(check, case, name)
+	yield 'atomics:counters', refuse
 
 
 @test
@@ -809,7 +881,7 @@ def simdgroup_rotate():
 # into skd-llc must give the same SPIR-V as compiling it directly.
 @test
 def vulkan_entries():
-	for case, name in VULKAN_ENTRIES:
+	def check(case, name):
 		sbcs = {'raw': compile(case, name='raw'), 'opt': compile(case, '--opt', name='opt')}
 		through = skd_llc('-', '--target=spirv', '--entry=' + name, '-o', '-', stdin=piped(case)).out
 		for raw, sbc in sbcs.items():
@@ -822,6 +894,9 @@ def vulkan_entries():
 		skd_llc('--entry=' + name, sbcs['opt'], '-o', NULL, fails=True)
 		skd_llc('--target=spirv', '--env=opengl4.5', '--entry=' + name, sbcs['opt'], '-o', NULL,
 			fails=True)
+
+	for case, name in VULKAN_ENTRIES:
+		yield case + ':' + name, partial(check, case, name)
 
 
 def descriptor_sets(disassembly):
@@ -1018,7 +1093,7 @@ def demote():
 # descriptor heaps in Vulkan. Otherwise the descriptor arrays are indexed. Metal has no heaps yet.
 @test
 def heaps():
-	for case in ('bindless-heap', 'bindless-mixed', 'bindless-whole', 'bindless-layered'):
+	def check(case):
 		sbcs = {'raw': compile(case, name='raw'), 'opt': compile(case, '--opt', name='opt')}
 		for raw, sbc in sbcs.items():
 			for env in VULKAN_ENVIRONMENTS:
@@ -1032,6 +1107,9 @@ def heaps():
 			expect(spirv_dis(work(heap + 'vulkan1.2.spv'))).lacks('ResourceHeapEXT')
 			expect(spirv_dis(work(heap + 'vulkan1.2--vk-descriptor-heap.spv'))).has('ResourceHeapEXT')
 		expect.fails(skd_llc, '--target=air', sbcs['opt'], '-o', NULL, error=r'Metal has no heap')
+
+	for case in ('bindless-heap', 'bindless-mixed', 'bindless-whole', 'bindless-layered'):
+		yield case, partial(check, case)
 
 
 # Both heaps are read for a sampled texture joined from a heap texture and a heap sampler.
@@ -1074,23 +1152,28 @@ def narrowed_features():
 @test
 def joins():
 	heaped = 'bound_heap stored_heap heap_bound heap_stored heap_heap'.split()
+
+	def check(compiled, entry):
+		sbc = compiled()
+		for env in ('vulkan1.0', 'vulkan1.3'):
+			for mode in ((), ('--vk-combined-image-samplers',), ('--vk-descriptor-heap',)):
+				out = work('joins.%s.%s%s.spv' % (entry, env, ''.join(mode)))
+				skd_llc('--target=spirv', '--env=' + env, *mode, '--entry=' + entry, sbc, '-o', out)
+				spirv_val(out, env)
+				if mode == ('--vk-combined-image-samplers',) and found('spirv-dis'):
+					expect(spirv_dis(out)).lacks(r'Binding 3')
+		out = work('joins.%s.dxil' % entry)
+		skd_llc('--target=dxil', '--entry=' + entry, sbc, '-o', out)
+		dxv(out)
+		if entry not in heaped:
+			out = work('joins.%s.metallib' % entry)
+			skd_llc('--target=air', '--entry=' + entry, sbc, '-o', out)
+			expect(metallib('dump', out)).lacks(r'WRONG')
+
 	for opt in RAW_AND_OPT:
-		sbc = compile('bindless-joins', *opt, name='joins')
+		compiled = once(partial(compile, 'bindless-joins', *opt, name='joins'))
 		for entry in 'bound_bound bound_stored stored_bound stored_stored'.split() + heaped:
-			for env in ('vulkan1.0', 'vulkan1.3'):
-				for mode in ((), ('--vk-combined-image-samplers',), ('--vk-descriptor-heap',)):
-					out = work('joins.%s.%s%s.spv' % (entry, env, ''.join(mode)))
-					skd_llc('--target=spirv', '--env=' + env, *mode, '--entry=' + entry, sbc, '-o', out)
-					spirv_val(out, env)
-					if mode == ('--vk-combined-image-samplers',) and found('spirv-dis'):
-						expect(spirv_dis(out)).lacks(r'Binding 3')
-			out = work('joins.%s.dxil' % entry)
-			skd_llc('--target=dxil', '--entry=' + entry, sbc, '-o', out)
-			dxv(out)
-			if entry not in heaped:
-				out = work('joins.%s.metallib' % entry)
-				skd_llc('--target=air', '--entry=' + entry, sbc, '-o', out)
-				expect(metallib('dump', out)).lacks(r'WRONG')
+			yield ('opt ' if opt else 'raw ') + entry, partial(check, compiled, entry)
 
 
 # Integer dot products are native from SPIR-V 1.6 in Vulkan and lowered everywhere else.
@@ -1129,7 +1212,7 @@ def es_base_vertex():
 # are also read back and verified with LLVM.
 @test
 def air_entries():
-	for case, name in AIR_ENTRIES:
+	def check(case, name):
 		raw = work('raw.%s.metallib' % name)
 		opt = work('%s.metallib' % name)
 		skd_llc('--target=air', '--entry=' + name, compile(case, name='raw'), '-o', raw)
@@ -1143,22 +1226,30 @@ def air_entries():
 			llvm_check(work('air') / 'raw' / name)
 			llvm_check(work('air') / name)
 
+	for case, name in AIR_ENTRIES:
+		yield case + ':' + name, partial(check, case, name)
+
 
 # Every AIR entry point outside DXIL_MISSING is generated as raw and optimized DXIL too and must
 # pass dxv when it is found.
 @test
 def dxil_entries():
-	for case, name in AIR_ENTRIES:
-		if {name, case, case + ':' + name} & DXIL_MISSING:
-			continue
+	def check(case, name):
 		raw = work('raw.%s.dxil' % name)
 		opt = work('%s.dxil' % name)
 		skd_llc('--target=dxil', '--entry=' + name, compile(case, name='raw'), '-o', raw)
 		skd_llc('--target=dxil', '--entry=' + name, compile(case, '--opt', name='opt'), '-o', opt)
 		dxv(raw)
 		dxv(opt)
-	sbc = compile('air-kernel', '--opt', name='kernel')
-	skd_llc('--target=dxil', '--entry=mats', sbc, '-o', NULL, fails=True)
+
+	def refuse():
+		sbc = compile('air-kernel', '--opt', name='kernel')
+		skd_llc('--target=dxil', '--entry=mats', sbc, '-o', NULL, fails=True)
+
+	for case, name in AIR_ENTRIES:
+		if not {name, case, case + ':' + name} & DXIL_MISSING:
+			yield case + ':' + name, partial(check, case, name)
+	yield 'air-kernel:mats', refuse
 
 
 # In DXIL, clip and cull distances are written in separate rows, raw and optimized. Metal has no
@@ -1201,13 +1292,19 @@ def dxil_constants():
 # handle bound to an entry point is refused.
 @test
 def dxil_images():
-	for case, name in DXIL_IMAGE_ENTRIES:
+	def check(case, name):
 		for opt in RAW_AND_OPT:
 			out = work('images.%s.dxil' % name)
 			skd_llc('--target=dxil', '--entry=' + name, compile(case, *opt, name='images'), '-o', out)
 			dxv(out)
-	sbc = compile('spirv-bindless', '--opt', name='images')
-	skd_llc('--target=dxil', '--entry=bound', sbc, '-o', NULL, fails=True)
+
+	def refuse():
+		sbc = compile('spirv-bindless', '--opt', name='images')
+		skd_llc('--target=dxil', '--entry=bound', sbc, '-o', NULL, fails=True)
+
+	for case, name in DXIL_IMAGE_ENTRIES:
+		yield case + ':' + name, partial(check, case, name)
+	yield 'spirv-bindless:bound', refuse
 
 
 # Float instructions are given the fast-math flags of the block they are in. Strict and integer
@@ -1232,17 +1329,24 @@ def air_fast_math():
 # environments are refused.
 @test
 def air_environments():
-	sbc = compile('air-stage', '--opt', name='stage')
-	for env, triple, code in AIR_ENVIRONMENTS:
+	compiled = once(partial(compile, 'air-stage', '--opt', name='stage'))
+
+	def check(env, triple, code):
 		out = work(env + '.metallib')
-		skd_llc('--target=air', '--env=' + env, '--entry=project', sbc, '-o', out)
+		skd_llc('--target=air', '--env=' + env, '--entry=project', compiled(), '-o', out)
 		expect(metallib('dump', out)).has('os %s ' % code)
 		if found('llvm-dis'):
 			metallib('extract', out, work('air'))
 			module = run(['llvm-dis', '-o', '-', work('air') / 'project.bc'])
 			expect(module).has(re.escape('triple = "%s"' % triple))
-	skd_llc('--target=air', '--env=macos12', '--entry=project', sbc, '-o', work('old.metallib'),
-		fails=True)
+
+	def refuse():
+		skd_llc('--target=air', '--env=macos12', '--entry=project', compiled(), '-o',
+			work('old.metallib'), fails=True)
+
+	for env, triple, code in AIR_ENVIRONMENTS:
+		yield env, partial(check, env, triple, code)
+	yield 'macos12', refuse
 
 
 def linked():
@@ -1338,7 +1442,7 @@ def refused_targets():
 # Builtins written as functions in std are generated for every target with std linked in.
 @test
 def linked_builtins():
-	for case, name in LINKED_ENTRIES:
+	def check(case, name):
 		for opt in RAW_AND_OPT:
 			program = link('linked', compile(case, *opt, name='one'))
 			shaders = [work(name + '.comp'), work('ext.%s.comp' % name)]
@@ -1359,6 +1463,9 @@ def linked_builtins():
 				skd_llc('--target=air', '--env=' + env, '--entry=' + name, program, '-o',
 					work(name + '.metallib'))
 			skd_llc('--target=dxil', '--entry=' + name, program, '-o', work(name + '.dxil'))
+
+	for case, name in LINKED_ENTRIES:
+		yield case + ':' + name, partial(check, case, name)
 
 
 @test
@@ -1879,6 +1986,71 @@ for mode in ('lex', 'parse', 'sema', 'ir', 'sema-fail', 'ir-fail'):
 	register('fuzz', mode, lambda mode=mode: fuzz(mode))
 
 
+def milliseconds(start):
+	return round((time.perf_counter() - start) * 1000)
+
+
+# Our tools are the ones built here: bto-c, the skd tools, bento-test, and the fuzzers.
+def built_here(args):
+	return Path(args[0]).parent in (BIN, HERE, FUZZ / 'bin')
+
+
+# The milliseconds in each tool of 'commands', ours first and then the slowest first.
+def tool_times(commands):
+	times = {}
+	for seconds, args in commands:
+		name = Path(args[1] if args[0] == sys.executable else args[0]).name.removesuffix(EXE)
+		times[name] = (times.get(name, (0.0, False))[0] + seconds, built_here(args))
+	tools = [(name, ours, round(seconds * 1000)) for name, (seconds, ours) in times.items()]
+	return sorted(tools, key=lambda tool: (not tool[1], -tool[2]))
+
+
+def colored(code, text):
+	return '\033[%sm%s\033[0m' % (code, text) if COLOR else text
+
+
+def progress(text):
+	if TERMINAL:
+		sys.stdout.write('\r\033[K' + text)
+		sys.stdout.flush()
+
+
+# Run a test or a part and give its row: its depth, name, whether it passed, its milliseconds, the
+# milliseconds in each tool it ran, and its failure. A part run elsewhere returns its milliseconds
+# and the milliseconds in each tool.
+def run_part(depth, name, fn):
+	start = time.perf_counter()
+	first = len(COMMANDS)
+	try:
+		reported = fn()
+	except Failed as error:
+		return depth, name, False, milliseconds(start), tool_times(COMMANDS[first:]), str(error)
+	took, tools = reported or (milliseconds(start), tool_times(COMMANDS[first:]))
+	return depth, name, True, took, tools, None
+
+
+def line(depth, name, width, passed, took, tools):
+	status = colored('32', 'OK ') if passed else colored('31', 'ERR')
+	text = '%s%-*s %s (%4d ms)' % ('  ' * depth, width, name + ':', status, took)
+	shown = [colored('1;97', '%s (%d ms)' % (tool, ms)) if ours else '%s (%d ms)' % (tool, ms)
+		for tool, ours, ms in tools]
+	return text + (' [%s]' % ', '.join(shown) if shown else '')
+
+
+# Print the rows of a test with the names of each depth padded to 'widths', each failure under its
+# row. A test printed on several lines is set apart by blank lines. Returns whether a blank line ends
+# the output.
+def report(tested, widths, spaced):
+	lines = []
+	for depth, name, passed, took, tools, message in tested:
+		lines.append(line(depth, name, widths[depth], passed, took, tools))
+		indent = '  ' * (depth + 1)
+		lines += [indent + message.replace('\n', '\n' + indent)] if message else []
+	block = len(lines) > 1
+	print('\n' * (block and not spaced) + '\n'.join(lines) + '\n' * block, flush=True)
+	return block
+
+
 def main():
 	global OUT, BIN, STD, WORK, FUZZ_SECONDS
 	parser = argparse.ArgumentParser(description='Run the tests of a group.')
@@ -1903,19 +2075,42 @@ def main():
 			if any(fnmatch.fnmatchcase(name, pattern) for pattern in args.names)]
 		if not tests:
 			sys.exit('no test of %s is named %s' % (args.group, ' or '.join(args.names)))
+	# The parts of every test are collected before any test runs, so names line up across the run.
+	collected = [(name, fn, list(fn()) if inspect.isgeneratorfunction(fn) else None)
+		for name, fn in tests]
+	parts = [part for name, fn, test_parts in collected for part, run in test_parts or ()]
+	widths = {0: max(len(name) for name, fn, test_parts in collected) + 1,
+		1: max(map(len, parts), default=0) + 1}
 	passed = failed = 0
-	for name, fn in tests:
-		try:
-			fn()
-			passed += 1
-			print('ok   %s' % name, flush=True)
-		except Failed as error:
-			failed += 1
-			print('FAIL %s\n  %s' % (name, str(error).replace('\n', '\n  ')), flush=True)
-			if not args.keep_going:
+	spaced = True
+	interrupted = False
+	try:
+		for at, (name, fn, test_parts) in enumerate(collected, 1):
+			COMMANDS.clear()
+			if test_parts is None:
+				progress('%d of %d: %s' % (at, len(collected), name))
+				tested = [run_part(0, name, fn)]
+			else:
+				start = time.perf_counter()
+				rows = []
+				for part, part_fn in test_parts:
+					progress('%d of %d: %s: %s' % (at, len(collected), name, part))
+					rows.append(run_part(1, part, part_fn))
+					if rows[-1][5] and not args.keep_going:
+						break
+				ok = all(row[2] for row in rows)
+				tested = [(0, name, ok, milliseconds(start), [], None)] + rows
+			passed += tested[0][2]
+			failed += not tested[0][2]
+			progress('')
+			spaced = report(tested, widths, spaced)
+			if failed and not args.keep_going:
 				break
-	print('%d passed, %d failed' % (passed, failed))
-	sys.exit(1 if failed else 0)
+	except KeyboardInterrupt:
+		interrupted = True
+		progress('')
+	print('%d passed, %d failed%s' % (passed, failed, ', interrupted' if interrupted else ''))
+	sys.exit(130 if interrupted else 1 if failed else 0)
 
 
 if __name__ == '__main__':
