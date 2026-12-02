@@ -1031,7 +1031,8 @@ static SKDBool skd_ir_instance_define(SKDIRInstancer* instancer, SKDUint32 id) {
 			instancer->built_values[*arg] = skd_ir_value(next++);
 		}
 	}
-	return skd_ir_instance_end(instancer, source);
+	return skd_ir_instance_end(instancer, source)
+	    && (!source->untrusted || skd_ir_verify_function(&instancer->verifier, fn) == SKD_STATUS_OK);
 }
 
 static SKDBool skd_ir_instance_define_undefined(SKDIRInstancer* instancer, SKDUint32 id,
@@ -1202,9 +1203,11 @@ void skd_ir_instancer_init(SKDIRInstancer* instancer, SKDIRBuilder* builder,
 	instancer->eval.flags = SKD_IR_EVAL_PORTABLE;
 	skd_map_new(ctx, &instancer->clones, allocator, skd_acquire_seed(ctx), 16);
 	skd_map_new(ctx, &instancer->resolved_callees, allocator, skd_acquire_seed(ctx), 8);
+	skd_ir_verifier_init(&instancer->verifier, builder->module, ctx);
 }
 
 void skd_ir_instancer_fini(SKDIRInstancer* instancer) {
+	skd_ir_verifier_fini(&instancer->verifier);
 	skd_map_delete(&instancer->resolved_callees);
 	skd_map_delete(&instancer->clones);
 }

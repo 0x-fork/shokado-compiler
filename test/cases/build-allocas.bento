@@ -1,4 +1,4 @@
-// Allocas are kept at the top of the body when a promoted local is declared before one left in
+// Allocas are left at the top of the body when a promoted local is declared before a local in
 // memory or a struct argument is split into fields.
 
 struct Part {

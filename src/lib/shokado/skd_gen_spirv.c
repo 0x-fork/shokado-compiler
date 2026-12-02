@@ -1583,8 +1583,8 @@ static SKDBool skd_spirv_is_combined(const SKDSPIRV* spirv, SKDIRValue value) {
 	    && (record->base || skd_spirv_stores_combined(spirv));
 }
 
-// Load the descriptor of 'binding' in set 3, or of the heap, at the index the data of 'value'
-// holds for it: the sampler's in lane 2 and any other in lane 0.
+// Load the descriptor of 'binding' in set 3, or in the heap, from the index in the data of 'value'.
+// Sampler indices are in lane 2 and other indices are in lane 0.
 static SKDUint32 skd_spirv_indexed(SKDSPIRV* spirv, SKDIRValue value, SKDUint32 element,
                                    SKDUint32 binding)
 {

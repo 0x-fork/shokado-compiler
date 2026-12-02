@@ -27,7 +27,7 @@ int main(int argc, char** argv) {
 	SKDIRModule module;
 	SKDOptStats stats;
 	SKDStatus status = bytecode_read(&host, path, &module);
-	// The module is verified going in, as passes depend on what the verifier guarantees.
+	// Verify the module first because passes depend on what the verifier guarantees.
 	if (status == SKD_STATUS_OK) {
 		status = skd_ir_verify(&module, &host.context);
 	}

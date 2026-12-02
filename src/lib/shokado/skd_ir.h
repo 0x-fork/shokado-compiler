@@ -514,6 +514,7 @@ struct SKDIRFunction {
 	SKDUint8        modes;
 	SKDUint8        inlining;
 	SKDUint8        method;
+	SKDUint8        untrusted;
 };
 
 struct SKDIRGlobal {

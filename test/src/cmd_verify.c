@@ -5,6 +5,8 @@
 #include <skd_opt.h>
 #include <skd_gen.h>
 #include <skd_ir_verify.h>
+#include <bto_parse.h>
+#include <bto_sema.h>
 
 typedef struct Mutation Mutation;
 
@@ -68,7 +70,7 @@ static const Mutation VERIFY_MUTATIONS[] = {
 		"its binding: is set on a global that isn't bound"),
 	VERIFY_MUTATION(0, "fill", STORE, 0, SKD_IR_BIND_COUNT, "its binding: doesn't fit its type"),
 	VERIFY_MUTATION(2, "fib", TYPE, 0, 0, "in @fib, its type: is damaged or not a function's"),
-	VERIFY_MUTATION(3, "scan", EDGE, 0, 0, "phi: has a value from an edge no jump takes"),
+	VERIFY_MUTATION(3, "scan", EDGE, 0, 0, "phi: has a value from an untaken edge"),
 	VERIFY_MUTATION(4, "scaled", PRIMITIVE, 0, SKD_IR_FSIN, "it: is an instance and a primitive"),
 	VERIFY_MUTATION(5, "saturate", PRIMITIVE, 0, SKD_IR_FSTEP, "its type: doesn't fit its opcode")
 };
@@ -156,7 +158,7 @@ static SKDIRGlobal* verify_unbound(const SKDIRModule* module) {
 	return SKD_NULLPTR;
 }
 
-// The head's first phi is given itself as the value of the first edge no jump takes.
+// Give the first PHI of the loop head itself as the value from the first untaken edge.
 static SKDBool verify_take_edge(SKDIRFunction* fn) {
 	const SKDIRInst* const loop = verify_first(fn, SKD_IR_LOOP);
 	const SKDIRBlock* const body = loop ? skd_ir_block(fn, loop, 0) : SKD_NULLPTR;
@@ -1075,7 +1077,66 @@ static SKDBool verify_literal_case(Suite* suite, const LiteralCase* test) {
 	    || suite_fail(suite, "{} on place {}: wanted '{}'", name, test->space, want);
 }
 
-// An array of 0 values is unsized and is only allowed behind a reference.
+static SKDIRFunction* verify_template(const SKDIRModule* module, SKDString name) {
+	for skd_slice_each(SKDIRFunction* const, elem, module->templates) {
+		if (skd_string_equal((*elem)->symbol.name, name)) {
+			return *elem;
+		}
+	}
+	return SKD_NULLPTR;
+}
+
+// Make a template read from an image return two values and call it in a constant. The template
+// still verifies and its instance does not.
+static SKDBool verify_untrusted_instance(Suite* suite) {
+	static const SKDString PATH = SKD_STRING_INIT("cases/consts.bento");
+	static const SKDString SOURCE = SKD_STRING_INIT(
+		"import consts;\nconst C: u32 = consts::tripled(3);\nfn main() -> u32 { return C; }\n");
+	static const SKDString MESSAGE = SKD_STRING_INIT(
+		"in @consts::tripled, return: has operands or results its opcode does not allow");
+	SKDContext* const ctx = &suite->host.context;
+	SKDIRModule* built = SKD_NULLPTR;
+	SuiteModules modules;
+	SKDIRModule consts;
+	SKDIRModule module;
+	SKDString bytes;
+	BTOAST ast;
+	BTOParser parser;
+	suite_modules_init(&modules, ctx);
+	skd_ir_module_init(&consts, ctx);
+	skd_ir_module_init(&module, ctx);
+	SKDBool ok = suite_build(suite, &modules, PATH, &built) == SKD_STATUS_OK
+	          && suite_write_image(suite, built, &bytes) == SKD_STATUS_OK
+	          && bytecode_read_memory(&consts, bytes, ctx) == SKD_STATUS_OK;
+	SKDIRFunction* const tripled = ok ? verify_template(&consts, SKD_STRING("tripled")) : SKD_NULLPTR;
+	const SKDIRInsts insts = tripled ? skd_ir_body(tripled)->insts : skd_agg(SKDIRInsts){ 0, 0 };
+	SKDIRSlot* const tail = skd_slice_length(insts) != 0
+		? skd_slice_addr(insts, skd_slice_length(insts) - 1)
+		: SKD_NULLPTR;
+	if (tail) {
+		const SKDIROperand twice[2] = { skd_ir_operand(tail->inst, 0), skd_ir_operand(tail->inst, 0) };
+		skd_ir_rebuild(&consts, ctx, tripled, tail, SKD_IR_RETURN, twice, 2);
+	}
+	ok = tail && skd_ir_verify(&consts, ctx) == SKD_STATUS_OK;
+	if (ok) {
+		const SKDIRModule* const imports[1] = { &consts };
+		suite_clear_diagnostics(suite);
+		bto_ast_init(&ast, ctx);
+		bto_parse_init(&parser, &ast);
+		ok = bto_parse(&parser, SKD_STRING("instance.bento"), SOURCE, ctx) == SKD_STATUS_OK
+		  && bto_sema(&ast, skd_agg(SKDIRModules){ imports, 1 }, &module, SKD_NULLPTR, ctx)
+		     != SKD_STATUS_OK
+		  && suite_reported(suite, MESSAGE);
+		bto_ast_fini(&ast);
+	}
+	skd_ir_module_fini(&module);
+	skd_ir_module_fini(&consts);
+	suite_modules_fini(&modules);
+	return verify_clear_passed(suite, ok)
+	    || suite_fail(suite, "an instance of a damaged template: wanted '{}'", MESSAGE);
+}
+
+// Arrays of 0 values are unsized and only allowed behind references.
 static SKDBool verify_unsized(Suite* suite, SKDUint64 count, SKDString message) {
 	SKDContext* const ctx = &suite->host.context;
 	SKDIRModule module;
@@ -1170,6 +1231,7 @@ static SKDBool verify_test(Suite* suite) {
 	  && verify_kind_parts(suite, SKD_TYPE_KIND_ENUM)
 	  && verify_kind_parts(suite, SKD_TYPE_KIND_VECTOR)
 	  && verify_kind_parts(suite, SKD_TYPE_KIND_ARRAY)
+	  && verify_untrusted_instance(suite)
 	  && verify_unsized(suite, 4, SKD_STRING(""))
 	  && verify_unsized(suite, 0,
 	                    SKD_STRING("undef: has operands or results its opcode does not allow"))

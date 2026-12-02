@@ -467,6 +467,9 @@ static void skd_ir_image_walk_module(SKDIRImage* image, SKDIRModule* module) {
 	skd_ir_image_walk_types(image, &module->named);
 	skd_ir_image_walk_functions(image, module->functions);
 	skd_ir_image_walk_functions(image, module->templates);
+	for (SKDLength n = image->writing ? 0 : skd_slice_length(module->templates), i = 0; i < n; i++) {
+		skd_slice_load(module->templates, i)->untrusted = true;
+	}
 	for skd_slice_each(SKDIRGlobal*, global, module->globals) {
 		SKD_IR_IMAGE_TAKE(image, global, SKDIRGlobal);
 		skd_ir_image_relocate_string(image, &(*global)->symbol.name);
