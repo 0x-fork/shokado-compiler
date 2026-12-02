@@ -163,10 +163,23 @@ static void skd_ir_image_relocate_string(SKDIRImage* image, SKDString* string) {
 	SKD_IR_IMAGE_SLICE(image, *string, SKDUint8);
 }
 
+static SKDBool skd_ir_image_fits_payload(const SKDType* object) {
+	switch (object->kind) {
+	case SKD_TYPE_KIND_SCALAR: return skd_type_scalar_builtin(object->as.scalar) != SKD_NULLPTR;
+	case SKD_TYPE_KIND_STRUCT: return object->as.structure.layout < SKD_LAYOUT_COUNT;
+	case SKD_TYPE_KIND_SPACE:  return object->as.space < SKD_SPACE_COUNT;
+	case SKD_TYPE_KIND_PARAM:  return object->as.param.bound < SKD_BOUND_COUNT;
+	case SKD_TYPE_KIND_IMAGE:
+		return object->as.image.kind < SKD_IMAGE_KIND_COUNT
+		    && skd_type_dimension_row(object->as.image.dimensions) != SKD_IMAGE_NONE;
+	default: return true;
+	}
+}
+
 static void skd_ir_image_walk_type(SKDIRImage* image, const SKDType** type) {
 	const SKDLength align = SKD_ALIGNOF(SKDType);
 	image->depth++;
-	if (!image->writing && image->depth > SKD_IR_DEPTH) {
+	if (!image->writing && image->depth > SKD_TYPE_DEPTH) {
 		skd_ir_image_damaged(image);
 	} else if (*type) {
 		skd_ir_image_relocate_slice(image, (void**)type, 1, sizeof(SKDType), align, true);
@@ -240,14 +253,13 @@ static void skd_ir_image_walk_members(SKDIRImage* image, SKDType* type) {
 
 static void skd_ir_image_adopt(SKDIRImage* image, const SKDType** type) {
 	const SKDType* const object = *type;
-	const SKDTypeKind kind = object->kind;
-	const SKDBool nominal = (kind == SKD_TYPE_KIND_STRUCT && skd_slice_length(object->args) == 0)
-	                     || kind == SKD_TYPE_KIND_ENUM || kind == SKD_TYPE_KIND_DOMAIN;
 	if (image->writing) {
 		return;
-	} else if (object->depth > SKD_IR_DEPTH) {
+	} else if (object->depth > SKD_TYPE_DEPTH) {
 		skd_ir_image_damaged(image);
-	} else if (!nominal && !skd_type_adopt(&image->module->types, image->ctx, type)) {
+	} else if (!skd_type_is_nominal(object)
+	        && !skd_type_adopt(&image->module->types, image->ctx, type))
+	{
 		skd_ir_image_damaged(image);
 	}
 }
@@ -278,13 +290,15 @@ static void skd_ir_image_visit(SKDIRImage* image, const SKDType** type) {
 	} else if (object->kind == SKD_TYPE_KIND_SIGNATURE) {
 		skd_memory_copy(&bytes[0], &object->as.signature.constant, 1);
 	}
-	if ((bytes[0] | bytes[1]) > 1 || object->kind > SKD_TYPE_KIND_POISON
-	 || (object->kind == SKD_TYPE_KIND_SCALAR && object->as.scalar.kind > SKD_SCALAR_KIND_FLOAT)
-	 || (object->kind == SKD_TYPE_KIND_STRUCT && object->as.structure.layout >= SKD_LAYOUT_COUNT))
+	if ((bytes[0] | bytes[1]) > 1 || object->kind >= SKD_TYPE_KIND_COUNT
+	 || !skd_ir_image_fits_payload(object))
 	{
 		skd_ir_image_damaged(image);
 	}
-	object->depth = SKD_IR_DEPTH + 1;
+	object->depth = SKD_TYPE_DEPTH + 1;
+	if (!skd_type_fits_kind(object)) {
+		skd_ir_image_damaged(image);
+	}
 	skd_ir_image_walk_members(image, object);
 	const SKDLength n_fields = object->kind == SKD_TYPE_KIND_STRUCT ? skd_type_length(object) : 0;
 	for (SKDLength i = 0; i < n_fields; i++) {
@@ -354,7 +368,9 @@ static void skd_ir_image_unflatten(SKDIRImage* image, SKDIRBlock** field) {
 	for (SKDLength n = skd_slice_length(flat->words), at = 0; at < n; count++) {
 		const SKDIRInst* const inst = (const SKDIRInst*)skd_slice_addr(flat->words, at);
 		const SKDLength room = n - at;
-		if (skd_ir_head(inst->word) > room || skd_ir_inst_size(inst) > room) {
+		if ((inst->word & SKD_IR_OPCODE_MASK) >= SKD_IR_OPCODE_COUNT
+		 || skd_ir_head(inst->word) > room || skd_ir_inst_size(inst) > room)
+		{
 			skd_ir_image_damaged(image);
 		}
 		at += skd_ir_inst_size(inst);
@@ -397,6 +413,9 @@ static void skd_ir_image_walk_functions(SKDIRImage* image, SKDIRFunctions functi
 		SKDIRFunction* const function = *fn;
 		SKDIRValueInfos* const values = &function->values;
 		SKDUint32 at = 0;
+		if (!image->writing && function->opcode >= SKD_IR_OPCODE_COUNT) {
+			skd_ir_image_damaged(image);
+		}
 		skd_ir_image_relocate_string(image, &function->symbol.name);
 		skd_ir_image_walk_type(image, &function->symbol.type);
 		SKD_IR_IMAGE_SLICE(image, function->callees, SKDIRCallee);

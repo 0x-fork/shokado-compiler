@@ -31,6 +31,7 @@ typedef SKDSlice(const SKDUint64) SKDValues;
 
 #define SKD_TYPE_SPANS 16
 #define SKD_TYPE_SIZE_LIMIT (2ull << 30)
+#define SKD_TYPE_ANY_COUNT  0xffffffffu
 
 enum SKDSpace {
 #define SKD(name, ...) SKD_SPACE_##name,
@@ -45,11 +46,41 @@ enum SKDScalarKind {
 };
 typedef enum SKDScalarKind SKDScalarKind;
 
+enum SKDScalarKinds {
+	SKD_KINDS_BOOL    = 1u << SKD_SCALAR_KIND_BOOL,
+	SKD_KINDS_SINT    = 1u << SKD_SCALAR_KIND_SINT,
+	SKD_KINDS_UINT    = 1u << SKD_SCALAR_KIND_UINT,
+	SKD_KINDS_INT     = SKD_KINDS_SINT | SKD_KINDS_UINT,
+	SKD_KINDS_FLOAT   = 1u << SKD_SCALAR_KIND_FLOAT,
+	SKD_KINDS_NUMBER  = SKD_KINDS_INT | SKD_KINDS_FLOAT,
+	SKD_KINDS_BITWISE = SKD_KINDS_INT | SKD_KINDS_BOOL,
+	SKD_KINDS_ANY     = SKD_KINDS_NUMBER | SKD_KINDS_BOOL
+};
+typedef enum SKDScalarKinds SKDScalarKinds;
+
 enum SKDTypeKind {
 #define SKD(name, ...) SKD_TYPE_KIND_##name,
 #include "tab/type_kind.inl"
+	SKD_TYPE_KIND_COUNT
 };
 typedef enum SKDTypeKind SKDTypeKind;
+
+typedef struct SKDTypeKindRow SKDTypeKindRow;
+
+struct SKDTypeKindRow {
+	SKDString text;
+	SKDBool   ir;
+	SKDUint32 least;
+	SKDUint32 most;
+	SKDUint32 args;
+	SKDUint64 low;
+	SKDUint64 high;
+	SKDUint32 first;
+	SKDUint32 lanes;
+	SKDBool   nominal;
+};
+
+SKD_API extern const SKDTypeKindRow SKD_TYPE_KINDS[];
 
 enum SKDBound {
 #define SKD(name, ...) SKD_BOUND_##name,
@@ -120,8 +151,32 @@ struct SKDSignatureType {
 enum SKDImageKind {
 #define SKD(name, ...) SKD_IMAGE_##name,
 #include "tab/image_kind.inl"
+	SKD_IMAGE_KIND_COUNT
 };
 typedef enum SKDImageKind SKDImageKind;
+
+enum SKDImageDimension {
+#define SKD(name, ...) SKD_IMAGE_##name,
+#include "tab/image_dimension.inl"
+	SKD_IMAGE_DIMENSION_COUNT
+};
+typedef enum SKDImageDimension SKDImageDimension;
+
+typedef struct SKDImageDimensionRow SKDImageDimensionRow;
+
+struct SKDImageDimensionRow {
+	SKDUint32 dimensions;
+	SKDUint32 coordinates;
+	SKDUint32 sizes;
+	SKDBool   layer_lane;
+	SKDBool   layered;
+	SKDBool   multisampled;
+	SKDBool   flat;
+	SKDBool   sparse;
+	SKDBool   fetch;
+};
+
+SKD_API extern const SKDImageDimensionRow SKD_IMAGE_DIMENSIONS[];
 
 struct SKDImageType {
 	SKDUint32    dimensions; // 1, 2, or 3, or 6 for a cube
@@ -211,6 +266,15 @@ SKD_INLINE const SKDType* skd_type_param_type(const SKDType* param) {
 	return *skd_slice_data(param->parts);
 }
 
+SKD_INLINE SKDBool skd_type_is_nominal(const SKDType* type) {
+	return SKD_TYPE_KINDS[type->kind].nominal && skd_slice_length(type->args) == 0;
+}
+
+// Structs, enums and domains all begin with their name.
+SKD_INLINE SKDString skd_type_nominal_name(const SKDType* type) {
+	return type->as.structure.name;
+}
+
 SKD_INLINE SKDBool skd_type_is_function(const SKDType* type) {
 	return type->kind == SKD_TYPE_KIND_FUNCTION
 	    || (type->kind == SKD_TYPE_KIND_PARAM && skd_slice_length(type->parts) != 0
@@ -234,7 +298,7 @@ SKD_INLINE SKDArg skd_arg_of(const SKDType* type) {
 	return skd_arg_value(type, SKD_NULLPTR, 0);
 }
 
-SKD_INLINE SKDBool skd_arg_known(SKDArg arg) {
+SKD_INLINE SKDBool skd_arg_has_value(SKDArg arg) {
 	return skd_slice_length(arg.value) != 0;
 }
 
@@ -267,11 +331,11 @@ SKD_INLINE SKDBool skd_type_is_const_param(const SKDType* type) {
 }
 
 SKD_INLINE SKDBool skd_type_is_constant(SKDArg generic) {
-	return skd_type_is_const_param(generic.type) && !skd_arg_known(generic);
+	return skd_type_is_const_param(generic.type) && !skd_arg_has_value(generic);
 }
 
 SKD_INLINE SKDUint64 skd_arg_count(SKDArg arg) {
-	return skd_arg_known(arg) ? *skd_slice_data(arg.value) : 0;
+	return skd_arg_has_value(arg) ? *skd_slice_data(arg.value) : 0;
 }
 
 SKD_INLINE SKDBool skd_type_counts(const SKDType* param) {
@@ -358,10 +422,17 @@ SKD_API SKDBool skd_type_is_space(const SKDType* type);
 SKD_API SKDBool skd_type_readable(const SKDType* space);
 SKD_API SKDBool skd_type_writable(const SKDType* space);
 SKD_API SKDLength skd_type_scalar_row(SKDScalarType scalar);
+SKD_API const SKDType* skd_type_scalar_builtin(SKDScalarType scalar);
 SKD_API SKDString skd_type_scalar_name(SKDScalarType scalar);
 
+SKD_API SKDImageDimension skd_type_dimension_row(SKDUint32 dimensions);
+
+SKD_INLINE const SKDImageDimensionRow* skd_type_dimension(const SKDType* image) {
+	return &SKD_IMAGE_DIMENSIONS[skd_type_dimension_row(image->as.image.dimensions)];
+}
+
 SKD_INLINE SKDUint32 skd_type_coordinates(const SKDType* image) {
-	return image->as.image.dimensions == 6 ? 3 : image->as.image.dimensions;
+	return skd_type_dimension(image)->coordinates;
 }
 
 SKD_API SKDString skd_type_space_name(SKDSpace space);
@@ -443,6 +514,7 @@ SKD_INLINE SKDUint32 skd_type_samples(const SKDType* image) {
 }
 
 SKD_API SKDLength skd_type_length(const SKDType* type);
+SKD_API SKDBool skd_type_fits_kind(const SKDType* type);
 SKD_API const SKDType* skd_type_elem(const SKDType* type);
 SKD_API const SKDType* skd_type_member(const SKDType* type, SKDLength index);
 
@@ -505,7 +577,7 @@ SKD_INLINE SKDBool skd_type_unsized(const SKDType* type) {
 		return false;
 	}
 	const SKDArg count = skd_slice_load(type->args, 0);
-	return skd_arg_known(count) && skd_arg_count(count) == 0;
+	return skd_arg_has_value(count) && skd_arg_count(count) == 0;
 }
 
 SKD_API SKDBool skd_type_is_runtime_sized(const SKDType* type);

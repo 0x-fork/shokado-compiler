@@ -227,7 +227,7 @@ static const struct {
 
 static const SKDAIROp SKD_AIR_OP_OF[] = {
 #define SKD(name, text, commutes, effect, results, least, most, types, kinds, token, bools, sints, \
-            uints, floats, spirv, std450, glsl, llvm, literal, dxil, air, ...) \
+            uints, floats, spirv, std450, glsl, llvm, fixed, dxil, air, ...) \
 	SKD_AIR_OP_##air,
 #include "tab/ir_opcode.inl"
 };
@@ -441,7 +441,7 @@ static SKDUint32 skd_air_arg_type(SKDAIR* air, SKDIRBinding binding, const SKDTy
 	const SKDBool buffer = skd_ir_bind_is_buffer((SKDIRBind)binding.kind);
 	if (sampler) {
 		return skd_air_sampler_pointer(air);
-	} else if (skd_ir_bind_set((SKDIRBind)binding.kind) == SKD_IR_SET_TEXTURES) {
+	} else if (skd_ir_bind_row((SKDIRBind)binding.kind)->set == SKD_IR_SET_TEXTURES) {
 		return skd_air_texture_pointer(air, target, compared);
 	} else if (!buffer || !skd_air_holds_handles(target)) {
 		return skd_llvmbc_lower(air->llvm, type);
@@ -459,7 +459,7 @@ static SKDUint64 skd_air_arg(SKDAIR* air, SKDIRBinding binding, const SKDType* t
 		set = SKD_IR_SET_SAMPLERS;
 		slot = air->counts.samplers + binding.number;
 	} else {
-		set = skd_ir_bind_set((SKDIRBind)binding.kind);
+		set = skd_ir_bind_row((SKDIRBind)binding.kind)->set;
 		slot = skd_ir_bind_slot(air->counts, binding);
 	}
 	const SKDAIRArg arg = { type, binding, slot, compared, sampler };
@@ -596,11 +596,11 @@ static SKDString skd_air_type_name(SKDAIR* air, const SKDType* type) {
 
 static SKDString skd_air_binding_name(SKDAIR* air, SKDIRBinding binding) {
 	if (binding.kind == SKD_IR_BIND_CONTEXT) {
-		return skd_ir_context_name((SKDIRContext)binding.number);
+		return skd_ir_context_row((SKDIRContext)binding.number)->name;
 	} else if (binding.kind == SKD_IR_BIND_BUILTIN) {
-		return skd_ir_builtin_name((SKDIRBuiltin)binding.number);
+		return skd_ir_builtin_row((SKDIRBuiltin)binding.number)->name;
 	}
-	const SKDString kind = skd_ir_bind_name((SKDIRBind)binding.kind);
+	const SKDString kind = skd_ir_bind_row((SKDIRBind)binding.kind)->name;
 	const SKDString suffix = binding.index != 0 ? SKD_STRING("_1") : SKD_STRING("");
 	return skd_llvmbc_format(air->llvm, "{}{}{}", kind, binding.number, suffix);
 }
@@ -608,7 +608,7 @@ static SKDString skd_air_binding_name(SKDAIR* air, SKDIRBinding binding) {
 // Add the type name and the binding name that end the metadata of every argument and output.
 static void skd_air_add_names(SKDAIR* air, SKDUint64 kind, SKDIRBinding binding, SKDBool sampler) {
 	SKDLLVMBCGen* const gen = air->llvm;
-	const SKDString bound = skd_ir_bind_name((SKDIRBind)binding.kind);
+	const SKDString bound = skd_ir_bind_row((SKDIRBind)binding.kind)->name;
 	const SKDString name = sampler
 		? skd_llvmbc_format(gen, "{}{}_sampler", bound, binding.number)
 		: skd_air_binding_name(air, binding);
@@ -771,7 +771,7 @@ static SKDUint64 skd_air_argument(SKDAIR* air, SKDLength index) {
 		skd_air_add_pair(gen, "air.location_index", skd_llvmbc_int_node(gen, 32, arg->slot));
 		skd_llvmbc_add_int(gen, 32, 1);
 		kind = skd_llvmbc_string(gen, "sampler");
-	} else if (skd_ir_bind_set((SKDIRBind)binding.kind) == SKD_IR_SET_TEXTURES) {
+	} else if (skd_ir_bind_row((SKDIRBind)binding.kind)->set == SKD_IR_SET_TEXTURES) {
 		const SKDType* const image = skd_type_nonref(arg->type);
 		const SKDString access = SKD_AIR_ACCESSES[skd_air_access(image)];
 		skd_llvmbc_add_string(gen, "air.texture");
@@ -833,7 +833,7 @@ static SKDUint64 skd_air_output(SKDAIR* air, SKDLength index, SKDUint32 column) 
 	const SKDLength mark = skd_llvmbc_mark(gen);
 	const SKDBool builtin = binding.kind == SKD_IR_BIND_BUILTIN;
 	if (builtin && skd_string_length(SKD_AIR_BUILTINS[binding.number].name) == 0) {
-		skd_air_fail(air, "Metal has no '{}'", skd_ir_builtin_name((SKDIRBuiltin)binding.number));
+		skd_air_fail(air, "Metal has no '{}'", skd_ir_builtin_row((SKDIRBuiltin)binding.number)->name);
 	} else if (builtin) {
 		skd_llvmbc_add(gen, skd_llvmbc_string_(gen, SKD_AIR_BUILTINS[binding.number].name));
 		if (binding.number == SKD_IR_BUILTIN_DEPTH) {
@@ -1072,7 +1072,7 @@ void skd_gen_air_environment(const SKDGenOptions* options, SKDGenEnvironment* en
 
 static SKDUint64 skd_air_intrinsic(SKDLLVMBCGen* gen, SKDAIROp op, const SKDIRInst* inst) {
 	const SKDType* const result = skd_llvmbc_result_type(gen, inst);
-	const SKDLength first = skd_ir_is_typed(skd_ir_opcode(inst));
+	const SKDLength first = skd_ir_names_type(skd_ir_opcode(inst));
 	const SKDLength n_operands = skd_slice_length(skd_ir_operands(inst));
 	const SKDBool by_result = SKD_AIR_OPS[op].overload == SKD_AIR_RES;
 	const SKDBool library = SKD_AIR_OPS[op].overload == SKD_AIR_LIB;
@@ -1782,7 +1782,7 @@ static SKDUint64 skd_air_atomic(SKDAIR* air, SKDAIROp op, const SKDIRInst* inst)
 	const SKDBool cube = texture
 	                  && skd_llvmbc_operand_type(air->llvm, def, 0)->as.image.dimensions == 6;
 	if (scalar.bits != 32 || (scalar.kind == SKD_SCALAR_KIND_FLOAT && space != SKD_SPACE_STORAGE)) {
-		const SKDString name = skd_ir_opcode_name(opcode);
+		const SKDString name = SKD_IR_OPCODES[opcode].name;
 		const SKDString memory = skd_type_space_name(space);
 		return skd_air_fail(air, "the AIR target does not have '{}' on '{}' in {} memory", name,
 			target, memory);

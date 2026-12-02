@@ -120,11 +120,6 @@ static const SKDString MAIN_TAKES[] = {
 		"2D storage images of u32, and float textures")
 };
 
-static const SKDString MAIN_BIND_NAMES[] = {
-#define SKD(name, text, ...) SKD_STRING_INIT(text),
-#include <tab/ir_bind.inl>
-};
-
 static int main_usage(void) {
 	skd_stream_print(host_stdout(), SKD_STRING("usage: bento-test MODE [API...] ITEM... [OPTION...]\n"
 		"  --compile FILE...\n"
@@ -146,7 +141,7 @@ static SKDBool main_flag(const char* arg) {
 }
 
 static SKDLength main_language(const char* arg) {
-	return skd_string_search(MAIN_LANGUAGES, RHI_LANGUAGE_COUNT, host_string(arg));
+	return skd_string_search(MAIN_LANGUAGES, RHI_LANGUAGE_COUNT, sizeof(SKDString), host_string(arg));
 }
 
 static SKDBool main_selects(const char* arg) {
@@ -155,7 +150,7 @@ static SKDBool main_selects(const char* arg) {
 
 static int main_skip(int argc, char** argv, int at) {
 	const SKDString arg = host_string(argv[at]);
-	const SKDLength mode = skd_string_search(MAIN_MODE_NAMES, MAIN_MODES, arg);
+	const SKDLength mode = skd_string_search(MAIN_MODE_NAMES, MAIN_MODES, sizeof(SKDString), arg);
 	if (mode == MAIN_GRAPHICS || mode == MAIN_COMPUTE) {
 		for (at++; at < argc && main_selects(argv[at]); at++) {
 		}
@@ -206,7 +201,7 @@ static SKDBool main_parse(int argc, char** argv, MainOptions* options) {
 	options->std = SKD_STRING("../std/std.bento");
 	for (int at = 1; at < argc; at = main_skip(argc, argv, at)) {
 		const SKDString arg = host_string(argv[at]);
-		const SKDLength mode = skd_string_search(MAIN_MODE_NAMES, MAIN_MODES, arg);
+		const SKDLength mode = skd_string_search(MAIN_MODE_NAMES, MAIN_MODES, sizeof(SKDString), arg);
 		if (!main_flag(argv[at])) {
 			options->items++;
 		} else if (mode != MAIN_MODES && options->mode == MAIN_MODES) {
@@ -376,9 +371,9 @@ static SKDBool main_reflect(Suite* suite, MainShaders* shaders, const SKDIRFunct
 		if (!reached[i] || global->storage != SKD_IR_STORAGE_BOUND) {
 			continue;
 		} else if (!frame && !floats && !image && !sampled) {
+			const SKDString kind = skd_ir_bind_row((SKDIRBind)binding.kind)->name;
 			return suite_fail(suite, "'{}' binds {}({}) as {}, and the suite binds only {}",
-				fn->symbol.name, MAIN_BIND_NAMES[binding.kind], binding.number, global->symbol.type,
-				MAIN_TAKES[use]);
+				fn->symbol.name, kind, binding.number, global->symbol.type, MAIN_TAKES[use]);
 		} else if (main_has_binding(shaders, bound)) {
 			continue;
 		} else if (shaders->n_bindings == RHI_BINDINGS) {

@@ -543,7 +543,7 @@ static SKDBool skd_rule_test(const SKDRuleMatch* match, SKDUint8 test, SKDOptTer
 	case SKD_RULE_TEST_CONSTANT: return term.operand.literal;
 	case SKD_RULE_TEST_CANONICAL:
 		return SKD_IR_OPCODES[opcode].effect == SKD_IR_EFFECT_PURE
-		    && SKD_IR_OPCODES[opcode].kinds == SKD_IR_VERIFY_FLOAT;
+		    && SKD_IR_OPCODES[opcode].kinds == SKD_KINDS_FLOAT;
 	default: return true;
 	}
 }
@@ -600,11 +600,11 @@ static SKDBool skd_rule_match_op(SKDRuleMatch* match, const SKDRuleNode* nodes, 
 	}
 	const SKDLength n = skd_slice_length(skd_ir_operands(source));
 	SKDBool swap = false;
-	if (skd_ir_opcode_commutes((SKDIROpcode)node->code)) {
+	if (SKD_IR_OPCODES[(SKDIROpcode)node->code].commutes) {
 		match->turn++;
 		swap = ((match->swaps >> (match->turns - match->turn)) & 1) != 0;
 	}
-	for (SKDLength i = skd_ir_is_typed(node->code); i < n; i++) {
+	for (SKDLength i = skd_ir_names_type(node->code); i < n; i++) {
 		const SKDOptTerm operand = skd_opt_algebra_term(match->algebra, source, swap ? n - 1 - i : i);
 		if (nodes[*cursor].kind == SKD_RULE_END || !skd_rule_match(match, nodes, cursor, operand)) {
 			return false;
@@ -694,7 +694,7 @@ static SKDOptTerm skd_rule_build_value(SKDRuleMatch* match, const SKDRuleNode* n
 			: skd_opt_algebra_literal(site->type, imm);
 	}
 	skd_array_init(operands);
-	if (skd_ir_is_typed(node->code)) {
+	if (skd_ir_names_type(node->code)) {
 		skd_array_push(operands, skd_opt_algebra_term(algebra, site->inst, 0));
 	}
 	while (nodes[inner].kind != SKD_RULE_END) {
@@ -790,7 +790,7 @@ static void skd_opt_algebra_index(SKDOptAlgebra* algebra, const SKDAllocator* al
 		algebra->wants[2 * i + 1] = skd_rule_want(search, skd_rule_skip(search, 1));
 		for (SKDLength j = 0; j < SKD_RULE_NODES; j++) {
 			algebra->turns[i] += search[j].kind == SKD_RULE_OP
-			                  && skd_ir_opcode_commutes((SKDIROpcode)search[j].code);
+			                  && SKD_IR_OPCODES[(SKDIROpcode)search[j].code].commutes;
 		}
 	}
 	for (SKDLength i = 0; i < SKD_IR_OPCODE_COUNT; i++) {
@@ -824,10 +824,10 @@ static SKDBool skd_opt_algebra_rules_find(SKDOptAlgebra* algebra, const SKDOptAl
 	const SKDIROpcode opcode = skd_ir_opcode(site->inst);
 	const SKDOptTerm root = skd_opt_algebra_value(algebra, site->result);
 	const SKDIRInst* const source = skd_opt_algebra_def(algebra, root);
-	const SKDLength first = skd_ir_is_typed(opcode);
+	const SKDLength first = skd_ir_names_type(opcode);
 	const SKDUint16 a = skd_opt_algebra_opcode_at(algebra, source, first);
 	const SKDUint16 b = skd_opt_algebra_opcode_at(algebra, source, first + 1);
-	const SKDBool commutes = skd_ir_opcode_commutes(opcode);
+	const SKDBool commutes = SKD_IR_OPCODES[opcode].commutes;
 	match->algebra = algebra;
 	match->site = site;
 	for (SKDLength n = algebra->starts[opcode + 1], i = algebra->starts[opcode]; i < n; i++) {

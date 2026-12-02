@@ -237,7 +237,7 @@ static SKDIREvalResult skd_ir_eval_run(const SKDIREvalCall* call, SKDUint32 op, 
 }
 
 static SKDIREvalResult skd_ir_eval_lanes(const SKDIREvalCall* call) {
-	const SKDLength first = skd_ir_is_typed(call->opcode);
+	const SKDLength first = skd_ir_names_type(call->opcode);
 	if (!skd_ir_eval_has_value(&call->x[first])) {
 		return SKD_IR_EVAL_UNSUPPORTED;
 	}
@@ -351,7 +351,7 @@ static SKDIREvalResult skd_ir_eval_power(const SKDIREvalCall* call) {
 
 static const SKDIREvalOp SKD_IR_EVAL_OPS[] = {
 #define SKD(name, text, commutes, effect, results, least, most, types, kinds, op, bools, sints, \
-            uints, floats, spirv, std450, glsl, llvm, literal, dxil, air, extension, phase, eval, \
+            uints, floats, spirv, std450, glsl, llvm, fixed, dxil, air, extension, phase, eval, \
             ...) \
 	skd_ir_eval_##eval,
 #include "tab/ir_opcode.inl"

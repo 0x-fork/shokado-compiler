@@ -25,7 +25,7 @@ static void skd_lower_columns_lanes(SKDLower* columns, SKDIRSlot* slot, const SK
 	SKDIRPass* const pass = &columns->pass;
 	const SKDIRInst* const inst = slot->inst;
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
-	const SKDLength first = skd_ir_is_typed(opcode);
+	const SKDLength first = skd_ir_names_type(opcode);
 	const SKDUint32 n_operands = (SKDUint32)skd_slice_length(skd_ir_operands(inst));
 	const SKDUint32 cols = skd_type_cols(type);
 	const SKDType* const column = skd_type_member(type, 0);
@@ -120,8 +120,7 @@ static SKDBool skd_lower_columns_is_lowered(const SKDLower* columns, const SKDIR
                                             const SKDType* type)
 {
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
-	const SKDUint32 types = SKD_IR_OPCODES[opcode].types;
-	const SKDBool matrix = (types & SKD_IR_TYPES_MATRIX) != 0 || opcode == SKD_IR_CONVERT;
+	const SKDBool matrix = skd_ir_takes_matrices(opcode);
 	const SKDLowerFlags flags = columns->flags;
 	if (opcode == SKD_IR_MFMUL || opcode == SKD_IR_MTRANSPOSE) {
 		return skd_lower_has(flags, SKD_LOWER_BIT_PRODUCTS);

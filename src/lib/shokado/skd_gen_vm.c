@@ -402,7 +402,7 @@ static void skd_vm_emit_lanes(SKDVMBuilder* b, const SKDIRBlock* block, const SK
                               SKDUint32 op, SKDIRValue result)
 {
 	const SKDType* const type = skd_type_underlying(skd_ir_value_type(b->fn, result));
-	const SKDLength first = skd_ir_is_typed(skd_ir_opcode(inst));
+	const SKDLength first = skd_ir_names_type(skd_ir_opcode(inst));
 	const SKDLength count = skd_slice_length(skd_ir_operands(inst)) - first;
 	const SKDType* const source = skd_type_underlying(skd_vm_operand_type(b, inst, first));
 	const SKDBool matrix = type->kind == SKD_TYPE_KIND_MATRIX;
@@ -856,7 +856,7 @@ static void skd_vm_emit_inst(SKDVMBuilder* b, const SKDIRBlock* block, SKDLength
 		} else if (skd_vm_kernel(opcode) == SKD_VM_OP_ILLEGAL) {
 			skd_vm_begin(b, SKD_VM_OP_ILLEGAL);
 		} else {
-			const SKDType* const source = skd_vm_operand_type(b, inst, skd_ir_is_typed(opcode));
+			const SKDType* const source = skd_vm_operand_type(b, inst, skd_ir_names_type(opcode));
 			const SKDUint32 op = skd_vm_kernel_of(opcode, skd_type_scalar_of(source));
 			skd_vm_emit_lanes(b, block, inst, op, result);
 		}

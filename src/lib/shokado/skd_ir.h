@@ -109,24 +109,38 @@ enum SKDIRDemand {
 };
 typedef enum SKDIRDemand SKDIRDemand;
 
-enum {
-	SKD_IR_VERIFY_BOOL    = 1u << SKD_SCALAR_KIND_BOOL,
-	SKD_IR_VERIFY_SINT    = 1u << SKD_SCALAR_KIND_SINT,
-	SKD_IR_VERIFY_UINT    = 1u << SKD_SCALAR_KIND_UINT,
-	SKD_IR_VERIFY_INT     = SKD_IR_VERIFY_SINT | SKD_IR_VERIFY_UINT,
-	SKD_IR_VERIFY_FLOAT   = 1u << SKD_SCALAR_KIND_FLOAT,
-	SKD_IR_VERIFY_NUMBER  = SKD_IR_VERIFY_INT | SKD_IR_VERIFY_FLOAT,
-	SKD_IR_VERIFY_BITWISE = SKD_IR_VERIFY_INT | SKD_IR_VERIFY_BOOL,
-	SKD_IR_VERIFY_ANY     = 0xf
+
+
+enum SKDIRTyping {
+#define SKD(name, ...) SKD_IR_TYPING_##name,
+#include "tab/ir_typing.inl"
+	SKD_IR_TYPING_COUNT
+};
+typedef enum SKDIRTyping SKDIRTyping;
+
+typedef struct SKDIROperandType SKDIROperandType;
+typedef struct SKDIRInstTypes        SKDIRInstTypes;
+
+struct SKDIROperandType {
+	const SKDType* type;
+	SKDUint64      value;
+	SKDBool        literal;
 };
 
-enum SKDIRTypes {
-	SKD_IR_TYPES_SAME    = 1u << 0,
-	SKD_IR_TYPES_SPLAT   = 1u << 1,
-	SKD_IR_TYPES_MATRIX  = 1u << 2,
-	SKD_IR_TYPES_W32     = 1u << 3,
-	SKD_IR_TYPES_COMPARE = 1u << 4
+struct SKDIRInstTypes {
+	const SKDIROperandType* operands;
+	const SKDType* const*   results;
+	const SKDType*          named;
+	SKDUint32               opcode;
+	SKDLength               count;
+	SKDLength               n_results;
 };
+
+enum SKDIRScope {
+#define SKD(name, ...) SKD_IR_SCOPE_##name,
+#include "tab/ir_scope.inl"
+};
+typedef enum SKDIRScope SKDIRScope;
 
 typedef struct SKDIROpcodeRow SKDIROpcodeRow;
 
@@ -139,15 +153,17 @@ struct SKDIROpcodeRow {
 	SKDUint8    results;
 	SKDUint8    least;
 	SKDUint8    most;
-	SKDUint8    types;
+	SKDUint8    typing;
 	SKDUint8    kinds;
-	SKDUint8    at;
-	SKDUint8    phase;
+	SKDUint8    fixed;
+	SKDIRPhase  phase;
 	SKDUint8    demand;
 	SKDUint16   dense;
-	SKDUint16   plain;
-	SKDUint8    scope;
+	SKDUint16   uncompared;
+	SKDIRScope  scope;
 	SKDUint8    stages;
+	SKDUint8    image;
+	SKDUint8    decided;
 };
 
 SKD_API extern const SKDIROpcodeRow SKD_IR_OPCODES[];
@@ -216,6 +232,32 @@ enum SKDIRSet {
 };
 typedef enum SKDIRSet SKDIRSet;
 
+typedef struct SKDIRContextRow SKDIRContextRow;
+typedef struct SKDIRBuiltinRow SKDIRBuiltinRow;
+typedef struct SKDIRBindRow    SKDIRBindRow;
+
+struct SKDIRContextRow {
+	SKDString name;
+	SKDString type;
+	SKDUint8  stages; // stages that read the context parameter, one bit per stage
+};
+
+struct SKDIRBuiltinRow {
+	SKDString name;
+	SKDString type;
+	SKDUint32 length;
+	SKDUint8  stages; // stages that write the builtin, one bit per stage
+};
+
+struct SKDIRBindRow {
+	SKDString     name;
+	SKDUint8      inputs;
+	SKDUint8      outputs;
+	SKDIRSet      set;
+	SKDSpace      space;
+	SKDLayoutRule layout;
+};
+
 enum SKDIRHandle {
 	SKD_IR_HANDLE_NONE,
 	SKD_IR_HANDLE_BOUND,
@@ -232,12 +274,6 @@ enum SKDIRInterpolate {
 };
 typedef enum SKDIRInterpolate SKDIRInterpolate;
 
-enum SKDIRScope {
-#define SKD(name, ...) SKD_IR_SCOPE_##name,
-#include "tab/ir_scope.inl"
-};
-typedef enum SKDIRScope SKDIRScope;
-
 enum SKDIRSemantics {
 	SKD_IR_SEMANTICS_ACQUIRE         = 0x2,
 	SKD_IR_SEMANTICS_RELEASE         = 0x4,
@@ -251,6 +287,13 @@ enum SKDIRSemantics {
 	SKD_IR_SEMANTICS_MEMORY          = 0x940
 };
 typedef enum SKDIRSemantics SKDIRSemantics;
+
+enum SKDIRWord {
+#define SKD(name, ...) SKD_IR_WORD_##name,
+#include "tab/ir_word.inl"
+	SKD_IR_WORD_COUNT
+};
+typedef enum SKDIRWord SKDIRWord;
 
 enum SKDIRScan {
 	SKD_IR_SCAN_REDUCE,
@@ -316,14 +359,31 @@ typedef const SKDType* (*SKDIRTypeOf)(const void* udata, SKDIRValue value);
 #define SKD_IR_SAMPLE_LIMIT 64
 
 enum SKDIRImageOperand {
-	SKD_IR_IMAGE_BIAS    = 0x01,
-	SKD_IR_IMAGE_LEVEL   = 0x02,
-	SKD_IR_IMAGE_GRAD    = 0x04,
-	SKD_IR_IMAGE_OFFSET  = 0x08,
-	SKD_IR_IMAGE_OFFSETS = 0x20,
-	SKD_IR_IMAGE_CLAMP   = 0x80
+#define SKD(name, bit, ...) SKD_IR_IMAGE_##name = bit,
+#include "tab/ir_image_operand.inl"
 };
 typedef enum SKDIRImageOperand SKDIRImageOperand;
+
+enum {
+	SKD_IR_IMAGE_COORDINATE_LANES = 0,
+	SKD_IR_IMAGE_OPERAND_COUNT = 0
+#define SKD(...) + 1
+#include "tab/ir_image_operand.inl"
+};
+
+typedef struct SKDIRImageOperandRow SKDIRImageOperandRow;
+
+struct SKDIRImageOperandRow {
+	SKDUint32 bit;
+	SKDUint32 operands;
+	SKDUint32 kinds;
+	SKDUint32 lanes;
+	SKDUint32 elements;
+	SKDUint32 dimensions;
+	SKDBool   constant;
+};
+
+SKD_API extern const SKDIRImageOperandRow SKD_IR_IMAGE_OPERANDS[];
 
 #define SKD_IR_OPCODE_MASK   0x7fffu
 #define SKD_IR_LITERAL_SHIFT 15
@@ -506,7 +566,7 @@ struct SKDIRBuilder {
 };
 
 SKD_INLINE SKDBool skd_ir_opcode_has_result(SKDUint32 opcode) {
-	return opcode >= SKD_IR_OPCODE_COUNT || SKD_IR_OPCODES[opcode].results != 0;
+	return SKD_IR_OPCODES[opcode].results != 0;
 }
 
 SKD_INLINE SKDLength skd_ir_masks(SKDUint32 word) {
@@ -598,13 +658,7 @@ SKD_INLINE void skd_ir_inst_nop(SKDIRInst* inst) {
 	inst->word = SKD_IR_NOP;
 }
 
-SKD_INLINE SKDUint32 skd_ir_opcode_blocks(SKDIROpcode opcode) {
-	switch (opcode) {
-	case SKD_IR_IF:   case SKD_IR_IF_CONST:   return 2;
-	case SKD_IR_LOOP: case SKD_IR_LOOP_CONST: return 1;
-	default:                                  return 0;
-	}
-}
+SKD_API SKDUint32 skd_ir_opcode_blocks(SKDIROpcode opcode);
 
 SKD_INLINE SKDBool skd_ir_is_if(SKDUint32 opcode) {
 	return opcode == SKD_IR_IF || opcode == SKD_IR_IF_CONST;
@@ -688,42 +742,18 @@ SKD_INLINE SKDBool skd_ir_bind_is_handle(SKDIRBind kind) {
 	return kind >= SKD_IR_BIND_IMAGE && kind <= SKD_IR_BIND_SAMPLER;
 }
 
-SKD_INLINE SKDString skd_ir_opcode_name(SKDIROpcode opcode) {
-	return SKD_IR_OPCODES[opcode].name;
-}
-
 SKD_INLINE SKDIROpcode skd_ir_dense(SKDIROpcode opcode) {
 	const SKDUint16 dense = SKD_IR_OPCODES[opcode].dense;
 	return dense ? (SKDIROpcode)dense : opcode;
 }
 
-SKD_INLINE SKDIROpcode skd_ir_plain(SKDIROpcode opcode) {
-	const SKDUint16 plain = SKD_IR_OPCODES[opcode].plain;
-	return plain ? (SKDIROpcode)plain : opcode;
-}
-
-SKD_INLINE SKDBool skd_ir_opcode_commutes(SKDIROpcode opcode) {
-	return SKD_IR_OPCODES[opcode].commutes;
-}
-
-SKD_INLINE SKDUint32 skd_ir_opcode_effect(SKDUint32 opcode) {
-	return SKD_IR_OPCODES[opcode].effect;
-}
-
-SKD_INLINE SKDIRScope skd_ir_opcode_scope(SKDUint32 opcode) {
-	return (SKDIRScope)SKD_IR_OPCODES[opcode].scope;
-}
-
-SKD_INLINE SKDUint8 skd_ir_opcode_stages(SKDUint32 opcode) {
-	return (SKDUint8)(SKD_IR_OPCODES[opcode].stages << 1);
+SKD_INLINE SKDIROpcode skd_ir_uncompared(SKDIROpcode opcode) {
+	const SKDUint16 uncompared = SKD_IR_OPCODES[opcode].uncompared;
+	return uncompared ? (SKDIROpcode)uncompared : opcode;
 }
 
 SKD_INLINE SKDUint32 skd_ir_effect(const SKDIRInst* inst) {
 	return SKD_IR_OPCODES[skd_ir_opcode(inst)].effect;
-}
-
-SKD_INLINE SKDIRPhase skd_ir_opcode_phase(SKDUint32 opcode) {
-	return (SKDIRPhase)SKD_IR_OPCODES[opcode].phase;
 }
 
 SKD_INLINE SKDIRDepth skd_ir_depth(const SKDIRFunction* fn) {
@@ -735,8 +765,14 @@ SKD_INLINE SKDUint8 skd_ir_depth_mode(SKDIRDepth depth) {
 }
 
 SKD_API SKDIROpcode skd_ir_pick(SKDUint32 op, SKDScalarKind kind, SKDUint32 operands);
-SKD_API SKDBool skd_ir_is_fixed(SKDUint32 opcode, SKDLength index);
-SKD_API SKDBool skd_ir_is_typed(SKDUint32 opcode);
+SKD_API SKDIRWord skd_ir_word(SKDUint32 opcode, SKDLength operand);
+SKD_API SKDBool skd_ir_word_fits(SKDIRWord word, SKDUint32 value);
+SKD_API SKDString skd_ir_word_problem(SKDIRWord word);
+SKD_API SKDBool skd_ir_is_fixed(SKDUint32 opcode, SKDLength operand);
+SKD_API SKDBool skd_ir_check_typing(const SKDIRInstTypes* types);
+SKD_API SKDBool skd_ir_is_declarable(SKDUint32 opcode);
+SKD_API SKDBool skd_ir_takes_matrices(SKDUint32 opcode);
+SKD_API SKDBool skd_ir_names_type(SKDUint32 opcode);
 SKD_API SKDBool skd_ir_is_masked(SKDUint32 opcode);
 SKD_API SKDBool skd_ir_is_atomic(SKDUint32 opcode);
 SKD_API SKDBool skd_ir_is_scan(SKDUint32 opcode);
@@ -744,14 +780,12 @@ SKD_API SKDLength skd_ir_find_invalid_operand(SKDUint32 opcode, SKDIRValues oper
 SKD_API SKDUint64 skd_ir_identity(SKDUint32 opcode, SKDScalarType scalar);
 SKD_API SKDLength skd_ir_image_mask(SKDUint32 opcode);
 SKD_API SKDLength skd_ir_image_operand(const SKDIRInst* inst, SKDIRImageOperand bit);
-SKD_API SKDLength skd_ir_image_count(const SKDIRInst* inst);
 
 SKD_API SKDLength skd_ir_inst_size(const SKDIRInst* inst);
 SKD_API SKDBool skd_ir_is_constant(const SKDIRFunction* function, const SKDIRInst* inst,
                                    SKDLength index);
 SKD_API const SKDIRInst* skd_ir_operand_def(const SKDIRFunction* function, const SKDIRInst* inst,
                                             SKDLength index);
-SKD_API SKDBool skd_ir_is_constant_construct(const SKDIRFunction* function, const SKDIRInst* inst);
 SKD_API SKDBool skd_ir_is_constant_operand(const SKDIRFunction* function, const SKDIRInst* inst,
                                            SKDLength index);
 SKD_API SKDUint32 skd_ir_result_count(const SKDIRModule* module, const SKDIRFunction* function,
@@ -761,20 +795,14 @@ SKD_API SKDString skd_ir_scope_name(SKDIRScope scope);
 SKDString skd_ir_intrinsic_name(SKDIRIntrinsic intrinsic);
 SKDUint64 skd_ir_intrinsic_value(SKDIRIntrinsic intrinsic, const SKDType* type);
 SKD_API SKDBool skd_ir_stage_find(SKDString name, SKDIRStage* stage);
-SKD_API SKDString skd_ir_context_name(SKDIRContext context);
-SKD_API SKDString skd_ir_context_type(SKDIRContext context);
-SKD_API SKDUint8 skd_ir_context_stages(SKDIRContext context);
-SKD_API SKDBool skd_ir_context_typed(SKDIRContext context, const SKDType* type);
-SKD_API SKDString skd_ir_builtin_name(SKDIRBuiltin builtin);
-SKD_API SKDString skd_ir_bind_name(SKDIRBind kind);
-SKD_API SKDString skd_ir_builtin_type(SKDIRBuiltin builtin);
-SKD_API SKDUint32 skd_ir_builtin_length(SKDIRBuiltin builtin);
-SKD_API SKDBool skd_ir_builtin_typed(SKDIRBuiltin builtin, const SKDType* type);
+SKD_API const SKDIRContextRow* skd_ir_context_row(SKDIRContext context);
+SKD_API const SKDIRBuiltinRow* skd_ir_builtin_row(SKDIRBuiltin builtin);
+SKD_API const SKDIRBindRow* skd_ir_bind_row(SKDIRBind kind);
+SKD_API SKDBool skd_ir_context_fits(SKDIRContext context, const SKDType* type);
+SKD_API SKDBool skd_ir_builtin_fits(SKDIRBuiltin builtin, const SKDType* type);
 SKD_API SKDBool skd_ir_bind_is_buffer(SKDIRBind kind);
 SKD_API SKDBool skd_ir_bind_takes(SKDIRBind kind, const SKDType* type);
-SKD_API SKDIRSet skd_ir_bind_set(SKDIRBind kind);
-SKD_API SKDSpace skd_ir_bind_space(SKDIRBind kind);
-SKD_API SKDLayoutRule skd_ir_bind_layout(SKDIRBind kind);
+SKD_API SKDSpace skd_ir_global_space(const SKDIRGlobal* global);
 SKD_API SKDIRBindCounts skd_ir_bind_counts(const SKDIRModule* module);
 SKD_API void skd_ir_reach(const SKDIRModule* module, const SKDIRFunction* fn, SKDUint8* marks,
                           SKDUint32* stack);
@@ -829,7 +857,13 @@ SKD_API SKDStatus skd_ir_module_extract(SKDIRModule* piece, const SKDIRModule* m
 SKD_API void skd_ir_strip(SKDIRModule* module);
 
 SKD_API const SKDType* skd_ir_operand_type(const SKDIRModule* module, const SKDIRFunction* function,
-                                           const SKDIRInst* inst, SKDLength index);
+                                           const SKDIRInst* inst, SKDLength operand);
+SKD_API const SKDType* skd_ir_callee_type(const SKDIRModule* module, const SKDIRFunction* function,
+                                          const SKDIRInst* inst);
+SKD_API SKDBool skd_ir_is_passed(const SKDType* callee, SKDLength param);
+SKD_API SKDLength skd_ir_call_operands(SKDUint32 opcode, const SKDType* callee);
+SKD_API const SKDType* skd_ir_operand_want(const SKDIRModule* module, const SKDIRFunction* function,
+                                           const SKDIRInst* inst, SKDLength operand);
 SKD_API SKDIRLiteral skd_ir_operand_literal(const SKDIRModule* module,
                                             const SKDIRFunction* function, const SKDIRInst* inst,
                                             SKDLength index);
@@ -837,6 +871,7 @@ SKD_API SKDBool skd_ir_narrow(const SKDIRModule* module, const SKDIRFunction* fu
                               const SKDIRInst* inst, SKDIROperand* operands);
 SKD_API SKDIROperand skd_ir_literal_of(const SKDType* type, SKDUint64 imm);
 SKD_API SKDUint64 skd_ir_literal_imm(const SKDType* type, SKDIROperand operand);
+SKD_API SKDBool skd_ir_is_canonical(const SKDType* type, SKDUint64 imm);
 SKD_API SKDBool skd_ir_fold_compare(SKDUint32 opcode, const SKDIROperand* pair,
                                     SKDIROperand* folded);
 SKD_API SKDBool skd_ir_name_type(SKDIRModule* module, SKDContext* ctx, const SKDType* type,

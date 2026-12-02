@@ -98,7 +98,7 @@ static SKDUint64 skd_opt_bits_cast(const SKDOptBits* bits, const SKDIRInst* inst
 	{
 		return all;
 	}
-	const SKDUint32 kinds = (1u << from.kind | 1u << to.kind) & ~(SKDUint32)SKD_IR_VERIFY_INT;
+	const SKDUint32 kinds = (1u << from.kind | 1u << to.kind) & ~(SKDUint32)SKD_KINDS_INT;
 	const SKDBool moves = demand == SKD_IR_DEMAND_BITCAST ? from.bits == to.bits : kinds == 0;
 	const SKDUint64 sign = from.kind == SKD_SCALAR_KIND_SINT && (want & ~all) ? all ^ (all >> 1) : 0;
 	return moves ? (want & all) | sign : all;

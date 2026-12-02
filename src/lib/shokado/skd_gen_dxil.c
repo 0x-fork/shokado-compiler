@@ -625,7 +625,8 @@ static SKDUint64 skd_dxil_context(SKDDXIL* dxil, SKDIRContext context, const SKD
 		semantic.interpolate = SKD_DXIL_NOPERSPECTIVE_CENTROID;
 	}
 	if (op == SKD_DXIL_OP_NONE && !input) {
-		return skd_dxil_fail(dxil, "the DXIL target does not have '{}'", skd_ir_context_name(context));
+		const SKDString name = skd_ir_context_row(context)->name;
+		return skd_dxil_fail(dxil, "the DXIL target does not have '{}'", name);
 	} else if (input && !dxil->context_inputs[context]) {
 		dxil->context_inputs[context] = skd_dxil_element(dxil, false, &semantic, 0, loaded) + 1;
 	}
@@ -997,8 +998,8 @@ static SKDUint64 skd_dxil_sample(SKDDXIL* dxil, const SKDIRInst* inst) {
 	SKDLLVMBCGen* const gen = dxil->llvm;
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
 	const SKDIROpcode dense = skd_ir_dense(opcode);
-	const SKDIROpcode plain = skd_ir_plain(dense);
-	const SKDBool compared = plain != dense;
+	const SKDIROpcode uncompared = skd_ir_uncompared(dense);
+	const SKDBool compared = uncompared != dense;
 	const SKDType* const type = skd_llvmbc_operand_type(gen, inst, 0);
 	const SKDLength count = skd_slice_length(skd_ir_operands(inst));
 	const SKDScalarType texel = skd_type_texel(type);
@@ -1034,7 +1035,7 @@ static SKDUint64 skd_dxil_sample(SKDDXIL* dxil, const SKDIRInst* inst) {
 	const SKDIRInst* const each = offsets < count
 		? skd_llvmbc_operand_def(gen, inst, offsets)
 		: SKD_NULLPTR;
-	const SKDBool gather = plain == SKD_IR_GATHER;
+	const SKDBool gather = uncompared == SKD_IR_GATHER;
 	const SKDUint32 placed = gather ? 2 : 3;
 	for (SKDUint32 i = 0; i < placed; i++) {
 		const SKDUint64 arg = i >= n_offsets
@@ -1779,7 +1780,7 @@ static SKDUint64 skd_dxil_extended(SKDDXIL* dxil, SKDDXILOp op, const SKDIRInst*
 
 static const SKDDXILOp SKD_DXIL_OP_OF[] = {
 #define SKD(name, text, commutes, effect, results, least, most, types, kinds, token, bools, sints, \
-            uints, floats, spirv, std450, glsl, llvm, literal, dxil, ...) \
+            uints, floats, spirv, std450, glsl, llvm, fixed, dxil, ...) \
 	SKD_DXIL_OP_##dxil,
 #include "tab/ir_opcode.inl"
 };
@@ -1833,7 +1834,7 @@ static SKDUint64 skd_dxil_math(SKDDXIL* dxil, SKDDXILOp op, const SKDIRInst* ins
 	{
 		return skd_dxil_packed(dxil, op, inst);
 	}
-	const SKDLength first = skd_ir_is_typed(skd_ir_opcode(inst));
+	const SKDLength first = skd_ir_names_type(skd_ir_opcode(inst));
 	const SKDUint32 count = (SKDUint32)(skd_slice_length(skd_ir_operands(inst)) - first);
 	const SKDScalarType scalar = skd_type_scalar_of(skd_llvmbc_operand_type(gen, inst, first));
 	const SKDType* const result = skd_llvmbc_result_type(gen, inst);
@@ -1905,7 +1906,7 @@ static SKDBool skd_dxil_is_unsigned(SKDDXILOp op, SKDIROpcode opcode, SKDScalarT
 static SKDUint64 skd_dxil_wave(SKDDXIL* dxil, SKDDXILOp op, const SKDIRInst* inst) {
 	SKDLLVMBCGen* const gen = dxil->llvm;
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
-	const SKDLength first = skd_ir_is_typed(opcode);
+	const SKDLength first = skd_ir_names_type(opcode);
 	const SKDType* const type = skd_llvmbc_operand_type(gen, inst, first);
 	const SKDScalarType scalar = skd_type_scalar_of(type);
 	const SKDUint32 lanes = skd_type_lanes(type);
@@ -1998,7 +1999,7 @@ static SKDUint64 skd_dxil_atomic(SKDDXIL* dxil, SKDDXILOp op, const SKDIRInst* i
 	const SKDUint32 semantics = skd_ir_index(inst, n_operands - 1);
 	SKDUint8 text[8];
 	if (scalar.kind == SKD_SCALAR_KIND_FLOAT || scalar.bits < 32) {
-		const SKDString name = skd_ir_opcode_name(skd_ir_opcode(inst));
+		const SKDString name = SKD_IR_OPCODES[skd_ir_opcode(inst)].name;
 		return skd_dxil_fail(dxil, "the DXIL target does not have '{}' on '{}'", name, target);
 	} else if (texel && skd_slice_length(skd_ir_operands(def)) == 3) {
 		return skd_dxil_fail(dxil, "the DXIL target has no atomics on texels of multisampled images");

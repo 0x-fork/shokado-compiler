@@ -21,24 +21,13 @@ static BTOASTNode* bto_parse_instance(BTOParser* parser, BTOASTNode* callee, SKD
 static void bto_parse_function(BTOParser* parser, BTOASTNode** fn);
 static void bto_parse_statement_body(BTOParser* parser, BTOASTNode** stmt);
 
-static const SKDString BTO_PARSE_AST_NAMES[] = {
-#define BTO(name, text, ...) SKD_STRING_INIT(text),
+const BTOASTKindRow BTO_AST_KINDS[] = {
+#define BTO(name, text, cls, subjects) { SKD_STRING_INIT(text), BTO_AST_CLASS_##cls, subjects },
 #include "tab/ast.inl"
 };
 
-static const SKDUint16 BTO_PARSE_FLAGS[] = {
-#define BTO(name, text, precedence, flags, ...) \
-	(flags) | (BTO_TOKEN_##name >= BTO_TOKEN_FN ? BTO_TOKEN_FLAG_SYMBOLIC : 0),
-#include "tab/token.inl"
-};
-
-static const SKDUint8 BTO_PARSE_PRECEDENCE[] = {
-#define BTO(name, text, precedence, ...) precedence,
-#include "tab/token.inl"
-};
-
 SKDBool bto_parse_is(BTOTokenKind kind, BTOTokenFlag flag) {
-	return (BTO_PARSE_FLAGS[kind] & flag) != 0;
+	return (bto_token_row(kind)->flags & flag) != 0;
 }
 
 const BTOASTNode* bto_ast_attribute(const BTOASTNode* node, SKDString name) {
@@ -235,10 +224,6 @@ const BTOASTNode* bto_ast_chosen(const BTOASTNode* node) {
 	return node;
 }
 
-SKDString bto_ast_kind_name(BTOASTKind kind) {
-	return BTO_PARSE_AST_NAMES[kind];
-}
-
 void bto_ast_init(BTOAST* ast, SKDContext* ctx) {
 	skd_memory_fill(ast, 0, sizeof *ast);
 	skd_arena_init(&ast->arena, ctx->system->allocator, 0);
@@ -248,7 +233,7 @@ SKDBool bto_ast_new(SKDContext* ctx, BTOAST* ast, BTOASTKind kind, SKDLocation l
                     BTOASTNode* const* children, SKDLength count, SKDLength spare,
                     BTOASTNode** result)
 {
-	const SKDLength size = BTO_AST_SIZES[BTO_AST_CLASSES[kind]];
+	const SKDLength size = BTO_AST_SIZES[BTO_AST_KINDS[kind].cls];
 	const SKDLength bytes = size + sizeof(BTOASTNode*) * (count + spare);
 	const SKDLength align = SKD_ALIGNOF(BTOASTDecl);
 	BTOASTNode* const node = (BTOASTNode*)skd_alloc(ctx, &ast->arena.allocator, bytes, align, true);
@@ -377,7 +362,7 @@ static void bto_parse_report(BTOParser* parser, SKDString what, SKDBool quote, S
 	SKDContext* const ctx = parser->ctx;
 	const BTOToken* const token = &parser->token;
 	const SKDString mark = skd_string_make((SKDUint8*)"'", quote ? 1 : 0);
-	const SKDString name = bto_token_kind_name(token->kind);
+	const SKDString name = bto_token_row(token->kind)->text;
 	const SKDDiagnostic diag = bto_ast_diagnostic(parser->ast, SKD_STATUS_PARSE, at);
 	parser->status = SKD_STATUS_PARSE;
 	if (token->kind == BTO_TOKEN_ERROR || parser->unwinding) {
@@ -406,7 +391,7 @@ static void bto_parse_expect(BTOParser* parser, BTOTokenKind kind) {
 	if (bto_parse_accept(parser, kind)) {
 		return;
 	}
-	const SKDString name = bto_token_kind_name(kind);
+	const SKDString name = bto_token_row(kind)->text;
 	const SKDBool quote = bto_parse_is(kind, BTO_TOKEN_FLAG_SYMBOLIC);
 	const SKDLocation at = kind == BTO_TOKEN_SEMI
 		? bto_parse_locate_missing(parser)
@@ -562,7 +547,7 @@ static void bto_parse_items(BTOParser* parser, BTOParseList* list, BTOTokenKind 
 		SKDUint8 text[16];
 		SKDMemoryStream memory;
 		SKDStream* const stream = skd_memory_stream_init(&memory, skd_string_make(text, sizeof text));
-		skd_fmt(stream, "',' or '{}'", bto_token_kind_name(close));
+		skd_fmt(stream, "',' or '{}'", bto_token_row(close)->text);
 		const SKDString want = skd_memory_stream_text(&memory);
 		bto_parse_report(parser, want, false, bto_parse_locate_missing(parser));
 	}
@@ -703,7 +688,7 @@ static void bto_parse_type_rule(BTOParser* parser, BTOASTNode** type) {
 	}
 	const SKDLength count = SKD_COUNTOF(BTO_PARSE_KIND_NAMES);
 	const SKDLength at = parser->token.kind == BTO_TOKEN_IDENT
-		? skd_string_search(BTO_PARSE_KIND_NAMES, count, parser->token.text)
+		? skd_string_search(BTO_PARSE_KIND_NAMES, count, sizeof(SKDString), parser->token.text)
 		: count;
 	if (at == count) {
 		bto_parse_report(parser, SKD_STRING("'array', 'table', 'layer', 'vector', 'matrix', 'image', "
@@ -1039,7 +1024,8 @@ static BTOASTNode* bto_parse_infix(BTOParser* parser, BTOASTKind kind, BTOASTNod
 
 static void bto_parse_binary(BTOParser* parser, SKDUint32 minimum, BTOASTNode** expr);
 
-BTO_PARSE_GUARDED(comparison, bto_parse_binary(parser, BTO_PARSE_PRECEDENCE[BTO_TOKEN_EQ], node))
+BTO_PARSE_GUARDED(comparison,
+                  bto_parse_binary(parser, bto_token_row(BTO_TOKEN_EQ)->precedence, node))
 
 static void bto_parse_unary_rule(BTOParser* parser, BTOASTNode** unary) {
 	const BTOTokenKind kind = parser->token.kind;
@@ -1079,8 +1065,8 @@ static void bto_parse_binary(BTOParser* parser, SKDUint32 minimum, BTOASTNode** 
 	const SKDUint32 depth = parser->depth, peak = parser->peak;
 	parser->peak = depth;
 	bto_parse_cast(parser, expr);
-	for (SKDUint32 level = BTO_PARSE_PRECEDENCE[parser->token.kind]; level >= minimum;
-		level = BTO_PARSE_PRECEDENCE[parser->token.kind])
+	for (SKDUint32 level = bto_token_row(parser->token.kind)->precedence; level >= minimum;
+		level = bto_token_row(parser->token.kind)->precedence)
 	{
 		const BTOTokenKind op = parser->token.kind;
 		BTOASTNode* pair[2] = { *expr, SKD_NULLPTR };
@@ -1185,7 +1171,7 @@ static BTOASTNode* bto_parse_attrs(BTOParser* parser) {
 }
 
 static void bto_parse_attach_attrs(BTOASTNode* node, BTOASTNode* attrs, SKDString doc) {
-	if (BTO_AST_CLASSES[node->kind] != BTO_AST_CLASS_DECL) {
+	if (BTO_AST_KINDS[node->kind].cls != BTO_AST_CLASS_DECL) {
 		bto_ast_stmt(node)->attrs = attrs;
 		return;
 	}
@@ -1988,8 +1974,8 @@ static void bto_ast_print_node(SKDStream* stream, const BTOASTNode* node, SKDUin
 	const SKDString text = bto_ast_text(node);
 	const SKDString value = skd_string_length(text) != 0 || !node->op
 		? text
-		: bto_token_kind_name(bto_ast_operator(node));
-	skd_fmt(stream, "({}", bto_ast_kind_name((BTOASTKind)node->kind));
+		: bto_token_row(bto_ast_operator(node))->text;
+	skd_fmt(stream, "({}", BTO_AST_KINDS[node->kind].text);
 	if (skd_string_length(value) != 0) {
 		skd_fmt(stream, " '{}'", value);
 	}

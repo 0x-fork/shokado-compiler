@@ -31,14 +31,14 @@
 
 // IR
 
-// Deepest nesting of ifs and loops in a module, and of types in an IR image. Modules and images
-// nested deeper are refused. Calls are not inlined where inlining would nest deeper. This limit is
-// necessary to bound the stack, as passes recurse once per level of nesting.
+// Deepest nesting of ifs and loops in a module. Modules nested deeper are refused. Calls are not
+// inlined where inlining would nest deeper. This limit is necessary to bound the stack, as passes
+// recurse once per level of nesting.
 #define SKD_IR_DEPTH 1024
 
 // Deepest nesting of types, counting every level from the type to its scalars. Deeper types are an
-// error in sema and when instances are made, and the verifier refuses them. This limit is necessary
-// to bound the stack, as walks over types recurse once per level.
+// error in sema and when instances are made, and IR images with deeper types are refused. This
+// limit is necessary to bound the stack, as walks over types recurse once per level.
 #define SKD_TYPE_DEPTH 64
 
 // Maximum number of continue and break edges in one loop. Loops with more edges are refused. Calls

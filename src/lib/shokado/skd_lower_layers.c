@@ -136,12 +136,12 @@ static void skd_lower_layers_visit(SKDIRPass* pass, SKDIRBlock* block, SKDLength
 	SKDLowerLayers* const layers = (SKDLowerLayers*)pass;
 	SKDIRInst* const inst = skd_slice_addr(block->insts, at)->inst;
 	const SKDLowerPlace here = { block, at };
-	const SKDIROpcode plain = skd_ir_plain(skd_ir_dense(skd_ir_opcode(inst)));
-	const SKDBool queried = plain == SKD_IR_QUERYSIZE || plain == SKD_IR_QUERYLEVELS
-	                     || plain == SKD_IR_QUERYSAMPLES;
-	const SKDBool imaged = plain == SKD_IR_IMGLOAD || plain == SKD_IR_IMGSTORE
-	                    || plain == SKD_IR_SAMPLE || plain == SKD_IR_SAMPLELOD
-	                    || plain == SKD_IR_GATHER || queried;
+	const SKDIROpcode uncompared = skd_ir_uncompared(skd_ir_dense(skd_ir_opcode(inst)));
+	const SKDBool queried = uncompared == SKD_IR_QUERYSIZE || uncompared == SKD_IR_QUERYLEVELS
+	                     || uncompared == SKD_IR_QUERYSAMPLES;
+	const SKDBool imaged = uncompared == SKD_IR_IMGLOAD || uncompared == SKD_IR_IMGSTORE
+	                    || uncompared == SKD_IR_SAMPLE || uncompared == SKD_IR_SAMPLELOD
+	                    || uncompared == SKD_IR_GATHER || queried;
 	if (!imaged) {
 		return;
 	}
@@ -182,7 +182,7 @@ static void skd_lower_layers_visit(SKDIRPass* pass, SKDIRBlock* block, SKDLength
 		base = skd_lower_insert(pass, here, SKD_IR_SAMPLED, target, operands, 2);
 	}
 	skd_ir_store_operand(inst, 0, base);
-	if (plain == SKD_IR_QUERYSIZE) {
+	if (uncompared == SKD_IR_QUERYSIZE) {
 		skd_lower_layers_query(layers, here, inst, base);
 	} else if (!queried) {
 		const SKDIROperand index = opcode == SKD_IR_LAYER

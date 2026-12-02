@@ -4,13 +4,10 @@
 // Token names are indexed by kind.
 //	Keywords span FN up to LPAREN.
 //	Punctuators span LPAREN to the end of the table.
-static const SKDString BTO_LEX_NAMES[] = {
-#define BTO(name, text, ...) SKD_STRING_INIT(text),
-#include "tab/token.inl"
-};
-
-static const SKDOperator BTO_LEX_OPERATORS[] = {
-#define BTO(name, text, precedence, flags, op) SKD_OPERATOR_##op,
+static const BTOTokenRow BTO_LEX_TOKENS[] = {
+#define BTO(name, text, precedence, flags, op) \
+	{ SKD_STRING_INIT(text), SKD_OPERATOR_##op, \
+	  (flags) | (BTO_TOKEN_##name >= BTO_TOKEN_FN ? BTO_TOKEN_FLAG_SYMBOLIC : 0), precedence },
 #include "tab/token.inl"
 };
 
@@ -85,7 +82,7 @@ static BTOTokenKind bto_lex_keyword_(SKDString text, BTOTokenKind a, BTOTokenKin
 {
 	const BTOTokenKind kinds[] = { a, b, c, d };
 	for (SKDLength i = 0; i < SKD_COUNTOF(kinds); i++) {
-		if (skd_string_equal(text, BTO_LEX_NAMES[kinds[i]])) {
+		if (skd_string_equal(text, BTO_LEX_TOKENS[kinds[i]].text)) {
 			return kinds[i];
 		}
 	}
@@ -269,12 +266,8 @@ static SKDBool bto_lex_punctuator(BTOLexer* lexer, BTOToken* token) {
 	}
 }
 
-SKDString bto_token_kind_name(BTOTokenKind kind) {
-	return BTO_LEX_NAMES[kind];
-}
-
-SKDOperator bto_token_operator(BTOTokenKind kind) {
-	return BTO_LEX_OPERATORS[kind];
+const BTOTokenRow* bto_token_row(BTOTokenKind kind) {
+	return &BTO_LEX_TOKENS[kind];
 }
 
 SKDUint64 bto_lex_literal(BTOTokenKind token, SKDString text, const SKDType* type, SKDBool negate) {

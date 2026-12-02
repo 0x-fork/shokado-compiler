@@ -83,7 +83,7 @@ static void skd_opt_number(SKDOptCommon* common, SKDIRInst* inst) {
 	SKDUint32 found = 0;
 	// Sort the operands of commutative ops, as in b + a -> a + b when b is numbered after a, with
 	// literals after values.
-	if (skd_ir_opcode_commutes(skd_ir_opcode(inst))) {
+	if (SKD_IR_OPCODES[skd_ir_opcode(inst)].commutes) {
 		const SKDIROperand a = skd_ir_operand(inst, 0);
 		const SKDIROperand b = skd_ir_operand(inst, 1);
 		if (a.literal > b.literal || (a.literal == b.literal && a.word > b.word)) {

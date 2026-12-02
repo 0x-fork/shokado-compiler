@@ -2,13 +2,17 @@
 #include "skd_math.h"
 #include "skd_system.h"
 
-static const SKDString SKD_CONST_OPERATORS[] = {
-#define SKD(name, text, ...) SKD_STRING_INIT(text),
+static const SKDOperatorRow SKD_CONST_OPERATORS[] = {
+#define SKD(name, text, bools, sints, uints, floats, enums, matrices) \
+	{ SKD_STRING_INIT(text), \
+	  bools * SKD_KINDS_BOOL | sints * SKD_KINDS_SINT | uints * SKD_KINDS_UINT \
+	    | floats * SKD_KINDS_FLOAT, \
+	  enums, matrices },
 #include "tab/operator.inl"
 };
 
-SKDString skd_operator_name(SKDOperator op) {
-	return SKD_CONST_OPERATORS[op];
+const SKDOperatorRow* skd_operator_row(SKDOperator op) {
+	return &SKD_CONST_OPERATORS[op];
 }
 
 // Base of literal from its prefix, 10 without one. Zero when radix does not match.

@@ -32,7 +32,7 @@ static const struct {
 	SKDBool         math;
 } SKD_SPIRV_OPCODES[] = {
 #define SKD(name, text, commutes, effect, results, least, most, types, kinds, token, bools, sints, \
-            uints, floats, spirv, std450, glsl, llvm, literal, dxil, air, extension, ...) \
+            uints, floats, spirv, std450, glsl, llvm, fixed, dxil, air, extension, ...) \
 	{ SKD_SPV_OP_##spirv, std450, SKD_GEN_EXT_##extension, \
 	  SKD_GEN_KIND_##kinds == SKD_GEN_KIND_FLOAT },
 #include "tab/ir_opcode.inl"
@@ -420,7 +420,7 @@ static void skd_spirv_require(SKDSPIRV* spirv, SKDGenExtension extension) {
 	const SKDLength n = spirv->n_extensions;
 	skd_spirv_declare_capability(spirv, SKD_SPIRV_REQUIREMENTS[extension].capability);
 	if (skd_string_length(name) != 0 && (core == 0 || spirv->version < core)
-	 && skd_string_search(spirv->extensions, n, name) == n)
+	 && skd_string_search(spirv->extensions, n, sizeof(SKDString), name) == n)
 	{
 		spirv->extensions[spirv->n_extensions++] = name;
 		skd_spirv_emit_text(spirv, SKD_SPIRV_EXTENSIONS, SKD_SPV_OP_EXTENSION, SKD_NULLPTR, 0, name);
@@ -1072,7 +1072,7 @@ static SKDUint32 skd_spirv_dot4(SKDSPIRV* spirv, const SKDIRInst* inst, SKDUint3
 static void skd_spirv_splat_operands(SKDSPIRV* spirv, const SKDIRInst* inst, SKDUint32* ids,
                                      SKDLength keep)
 {
-	const SKDLength first = skd_ir_is_typed(skd_ir_opcode(inst));
+	const SKDLength first = skd_ir_names_type(skd_ir_opcode(inst));
 	const SKDLength count = skd_slice_length(skd_ir_operands(inst));
 	const SKDIRValue result = skd_ir_result(inst);
 	const SKDType* const type = skd_spirv_type_of(spirv, result);
@@ -1336,7 +1336,7 @@ static SKDUint32 skd_spirv_expression(SKDSPIRV* spirv, const SKDIRInst* inst) {
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
 	const SKDType* const type = skd_spirv_type_of(spirv, skd_ir_result(inst));
 	const SKDUint32 id = skd_spirv_type(spirv, type, SKD_SPV_NO_LAYOUT);
-	const SKDLength count = skd_slice_length(skd_ir_operands(inst)) - skd_ir_is_typed(opcode);
+	const SKDLength count = skd_slice_length(skd_ir_operands(inst)) - skd_ir_names_type(opcode);
 	const SKDUint32 code = SKD_SPIRV_OPCODES[opcode].code;
 	SKDUint32 operands[SKD_IR_LIMIT + 1];
 	switch (opcode) {
@@ -1404,7 +1404,7 @@ static SKDUint32 skd_spirv_expression(SKDSPIRV* spirv, const SKDIRInst* inst) {
 		const SKDUint32 number = skd_spirv_number(spirv, opcode);
 		return skd_spirv_ext_inst(spirv, set, id, number, operands, count);
 	} else if (code == 0) {
-		const SKDString name = skd_ir_opcode_name(opcode);
+		const SKDString name = SKD_IR_OPCODES[opcode].name;
 		return skd_spirv_fail(spirv, "the SPIR-V target does not have '{}'", name);
 	}
 	return skd_spirv_decorate_math(spirv, code, skd_spirv_op(spirv, code, id, operands, count));
@@ -2028,7 +2028,7 @@ static SKDUint32 skd_spirv_subgroup(SKDSPIRV* spirv, const SKDIRInst* inst) {
 	const SKDIRValue result = skd_ir_result(inst);
 	const SKDUint32 type = skd_spirv_value_type(spirv, result);
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
-	const SKDString name = skd_ir_opcode_name(opcode);
+	const SKDString name = SKD_IR_OPCODES[opcode].name;
 	const SKDLength n_operands = skd_slice_length(skd_ir_operands(inst));
 	const SKDBool scan = skd_ir_is_scan(opcode);
 	const SKDBool clustered = scan && n_operands == 3;
@@ -2047,7 +2047,7 @@ static SKDUint32 skd_spirv_subgroup(SKDSPIRV* spirv, const SKDIRInst* inst) {
 	if (scan || opcode == SKD_IR_SIMDBALLOTCOUNT) {
 		skd_array_push(words, clustered ? 3 : skd_ir_index(inst, 1));
 	}
-	for (SKDLength i = skd_ir_is_typed(opcode); i < n_operands; i++) {
+	for (SKDLength i = skd_ir_names_type(opcode); i < n_operands; i++) {
 		const SKDBool fixed = skd_ir_is_fixed(opcode, i);
 		if (fixed && opcode != SKD_IR_QUADSWAP && i != 2) {
 			continue;
@@ -2085,7 +2085,7 @@ static void skd_spirv_texel_pointer(SKDSPIRV* spirv, const SKDIRInst* inst) {
 
 static void skd_spirv_atomic(SKDSPIRV* spirv, const SKDIRInst* inst) {
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
-	const SKDString name = skd_ir_opcode_name(opcode);
+	const SKDString name = SKD_IR_OPCODES[opcode].name;
 	const SKDUint32 code = SKD_SPIRV_OPCODES[opcode].code;
 	const SKDIRValue result = skd_ir_result(inst);
 	const SKDLength n_operands = skd_slice_length(skd_ir_operands(inst));
@@ -2620,7 +2620,7 @@ static void skd_spirv_bind(SKDSPIRV* spirv, SKDUint32 index, SKDUint32 space, SK
 	const SKDIRBinding binding = skd_slice_load(spirv->base.module->globals, index)->binding;
 	const SKDBool vulkan = spirv->environment->vulkan;
 	const SKDUint64 slot = vulkan ? skd_ir_bind_slot(spirv->counts, binding) : binding.number;
-	const SKDUint32 set = skd_ir_bind_set((SKDIRBind)binding.kind);
+	const SKDUint32 set = skd_ir_bind_row((SKDIRBind)binding.kind)->set;
 	const SKDUint32 variable = skd_spirv_variable(spirv, space, type, 0);
 	if (slot > 0xffffffffu) {
 		skd_spirv_fail(spirv, "binding {} of descriptor set {} is past the last binding", slot,

@@ -38,9 +38,11 @@ SKDBool skd_string_fold_equal(SKDString lhs, SKDString rhs) {
 	return true;
 }
 
-SKDLength skd_string_search(const SKDString* strings, SKDLength count, SKDString name) {
+SKDLength skd_string_search(const SKDString* strings, SKDLength count, SKDLength stride,
+                            SKDString name)
+{
 	for (SKDLength i = 0; i < count; i++) {
-		if (skd_string_equal(strings[i], name)) {
+		if (skd_string_equal(*(const SKDString*)((const SKDUint8*)strings + i * stride), name)) {
 			return i;
 		}
 	}

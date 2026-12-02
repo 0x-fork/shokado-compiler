@@ -33,8 +33,7 @@ enum SKDTypeRow {
 
 #define SKD_TYPE_ROW_KEY(kind, bits) ((SKDUint64)(bits) << 32 | (kind))
 
-#define SKD_TYPE_KINDS(kind) (1u << SKD_SCALAR_KIND_##kind)
-#define SKD_TYPE_SPACES(space) (1u << SKD_SPACE_##space)
+#define SKD_TYPE_SPACE_BIT(space) (1u << SKD_SPACE_##space)
 
 #define SKD_TYPE_SCALAR_FORM 1u
 #define SKD_TYPE_VECTOR_FORM 2u
@@ -47,12 +46,13 @@ static const struct {
 } SKD_TYPE_BOUNDS[] = {
 #define SKD(name, text, bools, sints, uints, floats, scalar, vector, thread, workgroup, storage, \
             constant, image) \
-	{ SKD_STRING_INIT(text), bools * SKD_TYPE_KINDS(BOOL) | sints * SKD_TYPE_KINDS(SINT) \
-	                         | uints * SKD_TYPE_KINDS(UINT) | floats * SKD_TYPE_KINDS(FLOAT), \
+	{ SKD_STRING_INIT(text), \
+	  bools * SKD_KINDS_BOOL | sints * SKD_KINDS_SINT \
+	  | uints * SKD_KINDS_UINT | floats * SKD_KINDS_FLOAT, \
 	  scalar * SKD_TYPE_SCALAR_FORM | vector * SKD_TYPE_VECTOR_FORM, \
-	  thread * SKD_TYPE_SPACES(THREAD) | workgroup * SKD_TYPE_SPACES(WORKGROUP) \
-	  | storage * SKD_TYPE_SPACES(STORAGE) | constant * SKD_TYPE_SPACES(CONSTANT) \
-	  | image * SKD_TYPE_SPACES(IMAGE) },
+	  thread * SKD_TYPE_SPACE_BIT(THREAD) | workgroup * SKD_TYPE_SPACE_BIT(WORKGROUP) \
+	  | storage * SKD_TYPE_SPACE_BIT(STORAGE) | constant * SKD_TYPE_SPACE_BIT(CONSTANT) \
+	  | image * SKD_TYPE_SPACE_BIT(IMAGE) },
 #include "tab/bound.inl"
 };
 
@@ -408,8 +408,8 @@ SKDBool skd_type_bound_find(SKDString name, SKDBound* bound) {
 
 SKDBool skd_arg_allows(const SKDType* param, SKDArg arg) {
 	if (skd_type_is_const_param(param)) {
-		return skd_arg_known(arg) || skd_type_is_const_param(arg.type);
-	} else if (skd_arg_known(arg)) {
+		return skd_arg_has_value(arg) || skd_type_is_const_param(arg.type);
+	} else if (skd_arg_has_value(arg)) {
 		return false;
 	} else if (skd_type_is_function(param)) {
 		return skd_type_is_function(arg.type);
@@ -468,10 +468,44 @@ SKDBool skd_type_fits_handle(const SKDType* handle, const SKDType* bits) {
 	return scalar.bits == 64 || scalar.bits == 32;
 }
 
-static const SKDString SKD_TYPE_KIND_NAMES[] = {
-#define SKD(name, text) SKD_STRING_INIT(text),
+#define ANY SKD_TYPE_ANY_COUNT
+#define ALL 0xffffffffu
+#define K(kind) (1u << SKD_TYPE_KIND_##kind)
+#define S(kind) (1u << SKD_SCALAR_KIND_##kind)
+
+const SKDTypeKindRow SKD_TYPE_KINDS[] = {
+#define SKD(name, text, ir, least, most, args, low, high, first, lanes, nominal) \
+	{ SKD_STRING_INIT(text), ir, least, most, args, low, high, first, lanes, nominal },
 #include "tab/type_kind.inl"
 };
+
+#undef S
+#undef K
+#undef ALL
+#undef ANY
+
+SKDBool skd_type_fits_kind(const SKDType* type) {
+	const SKDTypeKindRow* const row = &SKD_TYPE_KINDS[type->kind];
+	const SKDLength n_parts = skd_slice_length(type->parts);
+	const SKDLength n_args = skd_slice_length(type->args);
+	return row->ir && n_parts >= row->least && n_parts <= row->most
+	    && (row->args == SKD_TYPE_ANY_COUNT || n_args == row->args);
+}
+
+const SKDImageDimensionRow SKD_IMAGE_DIMENSIONS[] = {
+#define SKD(name, dimensions, coordinates, sizes, layer_lane, layered, multisampled, flat, sparse, \
+            fetch) \
+	{ dimensions, coordinates, sizes, layer_lane, layered, multisampled, flat, sparse, fetch },
+#include "tab/image_dimension.inl"
+};
+
+SKDImageDimension skd_type_dimension_row(SKDUint32 dimensions) {
+	switch (dimensions) {
+#define SKD(name, dimensions, ...) case dimensions: return SKD_IMAGE_##name;
+#include "tab/image_dimension.inl"
+	default: return SKD_IMAGE_NONE;
+	}
+}
 
 static const SKDString SKD_TYPE_IMAGE_NAMES[] = {
 #define SKD(name, text) SKD_STRING_INIT(text),
@@ -489,7 +523,7 @@ SKDString skd_type_space_name(SKDSpace space) {
 
 SKDBool skd_type_space_find(SKDString name, SKDSpace* space) {
 	const SKDLength n = SKD_COUNTOF(SKD_TYPE_SPACES);
-	const SKDLength at = skd_string_search(SKD_TYPE_SPACES, n, name);
+	const SKDLength at = skd_string_search(SKD_TYPE_SPACES, n, sizeof(SKDString), name);
 	if (at < n) {
 		*space = (SKDSpace)at;
 	}
@@ -926,8 +960,7 @@ void skd_type_clone(SKDTypeCloner* cloner, SKDString prefix, const SKDType* sour
 	}
 	value.parts = skd_agg(SKDTypes){ parts, count };
 	value.args = skd_agg(SKDArgs){ args, arity };
-	const SKDBool nominal = source->kind == SKD_TYPE_KIND_STRUCT || source->kind == SKD_TYPE_KIND_ENUM
-	                     || source->kind == SKD_TYPE_KIND_DOMAIN;
+	const SKDBool nominal = SKD_TYPE_KINDS[source->kind].nominal;
 	SKDString* const name = source->kind == SKD_TYPE_KIND_FUNCTION
 		? &value.as.function
 		: &value.as.structure.name;
@@ -935,7 +968,7 @@ void skd_type_clone(SKDTypeCloner* cloner, SKDString prefix, const SKDType* sour
 		skd_string_qualify(ctx, allocator, prefix, *name, name);
 	}
 	skd_type_intern(cloner->table, ctx, value, type);
-	if (nominal && (source->kind != SKD_TYPE_KIND_STRUCT || arity == 0)) {
+	if (skd_type_is_nominal(source)) {
 		if (!skd_map_find(skd_string, &cloner->nominals, *name, &found)) {
 			skd_map_insert(ctx, skd_string, &cloner->nominals, (*type)->as.structure.name, *type);
 		} else if (cloner->nominals.values[found] != *type) {
@@ -987,7 +1020,7 @@ static SKDBool skd_type_deduce_in(SKDTypeWalk* walk, const SKDType* pattern, con
 
 static SKDBool skd_arg_deduce_in(SKDTypeWalk* walk, SKDArg pattern, SKDArg arg) {
 	const SKDType* const param = pattern.type;
-	if (skd_arg_known(pattern) || !skd_type_is_generic(param)) {
+	if (skd_arg_has_value(pattern) || !skd_type_is_generic(param)) {
 		return skd_arg_equal(pattern, arg);
 	} else if (skd_type_is_const_param(param)) {
 		SKDArg* const bound = &walk->bindings[param->as.param.index];
@@ -996,7 +1029,7 @@ static SKDBool skd_arg_deduce_in(SKDTypeWalk* walk, SKDArg pattern, SKDArg arg) 
 		}
 		return skd_arg_equal(*bound, arg);
 	}
-	return !skd_arg_known(arg) && skd_type_deduce_in(walk, param, arg.type);
+	return !skd_arg_has_value(arg) && skd_type_deduce_in(walk, param, arg.type);
 }
 
 static SKDBool skd_type_deduce_in(SKDTypeWalk* walk, const SKDType* pattern, const SKDType* type) {
@@ -1010,7 +1043,7 @@ static SKDBool skd_type_deduce_in(SKDTypeWalk* walk, const SKDType* pattern, con
 		if (!bound->type) {
 			*bound = skd_arg_of(type);
 		}
-		return bound->type == type && !skd_arg_known(*bound);
+		return bound->type == type && !skd_arg_has_value(*bound);
 	} else if (pattern->kind != type->kind
 	        || skd_slice_length(pattern->parts) != skd_slice_length(type->parts)
 	        || skd_slice_length(pattern->args) != skd_slice_length(type->args)
@@ -1035,8 +1068,8 @@ static SKDBool skd_type_deduce_in(SKDTypeWalk* walk, const SKDType* pattern, con
 	for skd_slice_enumerate(i, pattern->args) {
 		const SKDArg want = skd_slice_load(pattern->args, i);
 		const SKDArg have = skd_slice_load(type->args, i);
-		const SKDBool open = skd_arg_known(have) && skd_arg_count(have) == 0;
-		if ((counts && open && !skd_arg_known(want)) || !skd_arg_deduce_in(walk, want, have)) {
+		const SKDBool open = skd_arg_has_value(have) && skd_arg_count(have) == 0;
+		if ((counts && open && !skd_arg_has_value(want)) || !skd_arg_deduce_in(walk, want, have)) {
 			return false;
 		}
 	}
@@ -1085,7 +1118,7 @@ SKDBool skd_type_intern_signature(SKDTypeTable* table, SKDContext* ctx, const SK
 static const SKDType* skd_type_substitute_in(SKDTypeWalk* walk, const SKDType* type);
 
 static SKDArg skd_arg_substitute_in(SKDTypeWalk* walk, SKDArg arg) {
-	if (skd_arg_known(arg) || !skd_type_is_generic(arg.type)) {
+	if (skd_arg_has_value(arg) || !skd_type_is_generic(arg.type)) {
 		return arg;
 	} else if (skd_type_is_const_param(arg.type)) {
 		return walk->bindings[arg.type->as.param.index];
@@ -1267,6 +1300,11 @@ SKDLength skd_type_scalar_row(SKDScalarType scalar) {
 	}
 }
 
+const SKDType* skd_type_scalar_builtin(SKDScalarType scalar) {
+	const SKDLength row = skd_type_scalar_row(scalar);
+	return row < SKD_COUNTOF(SKD_TYPE_SCALARS) ? SKD_TYPE_SCALARS[row].type : SKD_NULLPTR;
+}
+
 SKDString skd_type_scalar_name(SKDScalarType scalar) {
 	const SKDLength row = skd_type_scalar_row(scalar);
 	return row < SKD_COUNTOF(SKD_TYPE_SCALARS) ? SKD_TYPE_SCALARS[row].name : SKD_STRING("?");
@@ -1319,7 +1357,7 @@ static void skd_type_print_values(SKDStream* stream, SKDRanges values) {
 }
 
 static void skd_type_print_value(SKDStream* stream, SKDArg arg, SKDTypes* open) {
-	if (skd_arg_known(arg)) {
+	if (skd_arg_has_value(arg)) {
 		SKDLength at = 0;
 		skd_type_print_constant(stream, arg.type, skd_slice_data(arg.value), &at);
 	} else {
@@ -1333,7 +1371,7 @@ void skd_type_print_arg(SKDStream* stream, SKDArg arg) {
 }
 
 static SKDBool skd_type_arg_valued(SKDArg arg) {
-	return skd_arg_known(arg) || skd_type_is_const_param(arg.type);
+	return skd_arg_has_value(arg) || skd_type_is_const_param(arg.type);
 }
 
 static SKDLength skd_type_count_type_args(SKDArgs args) {
@@ -1364,7 +1402,7 @@ void skd_type_print_generics(SKDStream* stream, SKDArgs generics) {
 		const SKDType* const part = generic.type;
 		const SKDParamType* const param = &part->as.param;
 		skd_stream_print(stream, i == 0 ? SKD_STRING("[") : SKD_STRING(", "));
-		if (part->kind != SKD_TYPE_KIND_PARAM || skd_arg_known(generic)) {
+		if (part->kind != SKD_TYPE_KIND_PARAM || skd_arg_has_value(generic)) {
 			skd_type_print_arg(stream, generic);
 		} else if (skd_type_is_const_param(part) || skd_type_is_function(part)) {
 			skd_fmt(stream, "{}: {}", param->name, skd_type_param_type(part));
@@ -1379,7 +1417,7 @@ void skd_type_print_generics(SKDStream* stream, SKDArgs generics) {
 static void skd_type_print_count(SKDStream* stream, SKDString kind, SKDBool counted, SKDArg count,
                                  SKDTypes* open)
 {
-	if (counted && (!skd_arg_known(count) || skd_arg_count(count) != 0)) {
+	if (counted && (!skd_arg_has_value(count) || skd_arg_count(count) != 0)) {
 		skd_fmt(stream, "[{}; ", kind);
 		skd_type_print_value(stream, count, open);
 		skd_stream_print_char(stream, ']');
@@ -1424,7 +1462,7 @@ void skd_type_print_open(SKDStream* stream, const SKDType* type, SKDTypes* open)
 	} else if (type->kind == SKD_TYPE_KIND_MATRIX && !skd_type_is_generic(type)) {
 		skd_fmt(stream, "{}x{}x{}", name, skd_type_cols(type), skd_type_rows(type));
 	} else if (type->kind >= SKD_TYPE_KIND_VECTOR && type->kind <= SKD_TYPE_KIND_ARRAY) {
-		const SKDString kind = SKD_TYPE_KIND_NAMES[type->kind];
+		const SKDString kind = SKD_TYPE_KINDS[type->kind].text;
 		skd_type_print_count(stream, kind, true, *skd_slice_data(type->args), open);
 		skd_type_print_open(stream, *skd_slice_data(type->parts), open);
 	} else if (type->kind == SKD_TYPE_KIND_TABLE) {

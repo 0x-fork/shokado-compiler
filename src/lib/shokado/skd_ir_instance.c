@@ -501,7 +501,7 @@ static SKDBool skd_ir_instance_build(SKDIRInstancer* instancer, const SKDIRFunct
 			return false;
 		}
 	}
-	if (skd_ir_is_typed(opcode)) {
+	if (skd_ir_names_type(opcode)) {
 		const SKDType* const named = skd_slice_load(module->named, *skd_slice_data(operands));
 		if (!skd_ir_instance_substitute(instancer, named, at, &type)) {
 			return false;

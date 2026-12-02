@@ -459,7 +459,8 @@ SKD_INLINE SKDBool skd_string_ends(SKDString string, SKDString suffix) {
 }
 
 SKD_API SKDBool skd_string_fold_equal(SKDString lhs, SKDString rhs);
-SKD_API SKDLength skd_string_search(const SKDString* strings, SKDLength count, SKDString name);
+SKD_API SKDLength skd_string_search(const SKDString* strings, SKDLength count, SKDLength stride,
+                                    SKDString name);
 SKD_API SKDBool skd_string_qualify(SKDContext* ctx, const SKDAllocator* allocator, SKDString module,
                                    SKDString name, SKDString* qualified);
 SKD_API SKDBool skd_string_find(SKDString string, SKDString needle, SKDLength* index);

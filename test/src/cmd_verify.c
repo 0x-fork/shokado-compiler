@@ -46,8 +46,7 @@ static const Mutation VERIFY_MUTATIONS[] = {
 	VERIFY_MUTATION(0, "fill", BINDING, 2, 0, "its bindings: don't fit its stage or share a slot"),
 	VERIFY_MUTATION(0, "fill", BINDING, 0, 1, "its bindings: don't fit its stage or share a slot"),
 	VERIFY_MUTATION(0, "fill", GLOBAL, 0, SKD_SPACE_WORKGROUP, "global: has operands"),
-	VERIFY_MUTATION(0, "fill", GLOBAL, 0, SKD_SPACE_COUNT,
-		"include one whose type is damaged"),
+	VERIFY_MUTATION(0, "fill", GLOBAL, 0, SKD_SPACE_COUNT, "the IR image is damaged"),
 	VERIFY_MUTATION(0, "fill", STORE, 2, SKD_IR_BIND_CONSTANT, "store: has operands"),
 	VERIFY_MUTATION(0, "paint", OPCODE, SKD_IR_CONSTRUCT, SKD_IR_FSIN,
 		"fsin: has operands or results its opcode does not allow"),
@@ -84,25 +83,29 @@ struct LiteralCase {
 static const LiteralCase VERIFY_LITERAL_CASES[] = {
 	VERIFY_LITERAL_CASE(STORAGE, ATOMICIADD, 4, 1, 0, 0, ""),
 	VERIFY_LITERAL_CASE(IMAGE, ATOMICIADD, 4, 1, 0, 0x848, ""),
-	VERIFY_LITERAL_CASE(STORAGE, ATOMICIADD, 4, 1, 3, 0, "atomiciadd: has operands"),
-	VERIFY_LITERAL_CASE(STORAGE, ATOMICIADD, 4, 1, 0, 0x46, "atomiciadd: has operands"),
-	VERIFY_LITERAL_CASE(STORAGE, ATOMICIADD, 4, 1, 0, 0x2, "atomiciadd: has operands"),
-	VERIFY_LITERAL_CASE(STORAGE, ATOMICIADD, 4, 1, 0, 0x40, "atomiciadd: has operands"),
-	VERIFY_LITERAL_CASE(STORAGE, ATOMICIADD, 4, 1, 0, 0x10048, "atomiciadd: has operands"),
-	VERIFY_LITERAL_CASE(STORAGE, ATOMICLOAD, 3, 0, 0x44, 0, "atomicload: has operands"),
-	VERIFY_LITERAL_CASE(STORAGE, ATOMICSTORE, 4, 1, 0, 0x42, "atomicstore: has operands"),
+	VERIFY_LITERAL_CASE(STORAGE, ATOMICIADD, 4, 1, 3, 0,
+	                    "atomiciadd: has a memory scope that doesn't exist"),
+	VERIFY_LITERAL_CASE(STORAGE, ATOMICIADD, 4, 1, 0, 0x46, "atomiciadd: has memory semantics that"),
+	VERIFY_LITERAL_CASE(STORAGE, ATOMICIADD, 4, 1, 0, 0x2, "atomiciadd: has memory semantics that"),
+	VERIFY_LITERAL_CASE(STORAGE, ATOMICIADD, 4, 1, 0, 0x40, "atomiciadd: has memory semantics that"),
+	VERIFY_LITERAL_CASE(STORAGE, ATOMICIADD, 4, 1, 0, 0x10048,
+	                    "atomiciadd: has memory semantics that"),
+	VERIFY_LITERAL_CASE(STORAGE, ATOMICLOAD, 3, 0, 0x44, 0,
+	                    "atomicload: has memory semantics a load"),
+	VERIFY_LITERAL_CASE(STORAGE, ATOMICSTORE, 4, 1, 0, 0x42,
+	                    "atomicstore: has memory semantics a store"),
 	VERIFY_LITERAL_CASE(THREAD, ATOMICIADD, 4, 1, 0, 0, "atomiciadd: has operands"),
 	VERIFY_LITERAL_CASE(IMAGE, LOAD, 1, 0, 0, 0, "load: has operands"),
 	VERIFY_LITERAL_CASE(NONE, BARRIER, 3, 1, 1, 0x108, ""),
-	VERIFY_LITERAL_CASE(NONE, BARRIER, 3, 0, 1, 0x108, "barrier: has operands"),
-	VERIFY_LITERAL_CASE(NONE, BARRIER, 3, 1, 3, 0x108, "barrier: has operands"),
-	VERIFY_LITERAL_CASE(NONE, FENCE, 2, 1, 0, 0, "fence: has operands"),
+	VERIFY_LITERAL_CASE(NONE, BARRIER, 3, 0, 1, 0x108, "barrier: has an execution scope"),
+	VERIFY_LITERAL_CASE(NONE, BARRIER, 3, 1, 3, 0x108, "barrier: has a memory scope"),
+	VERIFY_LITERAL_CASE(NONE, FENCE, 2, 1, 0, 0, "fence: has memory semantics a fence"),
 	VERIFY_LITERAL_CASE(NONE, SIMDIADD, 3, 1, 0, 128, ""),
-	VERIFY_LITERAL_CASE(NONE, SIMDIADD, 2, 1, 3, 0, "simdiadd: has operands"),
-	VERIFY_LITERAL_CASE(NONE, SIMDIADD, 3, 1, 0, 3, "simdiadd: has operands"),
-	VERIFY_LITERAL_CASE(NONE, SIMDIADD, 3, 1, 0, 256, "simdiadd: has operands"),
+	VERIFY_LITERAL_CASE(NONE, SIMDIADD, 2, 1, 3, 0, "simdiadd: has a scan that"),
+	VERIFY_LITERAL_CASE(NONE, SIMDIADD, 3, 1, 0, 3, "simdiadd: has a cluster size"),
+	VERIFY_LITERAL_CASE(NONE, SIMDIADD, 3, 1, 0, 256, "simdiadd: has a cluster size"),
 	VERIFY_LITERAL_CASE(NONE, QUADSWAP, 2, 1, 2, 0, ""),
-	VERIFY_LITERAL_CASE(NONE, QUADSWAP, 2, 1, 3, 0, "quadswap: has operands")
+	VERIFY_LITERAL_CASE(NONE, QUADSWAP, 2, 1, 3, 0, "quadswap: has a direction that")
 };
 
 static const SKDLength VERIFY_TOTAL_AT = 4 * (1 + 3 + 10);
@@ -255,16 +258,25 @@ static SKDBool verify_clear_passed(Suite* suite, SKDBool ok) {
 	return ok;
 }
 
+// Mutated modules are written out and read back because damaged modules arrive as images.
 static SKDBool verify_check(Suite* suite, SKDString bytes, const Mutation* mutation) {
 	SKDContext* const ctx = &suite->host.context;
 	SKDIRModule module;
+	SKDIRModule reread;
+	SKDString mutated = bytes;
 	suite_clear_diagnostics(suite);
 	skd_ir_module_init(&module, ctx);
-	const SKDBool made = bytecode_read_memory(&module, bytes, ctx) == SKD_STATUS_OK
-	                  && (!mutation || verify_mutate(&module, ctx, mutation));
-	const SKDBool valid = made && skd_ir_verify(&module, ctx) == SKD_STATUS_OK;
+	skd_ir_module_init(&reread, ctx);
+	SKDBool made = bytecode_read_memory(&module, bytes, ctx) == SKD_STATUS_OK;
+	if (made && mutation) {
+		made = verify_mutate(&module, ctx, mutation)
+		    && suite_write_image(suite, &module, &mutated) == SKD_STATUS_OK;
+	}
+	const SKDBool valid = made && bytecode_read_memory(&reread, mutated, ctx) == SKD_STATUS_OK
+	                   && skd_ir_verify(&reread, ctx) == SKD_STATUS_OK;
 	const SKDBool ok = made
 	                && (mutation ? !valid && suite_reported(suite, mutation->message) : valid);
+	skd_ir_module_fini(&reread);
 	skd_ir_module_fini(&module);
 	const SKDString function = mutation ? mutation->function : SKD_STRING("");
 	const SKDString want = mutation ? mutation->message : SKD_STRING("no error");
@@ -311,8 +323,51 @@ static SKDBool verify_deep(Suite* suite, SKDLength nesting, SKDString message) {
 	source.globals = skd_agg(SKDIRGlobals){ SKD_NULLPTR, 0 };
 	skd_ir_module_fini(&source);
 	skd_ir_module_fini(&module);
-	return verify_clear_passed(suite, suite_reported(suite, message))
-	    || suite_fail(suite, "{} nested arrays: wanted '{}'", nesting, message);
+	const SKDBool reported = skd_string_length(message) != 0
+		? suite_reported(suite, message)
+		: skd_vec_length(suite->diagnostics) == 0;
+	return verify_clear_passed(suite, reported)
+	    || suite_fail(suite, "{} nested arrays: wanted '{}'", nesting,
+	                  skd_string_length(message) != 0 ? message : SKD_STRING("no error"));
+}
+
+static SKDBool verify_kind_parts(Suite* suite, SKDTypeKind kind) {
+	SKDContext* const ctx = &suite->host.context;
+	SKDString names[1] = { SKD_STRING_INIT("a") };
+	SKDUint64 offsets[1] = { 0 };
+	SKDType field = kind == SKD_TYPE_KIND_SCALAR
+		? skd_type_scalar(SKD_SCALAR_KIND_UINT, 32)
+		: skd_type_compose(kind, SKD_NULLPTR, 0);
+	const SKDType* parts[1] = { &field };
+	SKDType structure = skd_type_compose(SKD_TYPE_KIND_STRUCT, parts, 1);
+	SKDIRGlobal global;
+	SKDIRGlobal* globals = &global;
+	SKDIRModule source;
+	SKDIRModule module;
+	SKDString bytes;
+	const SKDString message = SKD_STRING("the IR image is damaged");
+	structure.as.structure.name = SKD_STRING("S");
+	structure.as.structure.names = names;
+	structure.as.structure.offsets = offsets;
+	structure.as.structure.layout = SKD_LAYOUT_STD430;
+	skd_memory_fill(&global, 0, sizeof global);
+	global.symbol.name = SKD_STRING("g");
+	global.symbol.type = &structure;
+	global.symbol.file = SKD_IR_FILE_NONE;
+	global.storage = SKD_IR_STORAGE_WORKGROUP;
+	skd_ir_module_init(&source, ctx);
+	skd_ir_module_init(&module, ctx);
+	source.globals = skd_agg(SKDIRGlobals){ &globals, 1 };
+	suite_clear_diagnostics(suite);
+	if (suite_write_image(suite, &source, &bytes) == SKD_STATUS_OK) {
+		bytecode_read_memory(&module, bytes, ctx);
+	}
+	source.globals = skd_agg(SKDIRGlobals){ SKD_NULLPTR, 0 };
+	skd_ir_module_fini(&source);
+	skd_ir_module_fini(&module);
+	const SKDBool refused = kind != SKD_TYPE_KIND_SCALAR;
+	return verify_clear_passed(suite, suite_reported(suite, message) == refused)
+	    || suite_fail(suite, "a field of kind {} without parts: wanted '{}'", kind, message);
 }
 
 static SKDBool verify_generic(Suite* suite) {
@@ -364,7 +419,14 @@ static SKDBool verify_expect(Suite* suite, SKDIRModule* module, SKDIRBuilder* b,
 	return verify_clear_passed(suite, right);
 }
 
-static SKDBool verify_pick(Suite* suite, SKDUint32 op, SKDString message) {
+static SKDIROperand verify_wide_one(void) {
+	SKDIROperand one = skd_ir_literal(1);
+	one.high = 5;
+	one.wide = true;
+	return one;
+}
+
+static SKDBool verify_pick(Suite* suite, SKDUint32 op, SKDIROperand y, SKDString message) {
 	SKDContext* const ctx = &suite->host.context;
 	SKDIRModule module;
 	SKDIRBuilder b;
@@ -375,7 +437,7 @@ static SKDBool verify_pick(Suite* suite, SKDUint32 op, SKDString message) {
 	skd_ir_builder_init(&b, &module, ctx);
 	SKDBool ok = fn;
 	if (ok) {
-		const SKDIROperand x[3] = { skd_ir_literal(op), skd_ir_value(1), skd_ir_value(1) };
+		const SKDIROperand x[3] = { skd_ir_literal(op), skd_ir_value(1), y };
 		skd_ir_function_begin(&b, SKD_STRING("twice"), fn, SKD_IR_LINKAGE_INTERNAL, true);
 		const SKDIROperand sum = skd_ir_build_value(&b, SKD_IR_PICK_CONST, t, x, 3);
 		skd_ir_build_terminator(&b, SKD_IR_RETURN, &sum, 1);
@@ -384,6 +446,28 @@ static SKDBool verify_pick(Suite* suite, SKDUint32 op, SKDString message) {
 	const SKDString want = skd_string_length(message) != 0 ? message : SKD_STRING("no error");
 	return verify_expect(suite, &module, &b, ok, message)
 	    || suite_fail(suite, "a pick of operator {}: wanted '{}'", op, want);
+}
+
+static SKDBool verify_abs_diff(Suite* suite, SKDScalarKind result, SKDString message) {
+	SKDContext* const ctx = &suite->host.context;
+	SKDIRModule module;
+	SKDIRBuilder b;
+	skd_ir_module_init(&module, ctx);
+	const SKDType* const r = verify_intern(&module, ctx, skd_type_scalar(result, 32));
+	const SKDType* const x = verify_intern(&module, ctx, skd_type_scalar(SKD_SCALAR_KIND_SINT, 32));
+	const SKDType* parts[2] = { r, x };
+	const SKDType* const fn = verify_signature(&module, ctx, parts, 2, SKD_NULLPTR);
+	skd_ir_builder_init(&b, &module, ctx);
+	if (fn) {
+		const SKDIROperand terms[2] = { skd_ir_value(1), skd_ir_literal(5) };
+		skd_ir_function_begin(&b, SKD_STRING("apart"), fn, SKD_IR_LINKAGE_INTERNAL, false);
+		const SKDIROperand made = skd_ir_build_value(&b, SKD_IR_IABSDIFF, r, terms, 2);
+		skd_ir_build_terminator(&b, SKD_IR_RETURN, &made, 1);
+		skd_ir_function_end(&b);
+	}
+	const SKDString want = skd_string_length(message) != 0 ? message : SKD_STRING("no error");
+	return verify_expect(suite, &module, &b, fn, message)
+	    || suite_fail(suite, "an abs_diff with a literal: wanted '{}'", want);
 }
 
 static SKDBool verify_cast(Suite* suite, SKDIROpcode opcode, SKDScalarKind from, SKDScalarKind to,
@@ -407,6 +491,35 @@ static SKDBool verify_cast(Suite* suite, SKDIROpcode opcode, SKDScalarKind from,
 	const SKDString want = skd_string_length(message) != 0 ? message : SKD_STRING("no error");
 	return verify_expect(suite, &module, &b, fn, message)
 	    || suite_fail(suite, "a cast from scalar kind {} to {}: wanted '{}'", from, to, want);
+}
+
+static SKDBool verify_classify(Suite* suite, SKDBool domain, SKDString message) {
+	SKDContext* const ctx = &suite->host.context;
+	SKDRange range = { 0x3f800000u, 0x3f800000u };
+	SKDIRModule module;
+	SKDIRBuilder b;
+	skd_ir_module_init(&module, ctx);
+	const SKDType* const real =
+		verify_intern(&module, ctx, skd_type_scalar(SKD_SCALAR_KIND_FLOAT, 32));
+	const SKDType* const b32 = verify_intern(&module, ctx, skd_type_scalar(SKD_SCALAR_KIND_BOOL, 32));
+	const SKDType* lanes[1] = { real };
+	SKDType steps = skd_type_compose(SKD_TYPE_KIND_DOMAIN, lanes, 1);
+	steps.as.domain.ranges = skd_agg(SKDRanges){ &range, 1 };
+	steps.as.domain.name = SKD_STRING("Steps");
+	const SKDType* const source = domain ? verify_intern(&module, ctx, steps) : real;
+	const SKDType* parts[2] = { b32, source };
+	const SKDType* const fn = verify_signature(&module, ctx, parts, 2, SKD_NULLPTR);
+	skd_ir_builder_init(&b, &module, ctx);
+	if (fn) {
+		skd_ir_function_begin(&b, SKD_STRING("normal"), fn, SKD_IR_LINKAGE_INTERNAL, false);
+		const SKDIROperand made = skd_ir_build_cast(&b, SKD_IR_ISNORMAL, b32, skd_ir_value(1), source);
+		skd_ir_build_terminator(&b, SKD_IR_RETURN, &made, 1);
+		skd_ir_function_end(&b);
+	}
+	const SKDString want = skd_string_length(message) != 0 ? message : SKD_STRING("no error");
+	const SKDString operand = domain ? SKD_STRING("a domain") : SKD_STRING("a float");
+	return verify_expect(suite, &module, &b, fn, message)
+	    || suite_fail(suite, "isnormal on {}: wanted '{}'", operand, want);
 }
 
 static const SKDType* verify_sequential(SKDIRModule* module, SKDContext* ctx, SKDTypeKind kind,
@@ -638,6 +751,31 @@ static SKDBool verify_feature(Suite* suite) {
 	    || suite_fail(suite, "a feature with an array field: wanted 'its type: is damaged'");
 }
 
+static SKDBool verify_half_data(Suite* suite, SKDUint64 bits, SKDString message) {
+	SKDContext* const ctx = &suite->host.context;
+	SKDIRModule module;
+	SKDIRGlobal global;
+	SKDIRGlobal* globals = &global;
+	skd_ir_module_init(&module, ctx);
+	skd_memory_fill(&global, 0, sizeof global);
+	global.symbol.name = SKD_STRING("half");
+	global.symbol.type = verify_intern(&module, ctx, skd_type_scalar(SKD_SCALAR_KIND_FLOAT, 16));
+	global.symbol.file = SKD_IR_FILE_NONE;
+	global.storage = SKD_IR_STORAGE_CONSTANT;
+	global.data = skd_agg(SKDIRImms){ &bits, 1 };
+	module.globals = skd_agg(SKDIRGlobals){ &globals, 1 };
+	suite_clear_diagnostics(suite);
+	const SKDStatus status = global.symbol.type ? skd_ir_verify(&module, ctx) : SKD_STATUS_OOM;
+	const SKDBool ok = skd_string_length(message) != 0
+		? status == SKD_STATUS_INVALID && suite_reported(suite, message)
+		: status == SKD_STATUS_OK;
+	module.globals = skd_agg(SKDIRGlobals){ SKD_NULLPTR, 0 };
+	skd_ir_module_fini(&module);
+	return verify_clear_passed(suite, ok)
+	    || suite_fail(suite, "an f16 constant of {:x}: wanted '{}'", bits,
+	                  skd_string_length(message) != 0 ? message : SKD_STRING("no error"));
+}
+
 static SKDIRFunction* verify_caller(const SKDIRModule* module) {
 	for skd_slice_each(SKDIRFunction* const, elem, module->templates) {
 		if (skd_slice_length((*elem)->callees) != 0) {
@@ -857,7 +995,7 @@ static SKDIROperand verify_texel(SKDIRBuilder* b, SKDIRModule* module, SKDContex
 
 static SKDBool verify_literal_case(Suite* suite, const LiteralCase* test) {
 	SKDContext* const ctx = &suite->host.context;
-	const SKDString name = skd_ir_opcode_name(test->opcode);
+	const SKDString name = SKD_IR_OPCODES[test->opcode].name;
 	const SKDUint32 results = SKD_IR_OPCODES[test->opcode].results;
 	const SKDString want = skd_string_length(test->message) != 0
 		? test->message
@@ -906,17 +1044,26 @@ static SKDBool verify_test(Suite* suite) {
 	for (SKDLength n = SKD_COUNTOF(VERIFY_LITERAL_CASES), i = 0; ok && i < n; i++) {
 		ok = verify_literal_case(suite, &VERIFY_LITERAL_CASES[i]);
 	}
-	ok = ok && verify_deep(suite, SKD_IR_DEPTH - 1, SKD_STRING("its type: is damaged"))
-	  && verify_deep(suite, SKD_IR_DEPTH, SKD_STRING("the IR image is damaged"))
+	ok = ok && verify_deep(suite, SKD_TYPE_DEPTH - 1, SKD_STRING(""))
+	  && verify_deep(suite, SKD_TYPE_DEPTH, SKD_STRING("the IR image is damaged"))
 	  && verify_fold(suite, LANES) && verify_fold(suite, SELECT) && verify_fold(suite, LOGIC)
 	  && verify_aliased_record(suite, &modules.modules[0]) && verify_edges(suite, images[0])
 	  && verify_dag_refused(suite, 48) && verify_dag(suite, 29, 0) && verify_dag(suite, 16, 8)
 	  && verify_generic(suite) && verify_feature(suite) && verify_callee_type(suite, &modules)
+	  && verify_half_data(suite, skd_f32_bits(0.1f),
+	                      SKD_STRING("its data: doesn't fit its type and storage"))
+	  && verify_half_data(suite, skd_const_round(&SKD_TYPE_F16, skd_f32_bits(0.1f)), SKD_STRING(""))
 	  && verify_uncloned(suite)
-	  && verify_pick(suite, SKD_OPERATOR_ADD, SKD_STRING(""))
-	  && verify_pick(suite, SKD_OPERATOR_NONE,
+	  && verify_pick(suite, SKD_OPERATOR_ADD, skd_ir_value(1), SKD_STRING(""))
+	  && verify_pick(suite, SKD_OPERATOR_NONE, skd_ir_value(1),
 	                 SKD_STRING("has operands or results its opcode does not allow"))
-	  && verify_pick(suite, 0xffff, SKD_STRING("has operands or results its opcode does not allow"))
+	  && verify_pick(suite, 0xffff, skd_ir_value(1),
+	                 SKD_STRING("has operands or results its opcode does not allow"))
+	  && verify_pick(suite, SKD_OPERATOR_ADD, verify_wide_one(),
+	                 SKD_STRING("has operands or results its opcode does not allow"))
+	  && verify_abs_diff(suite, SKD_SCALAR_KIND_UINT, SKD_STRING(""))
+	  && verify_abs_diff(suite, SKD_SCALAR_KIND_SINT,
+	                     SKD_STRING("has operands or results its opcode does not allow"))
 	  && verify_cast(suite, SKD_IR_CONVERT, SKD_SCALAR_KIND_UINT, SKD_SCALAR_KIND_FLOAT,
 	                 SKD_STRING(""))
 	  && verify_cast(suite, SKD_IR_CONVERT, SKD_SCALAR_KIND_BOOL, SKD_SCALAR_KIND_UINT,
@@ -928,7 +1075,14 @@ static SKDBool verify_test(Suite* suite) {
 	  && verify_cast(suite, SKD_IR_BITCAST, SKD_SCALAR_KIND_UINT, SKD_SCALAR_KIND_FLOAT,
 	                 SKD_STRING(""))
 	  && verify_cast(suite, SKD_IR_BITCAST, SKD_SCALAR_KIND_BOOL, SKD_SCALAR_KIND_UINT,
-	                 SKD_STRING("bitcast: has operands or results its opcode does not allow"));
+	                 SKD_STRING("bitcast: has operands or results its opcode does not allow"))
+	  && verify_kind_parts(suite, SKD_TYPE_KIND_SCALAR)
+	  && verify_kind_parts(suite, SKD_TYPE_KIND_ENUM)
+	  && verify_kind_parts(suite, SKD_TYPE_KIND_VECTOR)
+	  && verify_kind_parts(suite, SKD_TYPE_KIND_ARRAY)
+	  && verify_classify(suite, false, SKD_STRING(""))
+	  && verify_classify(suite, true,
+	                     SKD_STRING("isnormal: has operands or results its opcode does not allow"));
 	suite_modules_fini(&modules);
 	return ok;
 }

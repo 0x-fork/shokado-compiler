@@ -1916,7 +1916,7 @@ static SKDUint64 skd_llvmbc_translate_op(SKDLLVMBCGen* gen, const SKDIRInst* ins
 	case SKD_IR_ISNAN: case SKD_IR_ISINF: case SKD_IR_ISFINITE: case SKD_IR_ISNORMAL:
 		return skd_llvmbc_classify(gen, inst);
 	default: {
-		const SKDString name = skd_ir_opcode_name(opcode);
+		const SKDString name = SKD_IR_OPCODES[opcode].name;
 		return skd_llvmbc_fail(gen, "the {} target does not have '{}'", gen->target->name, name);
 	}
 	}

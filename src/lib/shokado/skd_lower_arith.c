@@ -1199,17 +1199,20 @@ static SKDIROperand skd_lower_arith_mask(SKDLower* arith, const SKDType* type, S
 
 // Native for: AIR, VM, and SPIR-V with maintenance9
 // Lowered for: GLSL, SPIR-V, DXIL at 8 and 16 bits
-// bfi b, x, o, n -> narrow (bfi (widen b), (widen x), (widen o), (widen n))
-// ubfe x, o, n   -> narrow (ubfe (widen x), (widen o), (widen n))
-// ibfe x, o, n   -> narrow (ibfe (widen x), (widen o), (widen n)), with x sign-extended
+// bfi b, x, o, n -> narrow (bfi (widen b), (widen x), o, n)
+// ubfe x, o, n   -> narrow (ubfe (widen x), o, n)
+// ibfe x, o, n   -> narrow (ibfe (widen x), o, n), with x sign-extended
 static void skd_lower_arith_bitfields(SKDLower* arith) {
 	const SKDIROpcode opcode = skd_lower_arith_opcode(arith);
 	const SKDBool sign = opcode == SKD_IR_IBFE;
 	const SKDType* const wide = skd_lower_arith_wide(arith, arith->type, sign);
 	const SKDUint32 n_operands = (SKDUint32)skd_slice_length(skd_ir_operands(arith->slot->inst));
+	const SKDUint32 n_values = n_operands - 2;
 	SKDIROperand operands[4];
 	for (SKDUint32 i = 0; i < n_operands; i++) {
-		operands[i] = skd_lower_arith_widen(arith, i, sign);
+		operands[i] = i < n_values
+			? skd_lower_arith_widen(arith, i, sign)
+			: skd_lower_arith_arg(arith, i);
 	}
 	const SKDIROperand result = skd_lower_emit(arith, opcode, wide, operands, n_operands);
 	skd_lower_arith_narrow(arith, result, wide);
@@ -1225,10 +1228,13 @@ static void skd_lower_arith_bitfields64(SKDLower* arith) {
 	const SKDType* const type = arith->type;
 	const SKDIROpcode opcode = skd_lower_arith_opcode(arith);
 	const SKDLength at = opcode == SKD_IR_BFI ? 2 : 1;
-	const SKDType* const shift = skd_lower_arith_arg_type(arith, at);
+	const SKDType* const shift = skd_lower_arith_lane(type);
 	const SKDIROperand x = skd_lower_arith_arg(arith, 0);
-	const SKDIROperand offset = skd_lower_arith_arg(arith, at);
-	const SKDIROperand mask = skd_lower_arith_mask(arith, shift, skd_lower_arith_arg(arith, at + 1));
+	const SKDIROperand offset =
+		skd_lower_cast(arith, SKD_IR_CONVERT, shift, skd_lower_arith_arg(arith, at), &SKD_TYPE_U32);
+	const SKDIROperand count =
+		skd_lower_cast(arith, SKD_IR_CONVERT, shift, skd_lower_arith_arg(arith, at + 1), &SKD_TYPE_U32);
+	const SKDIROperand mask = skd_lower_arith_mask(arith, shift, count);
 	if (opcode == SKD_IR_BFI) {
 		const SKDIROperand field = skd_lower_apply(arith, SKD_IR_ISHL, shift, mask, offset);
 		const SKDIROperand hole = skd_lower_apply(arith, SKD_IR_BNOT, shift, field, SKD_IR_NONE);

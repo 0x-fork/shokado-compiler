@@ -91,10 +91,21 @@ struct BTOASTPart {
 	SKDLength      offset;
 };
 
-static const SKDUint8 BTO_AST_CLASSES[] = {
-#define BTO(name, text, cls, ...) BTO_AST_CLASS_##cls,
-#include "tab/ast.inl"
+enum BTOASTSubject {
+	BTO_AST_ON_FN    = 1, BTO_AST_ON_ENTRY = 2, BTO_AST_ON_TYPE = 4,
+	BTO_AST_ON_CONST = 8, BTO_AST_ON_FIELD = 16, BTO_AST_ON_BLOCK = 32, BTO_AST_ON_STRUCT = 64
 };
+typedef enum BTOASTSubject BTOASTSubject;
+
+typedef struct BTOASTKindRow BTOASTKindRow;
+
+struct BTOASTKindRow {
+	SKDString text;
+	SKDUint8  cls;
+	SKDUint8  subjects;
+};
+
+SKD_API extern const BTOASTKindRow BTO_AST_KINDS[];
 
 static const SKDUint8 BTO_AST_SIZES[] = {
 	sizeof(BTOASTNode), sizeof(BTOASTLiteral), sizeof(BTOASTStmt), sizeof(BTOASTExpr),
@@ -111,7 +122,7 @@ SKD_INLINE BTOTokenKind bto_ast_operator(const BTOASTNode* node) {
 }
 
 SKD_INLINE BTOASTNode** bto_ast_slots(const BTOASTNode* node) {
-	return (BTOASTNode**)((SKDUint8*)node + BTO_AST_SIZES[BTO_AST_CLASSES[node->kind]]);
+	return (BTOASTNode**)((SKDUint8*)node + BTO_AST_SIZES[BTO_AST_KINDS[node->kind].cls]);
 }
 
 SKD_INLINE BTOASTNode* bto_ast_child(const BTOASTNode* node, SKDLength index) {
@@ -143,7 +154,7 @@ SKD_INLINE BTOASTDecl* bto_ast_decl(const BTOASTNode* node) {
 }
 
 SKD_INLINE SKDString bto_ast_text(const BTOASTNode* node) {
-	const SKDUint8 cls = BTO_AST_CLASSES[node->kind];
+	const SKDUint8 cls = BTO_AST_KINDS[node->kind].cls;
 	const SKDString none = { SKD_NULLPTR, 0 };
 	return cls >= BTO_AST_CLASS_REF
 		? bto_ast_ref(node)->name
@@ -152,11 +163,13 @@ SKD_INLINE SKDString bto_ast_text(const BTOASTNode* node) {
 
 SKD_INLINE SKDString bto_ast_doc(const BTOASTNode* node) {
 	const SKDString none = { SKD_NULLPTR, 0 };
-	return BTO_AST_CLASSES[node->kind] == BTO_AST_CLASS_DECL ? bto_ast_decl(node)->doc : none;
+	return BTO_AST_KINDS[node->kind].cls == BTO_AST_CLASS_DECL ? bto_ast_decl(node)->doc : none;
 }
 
 SKD_INLINE BTOASTNode* bto_ast_type(const BTOASTNode* node) {
-	return BTO_AST_CLASSES[node->kind] >= BTO_AST_CLASS_EXPR ? bto_ast_expr(node)->type : SKD_NULLPTR;
+	return BTO_AST_KINDS[node->kind].cls >= BTO_AST_CLASS_EXPR
+		? bto_ast_expr(node)->type
+		: SKD_NULLPTR;
 }
 
 SKD_INLINE SKDBool bto_ast_method(const BTOASTNode* fn) {
@@ -196,22 +209,18 @@ SKD_INLINE SKDBool bto_ast_templated(const BTOASTNode* fn) {
 	return skd_type_is_generic(fn->resolved) || skd_type_takes_functions(fn->resolved);
 }
 
-SKD_INLINE SKDBool bto_ast_is_whole(const BTOASTNode* item) {
-	return item->kind != BTO_AST_SPREAD && item->kind != BTO_AST_KEY_VALUE;
-}
-
 SKD_INLINE SKDLength bto_ast_count_parts(const BTOASTNode* item) {
 	if (item->kind == BTO_AST_KEY_VALUE) {
 		return bto_ast_ref(item)->index;
 	}
-	return bto_ast_is_whole(item) ? 1 : skd_type_length(item->resolved);
+	return item->kind == BTO_AST_SPREAD ? skd_type_length(item->resolved) : 1;
 }
 
 SKD_INLINE const SKDType* bto_ast_part_type(const BTOASTNode* item, SKDLength part) {
 	if (item->kind == BTO_AST_KEY_VALUE) {
 		return bto_ast_child(item, 1)->resolved;
 	}
-	return bto_ast_is_whole(item) ? item->resolved : skd_type_member(item->resolved, part);
+	return item->kind == BTO_AST_SPREAD ? skd_type_member(item->resolved, part) : item->resolved;
 }
 
 SKD_INLINE const SKDUint64* bto_ast_part_values(const BTOASTPart* part) {
@@ -268,7 +277,7 @@ SKD_INLINE SKDBool bto_ast_is_for_in_keys(const BTOASTNode* loop) {
 }
 
 SKD_INLINE BTOASTNodes bto_ast_attrs(const BTOASTNode* node) {
-	const SKDUint8 cls = BTO_AST_CLASSES[node->kind];
+	const SKDUint8 cls = BTO_AST_KINDS[node->kind].cls;
 	const BTOASTNode* const attrs = cls == BTO_AST_CLASS_DECL
 		? bto_ast_decl(node)->attrs
 		: (cls == BTO_AST_CLASS_STMT ? bto_ast_stmt(node)->attrs : SKD_NULLPTR);
@@ -308,7 +317,6 @@ struct BTOParser {
 	SKDLocation                          last;
 };
 
-SKD_API SKDString bto_ast_kind_name(BTOASTKind kind);
 SKD_API const BTOASTNode* bto_ast_attribute(const BTOASTNode* node, SKDString name);
 SKD_API SKDLength bto_ast_count_items(const BTOASTNode* list, SKDLength first);
 SKD_API BTOASTPart bto_ast_part_first(const BTOASTNode* list, SKDLength first);

@@ -69,7 +69,7 @@ static SKDStatus skd_eval_gather(SKDEval* evaluator, SKDEvalPiece* piece, SKDUin
 		for skd_slice_each(SKDIRBlock* const, block, fn->blocks) {
 			for skd_slice_each(const SKDIRSlot, slot, (*block)->insts) {
 				const SKDIROpcode opcode = skd_ir_opcode(slot->inst);
-				if (skd_ir_opcode_phase(opcode) == SKD_IR_PHASE_CONST) {
+				if (SKD_IR_OPCODES[opcode].phase == SKD_IR_PHASE_CONST) {
 					return skd_eval_check_undefined(evaluator, piece->module, function, from);
 				} else if (!skd_ir_names_function(opcode)) {
 					continue;

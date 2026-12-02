@@ -142,7 +142,7 @@ static SKDUint64 eval_value(const SKDType* type, SKDFloat64 x) {
 static SKDBool eval_case(const SKDIRModule* module, const SKDIRFunction* fn, const SKDIRInst* inst,
                          const EvalCase* test, SKDIREvalFlags flags)
 {
-	const SKDLength skip = skd_ir_is_typed(test->opcode);
+	const SKDLength skip = skd_ir_names_type(test->opcode);
 	const SKDIREval eval = { module, fn, test->fast, flags };
 	SKDString reason = skd_string_make(SKD_NULLPTR, 0);
 	SKDUint64 lanes[4];
@@ -181,7 +181,7 @@ static SKDBool eval_test(Suite* suite) {
 		skd_ir_function_begin(&b, SKD_STRING("cases"), signature, SKD_IR_LINKAGE_INTERNAL, false);
 	for (SKDLength n = SKD_COUNTOF(EVAL_CASES), i = 0; i < n; i++) {
 		const EvalCase* const test = &EVAL_CASES[i];
-		const SKDUint32 count = (SKDUint32)(test->count + skd_ir_is_typed(test->opcode));
+		const SKDUint32 count = (SKDUint32)(test->count + skd_ir_names_type(test->opcode));
 		insts[i] = skd_ir_build(&b, test->opcode, literals, count, &test->type, 1);
 	}
 	skd_ir_build_terminator(&b, SKD_IR_RETURN, SKD_NULLPTR, 0);

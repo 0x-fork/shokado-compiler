@@ -55,7 +55,7 @@ static void skd_ir_copy_inst(const SKDIRCopy* copy, SKDIRInst* inst) {
 		*operand = copy->remap(copy->udata, SKD_IR_SYMBOL_FUNCTION, *operand);
 	} else if (opcode == SKD_IR_GLOBAL) {
 		*operand = copy->remap(copy->udata, SKD_IR_SYMBOL_GLOBAL, *operand);
-	} else if (skd_ir_is_typed(opcode)) {
+	} else if (skd_ir_names_type(opcode)) {
 		const SKDType* const type = skd_slice_load(copy->from->named, *operand);
 		skd_ir_name_type(copy->into, copy->ctx, skd_ir_copy_type(copy, type), operand);
 	}

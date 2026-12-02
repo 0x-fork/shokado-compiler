@@ -270,7 +270,7 @@ static void bto_affine_narrow(SKDContext* ctx, BTOAffineTypes* seen, const SKDTy
 	for skd_slice_enumerate(i, type->args) {
 		const SKDArg arg = skd_slice_load(type->args, i);
 		bto_affine_narrow(ctx, seen, arg.type, index, sets);
-		if (skd_arg_known(arg) || arg.type->kind != SKD_TYPE_KIND_PARAM) {
+		if (skd_arg_has_value(arg) || arg.type->kind != SKD_TYPE_KIND_PARAM) {
 			continue;
 		}
 		const SKDUint32 param = arg.type->as.param.index;

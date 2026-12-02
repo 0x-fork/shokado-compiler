@@ -614,7 +614,7 @@ static void skd_gen_bto_write_single(SKDGenBTO* gen, const SKDIRInst* inst) {
 	const SKDIRValue result = skd_ir_result(inst);
 	const SKDLength count = skd_slice_length(skd_ir_operands(inst));
 	const SKDUint32 type = skd_gen_bto_index(gen, skd_ir_value_type(gen->base.function, result));
-	if (skd_ir_is_typed(opcode)) {
+	if (skd_ir_names_type(opcode)) {
 		const SKDType* const from = skd_slice_load(gen->base.module->named, skd_ir_index(inst, 0));
 		SKDStream* const stream = skd_gen_bto_print_target(gen, result);
 		skd_fmt(stream, "skd_ir_build_cast(b, {}, T[{}], ", name, type);

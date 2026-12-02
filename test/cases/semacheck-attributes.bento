@@ -99,12 +99,13 @@ fn typed() {}
 
 [[intrinsic(999)]] const fn bogus() -> u32; // error: 999 is not a value of 'Intrinsic'
 [[opcode(99999)]] fn wrong(x: u32) -> u32; // error: 99999 is not a value of 'Opcode'
-[[opcode(242)]] fn unfenced() -> u32; // error: opcode 242 requires 2 parameters, not 0
+[[opcode(242)]] fn unfenced() -> u32; // error: opcode 242 requires 2 operands, not 0
 [[opcode(2)]] fn unadded(x: u32, y: u32); // error: opcode 2 returns 1 value, not 0
 [[opcode(2)]] fn paired(x: u32, y: u32) -> (u32, u32); // error: opcode 2 returns 1 value, not 2
-[[opcode(205)]] fn converted(x: u32, y: u32) -> f32; // error: opcode 205 requires 1 parameter, not 2
-[[opcode(225)]] fn gathered(x: u32) -> u32; // error: opcode 225 requires 3 parameters, not 1
-[[opcode(279)]] fn summed(x: u32) -> u32; // error: opcode 279 requires 2 to 3 parameters, not 1
+[[opcode(205)]] fn converted(x: u32, y: u32) -> f32; // error: opcode 205 requires 2 operands, not 3
+[[opcode(225)]] fn gathered(x: u32) -> u32; // error: opcode 225 requires 4 to 5 operands, not 2
+[[opcode(279)]] fn summed(x: u32) -> u32; // error: opcode 279 requires 2 to 3 operands, not 1
+[[opcode(311)]] fn jumped(x: u32); // error: opcode 311 cannot be declared
 
 [[stage(.Compute), workgroup_size(1)]]
 fn uses() {
