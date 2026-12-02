@@ -10,7 +10,7 @@ fn nothing[T: Floating](x: T) {}
 [[opcode(69)]] fn typo[T: Floatng](x: T) -> T; // error: unknown bound 'Floatng'; did you mean 'Floating'?
 [[opcode(69)]] fn bare[T](x: T) -> T; // error: 'T' needs a bound // help: write 'T: Any' to admit any type
 [[opcode(69)]] fn counted[T: Floating](x: [vector; T]f32) -> f32; // error: expected a count but found type 'T: Floating'
-[[opcode(69)]] fn zero[T: Floating]() -> T;
+[[opcode(1)]] fn zero[T: Floating]() -> T;
 [[opcode(69)]] fn twin[T: Any, T: Any](x: T) -> T; // error: 'T' is already declared in this scope
 [[opcode(69)]] fn either[T: Floating](x: T) -> T;
 [[opcode(69)]] fn either[T: Numeric](x: T) -> T;

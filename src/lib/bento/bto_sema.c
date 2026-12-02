@@ -8333,6 +8333,62 @@ static SKDBool bto_sema_passes_handles(const SKDType* fn) {
 	return false;
 }
 
+static SKDLength bto_sema_grouped(const SKDType* param) {
+	if (param->kind != SKD_TYPE_KIND_STRUCT || param->as.structure.operand == 0) {
+		return 0;
+	}
+	return skd_type_length(param);
+}
+
+static SKDBool bto_sema_check_opcode(BTOSema* sema, const BTOASTNode* attr,
+                                     const SKDType* signature, SKDUint32 opcode)
+{
+	const SKDIROpcodeRow* const row = &SKD_IR_OPCODES[opcode];
+	const SKDBool masked = skd_ir_is_masked(opcode);
+	const SKDTypes params = skd_type_params(signature);
+	const SKDType* const result = skd_type_result(signature);
+	const SKDUint64 n_results = result->kind == SKD_TYPE_KIND_TUPLE ? skd_type_length(result) : 1;
+	const SKDUint64 number = opcode;
+	const SKDLength errors = sema->errors;
+	SKDUint64 least = row->least;
+	SKDUint64 most = row->most;
+	SKDUint64 n_params = 0;
+	SKDUint64 n_grouped = 0;
+	for skd_slice_enumerate(i, params) {
+		const SKDType* const param = skd_slice_load(params, i);
+		const SKDLength grouped = masked ? bto_sema_grouped(param) : 0;
+		if (skd_type_is_function(param)) {
+			continue;
+		} else if (grouped != 0) {
+			n_grouped += grouped;
+		} else {
+			n_params++;
+		}
+	}
+	if (skd_ir_is_typed(opcode)) {
+		least = row->least - 1;
+		most = row->most - 1;
+	} else if (masked) {
+		least = row->least - 1;
+		most = row->least - 1;
+	}
+	const SKDString noun = least == 1 ? SKD_STRING("parameter") : SKD_STRING("parameters");
+	if (least == most && n_params != least) {
+		bto_sema_fail(sema, attr, "opcode {} requires {} {}, not {}", number, least, noun, n_params);
+	} else if (n_params < least || n_params > most) {
+		bto_sema_fail(sema, attr, "opcode {} requires {} to {} parameters, not {}", number, least, most,
+			n_params);
+	} else if (n_grouped > (SKDUint64)row->most - row->least) {
+		bto_sema_fail(sema, attr, "the operand structs of opcode {} hold at most {} values, not {}",
+			number, (SKDUint64)row->most - row->least, n_grouped);
+	} else if (n_results != row->results) {
+		const SKDString values = row->results == 1 ? SKD_STRING("value") : SKD_STRING("values");
+		bto_sema_fail(sema, attr, "opcode {} returns {} {}, not {}", number, (SKDUint64)row->results,
+			values, n_results);
+	}
+	return sema->errors == errors;
+}
+
 static void bto_sema_check_signature(BTOSema* sema, SKDLength idx) {
 	BTOSemaSymbol* const symbol = &sema->scopes[0].symbols[idx];
 	BTOASTNode* const fn = symbol->node;
@@ -8382,6 +8438,11 @@ static void bto_sema_check_signature(BTOSema* sema, SKDLength idx) {
 		fn->constant = bto_ast_child(found, 0)->constant;
 	}
 	const SKDUint64 number = fn->constant ? skd_slice_load(fn->constant->values, 0) : 0;
+	if (opcode && fn->constant && bto_sema_ok(fn->resolved)
+	 && !bto_sema_check_opcode(sema, opcode, fn->resolved, (SKDUint32)number))
+	{
+		symbol->type = fn->resolved = &BTO_SEMA_POISON;
+	}
 	if (opcode) {
 		const SKDIRScope scope = skd_ir_opcode_scope((SKDUint32)number);
 		const SKDUint32 stages = BTO_AST_STAGES(fn) & skd_ir_opcode_stages((SKDUint32)number);
