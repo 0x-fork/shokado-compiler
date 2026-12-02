@@ -199,6 +199,7 @@ struct SKDSPIRVValue {
 	SKDUint8  read;     // used as something other than the value a store writes
 	SKDUint8  heap;
 	SKDUint8  format;
+	SKDUint8  joined;
 };
 
 // Label of the last block before the merge for each arm of an if, or 0 for arms that do not get
@@ -821,6 +822,16 @@ static SKDUint32 skd_spirv_value_type(SKDSPIRV* spirv, SKDIRValue value) {
 	return skd_spirv_type(spirv, skd_spirv_type_of(spirv, value), SKD_SPV_NO_LAYOUT);
 }
 
+static SKDBool skd_spirv_has_descriptor_heap(const SKDSPIRV* spirv) {
+	return spirv->environment->vulkan && spirv->version >= 120
+	    && spirv->base.options->vk_descriptor_heap;
+}
+
+static SKDBool skd_spirv_stores_combined(const SKDSPIRV* spirv) {
+	return !spirv->environment->vulkan
+	    || (spirv->base.options->vk_combined_image_samplers && !skd_spirv_has_descriptor_heap(spirv));
+}
+
 #define skd_spirv_operand_type(spirv, inst, index) \
 	skd_gen_operand_type(&(spirv)->base, (inst), (index))
 
@@ -834,6 +845,9 @@ static SKDUint32 skd_spirv_operand(SKDSPIRV* spirv, const SKDIRInst* inst, SKDLe
 	const SKDType* const type = skd_spirv_operand_type(spirv, inst, index);
 	if ((record->base || record->sampler) && skd_type_is_handle(type)) {
 		return skd_spirv_fail(spirv, "'{}' is bound to the entry point and has no handle to store",
+			type);
+	} else if (record->joined && skd_spirv_stores_combined(spirv)) {
+		return skd_spirv_fail(spirv, "'{}' is joined in the shader and has no combined handle to store",
 			type);
 	} else if (record->heap) {
 		return skd_spirv_fail(spirv, "the SPIR-V target cannot use '{}' from a heap whole yet", type);
@@ -1024,7 +1038,7 @@ static SKDSPIRVValue* skd_spirv_record_base(SKDSPIRV* spirv, SKDIRValue value, S
 {
 	const SKDSPIRVValue record = {
 		id, id, 0, (SKDUint32)skd_vec_length(spirv->indexes), 0, (SKDUint8)space, (SKDUint8)layout, 0,
-		0, 0, 0, 0
+		0, 0, 0, 0, 0
 	};
 	spirv->values[value] = record;
 	return &spirv->values[value];
@@ -1483,11 +1497,6 @@ static void skd_spirv_chain(SKDSPIRV* spirv, SKDIRValue value) {
 	record->id = chain;
 }
 
-static SKDBool skd_spirv_has_descriptor_heap(const SKDSPIRV* spirv) {
-	return spirv->environment->vulkan && spirv->version >= 120
-	    && spirv->base.options->vk_descriptor_heap;
-}
-
 // access(access p, i), j -> OpAccessChain p, i, j, with no chain for the inner access when only
 // accesses read it
 static void skd_spirv_access(SKDSPIRV* spirv, const SKDIRInst* inst) {
@@ -1501,7 +1510,8 @@ static void skd_spirv_access(SKDSPIRV* spirv, const SKDIRInst* inst) {
 	const SKDSPIRVIndex index = skd_spirv_index_of(spirv, inst, 1);
 	const SKDSPIRVValue record = {
 		0, pointer.base, 0, (SKDUint32)skd_vec_length(spirv->indexes), pointer.count + 1,
-		pointer.space, pointer.layout, 0, spirv->values[result].chain, spirv->values[result].read, 0, 0
+		pointer.space, pointer.layout, 0, spirv->values[result].chain, spirv->values[result].read, 0, 0,
+		0
 	};
 	spirv->values[result] = record;
 	for (SKDUint32 n = pointer.count, i = 0; i < n; i++) {
@@ -1565,88 +1575,81 @@ static SKDUint32 skd_spirv_heap(SKDSPIRV* spirv, SKDUint32 element, SKDUint32 in
 	return skd_spirv_op3(spirv, SKD_SPV_OP_UNTYPED_ACCESS_CHAIN, untyped, array, heap, index);
 }
 
-static SKDUint32 skd_spirv_handle(SKDSPIRV* spirv, SKDIRValue value, const SKDType* whole,
-                                  SKDBool wide, SKDBool heap, SKDBool sample)
-{
+static SKDBool skd_spirv_is_combined(const SKDSPIRV* spirv, SKDIRValue value) {
 	const SKDSPIRVValue* const record = &spirv->values[value];
-	const SKDBool nonuniform = skd_bitset_test(&spirv->nonuniform, value);
-	const SKDBool storage = whole->as.image.kind == SKD_IMAGE_STORAGE;
-	const SKDUint32 image = skd_spirv_image(spirv, whole, 0);
+	const SKDImageKind kind = skd_spirv_type_of(spirv, value)->as.image.kind;
+	return kind != SKD_IMAGE_STORAGE && !record->joined
+	    && (kind == SKD_IMAGE_SAMPLED || !spirv->environment->vulkan)
+	    && (record->base || skd_spirv_stores_combined(spirv));
+}
+
+// Load the descriptor of 'binding' in set 3, or of the heap, at the index the data of 'value'
+// holds for it: the sampler's in lane 2 and any other in lane 0.
+static SKDUint32 skd_spirv_indexed(SKDSPIRV* spirv, SKDIRValue value, SKDUint32 element,
+                                   SKDUint32 binding)
+{
 	const SKDUint32 word = skd_spirv_int(spirv, 32, false);
-	if (!spirv->environment->vulkan) {
-		const SKDUint32 lanes[4] = { record->id, record->id, 0, 1 };
-		const SKDUint32 pair = skd_spirv_vector(spirv, word, 2);
-		const SKDUint32 handle = wide
-			? skd_spirv_op(spirv, SKD_SPV_OP_VECTOR_SHUFFLE, pair, lanes, 4)
-			: record->id;
-		spirv->bindless = true;
-		skd_spirv_require(spirv, SKD_GEN_EXT_BINDLESS);
-		if (storage) {
-			return skd_spirv_op1(spirv, SKD_SPV_OP_CONVERT_U_TO_IMAGE, image, handle);
-		}
-		const SKDUint32 sampled =
-			skd_spirv_intern_type(spirv, SKD_SPV_OP_TYPE_SAMPLED_IMAGE, &image, 1);
-		const SKDUint32 sampled_image =
-			skd_spirv_op1(spirv, SKD_SPV_OP_CONVERT_U_TO_SAMPLED, sampled, handle);
-		return sample ? sampled_image : skd_spirv_op1(spirv, SKD_SPV_OP_IMAGE, image, sampled_image);
-	}
-	const SKDBool combined = wide && !heap && spirv->base.options->vk_combined_image_samplers;
-	const SKDUint32 element = combined
-		? skd_spirv_intern_type(spirv, SKD_SPV_OP_TYPE_SAMPLED_IMAGE, &image, 1)
-		: image;
-	const SKDUint32 index = skd_spirv_composite_extract(spirv, word, record->id, 0);
-	const SKDUint32 binding = storage
-		? 1
-		: (combined ? 3 : 0);
-	const SKDUint32 pointer = heap
-		? skd_spirv_heap(spirv, element, index, false)
+	const SKDUint32 lane = binding == 2 ? 2 : 0;
+	const SKDUint32 index = skd_spirv_composite_extract(spirv, word, spirv->values[value].id, lane);
+	const SKDUint32 pointer = skd_spirv_has_descriptor_heap(spirv)
+		? skd_spirv_heap(spirv, element, index, binding == 2)
 		: skd_spirv_descriptor_array(spirv, element, binding, index);
 	const SKDUint32 loaded = skd_spirv_op1(spirv, SKD_SPV_OP_LOAD, element, pointer);
-	if (nonuniform) {
+	if (skd_bitset_test(&spirv->nonuniform, value)) {
 		skd_spirv_require(spirv, SKD_GEN_EXT_NON_UNIFORM);
-		skd_spirv_require(spirv, storage ? SKD_GEN_EXT_STORAGE_INDEXING : SKD_GEN_EXT_SAMPLED_INDEXING);
+		const SKDGenExtension indexing = binding == 1
+			? SKD_GEN_EXT_STORAGE_INDEXING
+			: SKD_GEN_EXT_SAMPLED_INDEXING;
+		skd_spirv_require(spirv, indexing);
 		skd_spirv_decorate(spirv, pointer, SKD_SPV_NON_UNIFORM, 0, 0);
 		skd_spirv_decorate(spirv, loaded, SKD_SPV_NON_UNIFORM, 0, 0);
 	}
-	if (sample == combined) {
-		return loaded;
-	} else if (combined) {
-		return skd_spirv_op1(spirv, SKD_SPV_OP_IMAGE, image, loaded);
-	}
+	return loaded;
+}
+
+static SKDUint32 skd_spirv_part(SKDSPIRV* spirv, SKDIRValue value, SKDUint32 element,
+                                SKDUint32 root, SKDUint32 binding)
+{
+	return root
+		? skd_spirv_op1(spirv, SKD_SPV_OP_LOAD, element, root)
+		: skd_spirv_indexed(spirv, value, element, binding);
+}
+
+static SKDUint32 skd_spirv_gl_handle(SKDSPIRV* spirv, SKDIRValue value, SKDUint32 opcode,
+                                     SKDUint32 type)
+{
+	const SKDUint32 id = spirv->values[value].id;
+	const SKDUint32 lanes[4] = { id, id, 0, 1 };
+	const SKDUint32 pair = skd_spirv_vector(spirv, skd_spirv_int(spirv, 32, false), 2);
+	const SKDUint32 handle = skd_type_is_sampled(skd_spirv_type_of(spirv, value))
+		? skd_spirv_op(spirv, SKD_SPV_OP_VECTOR_SHUFFLE, pair, lanes, 4)
+		: id;
+	spirv->bindless = true;
+	skd_spirv_require(spirv, SKD_GEN_EXT_BINDLESS);
+	return skd_spirv_op1(spirv, opcode, type, handle);
+}
+
+static SKDUint32 skd_spirv_combined_of(SKDSPIRV* spirv, SKDIRValue value, SKDUint32 image) {
 	const SKDUint32 sampled = skd_spirv_intern_type(spirv, SKD_SPV_OP_TYPE_SAMPLED_IMAGE, &image, 1);
-	const SKDUint32 slot = skd_spirv_composite_extract(spirv, word, record->id, 2);
-	const SKDUint32 type = skd_spirv_intern_type(spirv, SKD_SPV_OP_TYPE_SAMPLER, SKD_NULLPTR, 0);
-	const SKDUint32 chain = heap
-		? skd_spirv_heap(spirv, type, slot, true)
-		: skd_spirv_descriptor_array(spirv, type, 2, slot);
-	const SKDUint32 sampler = skd_spirv_op1(spirv, SKD_SPV_OP_LOAD, type, chain);
-	if (nonuniform) {
-		skd_spirv_decorate(spirv, chain, SKD_SPV_NON_UNIFORM, 0, 0);
-		skd_spirv_decorate(spirv, sampler, SKD_SPV_NON_UNIFORM, 0, 0);
+	const SKDUint32 root = spirv->values[value].base;
+	if (!root && !spirv->environment->vulkan) {
+		return skd_spirv_gl_handle(spirv, value, SKD_SPV_OP_CONVERT_U_TO_SAMPLED, sampled);
 	}
-	return skd_spirv_op2(spirv, SKD_SPV_OP_SAMPLED_IMAGE, sampled, loaded, sampler);
+	return skd_spirv_part(spirv, value, sampled, root, 3);
 }
 
 static SKDUint32 skd_spirv_image_of(SKDSPIRV* spirv, SKDIRValue value) {
 	const SKDSPIRVValue* const record = &spirv->values[value];
 	const SKDType* const type = skd_spirv_type_of(spirv, value);
-	SKDType whole = *type;
-	const SKDBool combined = type->as.image.kind == SKD_IMAGE_SAMPLED
-		? !record->sampler
-		: type->as.image.kind == SKD_IMAGE_TEXTURE && !spirv->environment->vulkan;
-	whole.as.image.kind = combined
-		? SKD_IMAGE_SAMPLED
-		: (type->as.image.kind == SKD_IMAGE_STORAGE ? SKD_IMAGE_STORAGE : SKD_IMAGE_TEXTURE);
-	if (!record->base) {
-		const SKDBool wide = skd_type_is_sampled(type);
-		const SKDBool heap = skd_spirv_has_descriptor_heap(spirv);
-		return skd_spirv_handle(spirv, value, &whole, wide, heap, false);
+	const SKDBool storage = type->as.image.kind == SKD_IMAGE_STORAGE;
+	const SKDUint32 image = skd_spirv_image(spirv, type, record->format);
+	if (skd_spirv_is_combined(spirv, value)) {
+		const SKDUint32 sampled = skd_spirv_combined_of(spirv, value, image);
+		return skd_spirv_op1(spirv, SKD_SPV_OP_IMAGE, image, sampled);
+	} else if (!record->base && !spirv->environment->vulkan) {
+		return skd_spirv_gl_handle(spirv, value, SKD_SPV_OP_CONVERT_U_TO_IMAGE, image);
 	}
-	const SKDUint32 opaque = skd_spirv_opaque(spirv, &whole, record->format);
-	const SKDUint32 image = skd_spirv_op1(spirv, SKD_SPV_OP_LOAD, opaque, record->base);
-	return combined
-		? skd_spirv_op1(spirv, SKD_SPV_OP_IMAGE, skd_spirv_image(spirv, &whole, 0), image)
-		: image;
+	return skd_spirv_part(spirv, value, image, record->base, storage);
 }
 
 static void skd_spirv_texel(SKDSPIRV* spirv, const SKDIRInst* inst) {
@@ -1717,24 +1720,18 @@ static void skd_spirv_sample(SKDSPIRV* spirv, const SKDIRInst* inst) {
 	const SKDUint32 code = SKD_SPIRV_OPCODES[opcode].code;
 	const SKDBool sparse = skd_ir_dense(opcode) != opcode;
 	const SKDSPIRVValue* const record = &spirv->values[source];
-	const SKDType* const whole = skd_spirv_type_of(spirv, source);
-	const SKDUint32 opaque = skd_spirv_opaque(spirv, whole, 0);
+	const SKDUint32 image = skd_spirv_image(spirv, skd_spirv_type_of(spirv, source), record->format);
 	SKDArray(SKDUint32, 10) words;
 	skd_array_init(words);
-	if (!record->base) {
-		const SKDBool heap = skd_spirv_has_descriptor_heap(spirv);
-		skd_array_push(words, skd_spirv_handle(spirv, source, whole, true, heap, true));
-	} else if (!record->sampler) {
-		skd_array_push(words, skd_spirv_op1(spirv, SKD_SPV_OP_LOAD, opaque, record->base));
+	if (skd_spirv_is_combined(spirv, source)) {
+		skd_array_push(words, skd_spirv_combined_of(spirv, source, image));
 	} else {
-		const SKDUint32 sampler =
-			skd_spirv_intern_type(spirv, SKD_SPV_OP_TYPE_SAMPLER, SKD_NULLPTR, 0);
-		SKDType texture = *whole;
-		texture.as.image.kind = SKD_IMAGE_TEXTURE;
-		const SKDUint32 id = skd_spirv_opaque(spirv, &texture, 0);
-		const SKDUint32 image = skd_spirv_op1(spirv, SKD_SPV_OP_LOAD, id, record->base);
-		const SKDUint32 state = skd_spirv_op1(spirv, SKD_SPV_OP_LOAD, sampler, record->sampler);
-		skd_array_push(words, skd_spirv_op2(spirv, SKD_SPV_OP_SAMPLED_IMAGE, opaque, image, state));
+		const SKDUint32 sampled =
+			skd_spirv_intern_type(spirv, SKD_SPV_OP_TYPE_SAMPLED_IMAGE, &image, 1);
+		const SKDUint32 type = skd_spirv_intern_type(spirv, SKD_SPV_OP_TYPE_SAMPLER, SKD_NULLPTR, 0);
+		const SKDUint32 texture = skd_spirv_part(spirv, source, image, record->base, 0);
+		const SKDUint32 state = skd_spirv_part(spirv, source, type, record->sampler, 2);
+		skd_array_push(words, skd_spirv_op2(spirv, SKD_SPV_OP_SAMPLED_IMAGE, sampled, texture, state));
 	}
 	skd_array_push(words, skd_spirv_operand(spirv, inst, 1));
 	if (opcode == SKD_IR_QUERYLOD) {
@@ -2215,25 +2212,19 @@ static void skd_spirv_inst(SKDSPIRV* spirv, const SKDIRInst* inst, SKDIROpcode a
 		const SKDSPIRVValue texture = spirv->values[skd_ir_index(inst, 0)];
 		const SKDSPIRVValue sampler = spirv->values[skd_slice_load(operands, 1)];
 		const SKDUint32 word = skd_spirv_int(spirv, 32, false);
-		SKDUint32 parts[4];
-		if (texture.base && !sampler.base) {
-			skd_spirv_fail(spirv,
-				"a texture bound to the entry point cannot be combined with a stored sampler");
-		} else if (sampler.base) {
-			spirv->values[result] = texture;
-			spirv->values[result].sampler = sampler.base;
-			break;
-		} else if (spirv->base.options->vk_combined_image_samplers
-		        && !skd_spirv_has_descriptor_heap(spirv))
-		{
-			skd_spirv_fail(spirv, "combined image samplers cannot be joined in the shader");
-		}
-		parts[0] = skd_spirv_composite_extract(spirv, word, texture.id, 0);
-		parts[1] = skd_spirv_composite_extract(spirv, word, texture.id, 1);
-		parts[2] = skd_spirv_composite_extract(spirv, word, sampler.id, 0);
-		parts[3] = skd_spirv_composite_extract(spirv, word, sampler.id, 1);
+		const SKDUint32 zero = skd_spirv_constant_u32(spirv, 0);
 		const SKDUint32 type = skd_spirv_value_type(spirv, result);
-		spirv->values[result].id = skd_spirv_op(spirv, skd_spirv_code(CONSTRUCT), type, parts, 4);
+		SKDSPIRVValue* const record = &spirv->values[result];
+		SKDUint32 parts[4];
+		for (SKDUint32 i = 0; i < 2; i++) {
+			parts[i] = texture.base ? zero : skd_spirv_composite_extract(spirv, word, texture.id, i);
+			parts[i + 2] = sampler.base ? zero : skd_spirv_composite_extract(spirv, word, sampler.id, i);
+		}
+		record->id = skd_spirv_op(spirv, skd_spirv_code(CONSTRUCT), type, parts, 4);
+		record->base = texture.base;
+		record->sampler = sampler.base;
+		record->format = texture.format;
+		record->joined = 1;
 		break;
 	}
 	case SKD_IR_LOAD: {

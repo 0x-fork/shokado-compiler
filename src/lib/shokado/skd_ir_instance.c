@@ -766,9 +766,9 @@ static SKDBool skd_ir_instance_end(SKDIRInstancer* instancer, const SKDIRFunctio
 	return true;
 }
 
-// The root of a shared argument is a global and the steps from it, or a handle value with layers
-// taken. Constant steps go in the key. Run-time steps and handle values are passed
-// to the clone.
+// The root of a shared argument is a global and the steps from it, a handle value with layers
+// taken, or a texture joined with a sampler. Constant steps go in the key. Run-time steps and
+// handle values are passed to the clone.
 static SKDBool skd_ir_clone_shared(const SKDType* type) {
 	return skd_type_is_shared(type) || skd_type_handles(type);
 }
@@ -799,6 +799,9 @@ static SKDBool skd_ir_clone_trace(SKDIRInstancer* instancer, const SKDIRFunction
 	const SKDIRValueInfo info = skd_slice_load(fn->values, value);
 	const SKDUint32 opcode = info.def ? skd_ir_opcode(info.def) : SKD_IR_NOP;
 	const SKDBool global = opcode == SKD_IR_GLOBAL;
+	if (opcode == SKD_IR_NURI && !skd_ir_is_literal_at(info.def, 0)) {
+		return skd_ir_clone_trace(instancer, fn, skd_ir_index(info.def, 0), rooted);
+	}
 	const SKDBool loaded = (opcode == SKD_IR_LOAD || opcode == SKD_IR_EXTRACT)
 	                    && skd_ir_clone_heaped(instancer->module, fn, value);
 	const SKDBool step = opcode == SKD_IR_ACCESS || opcode == SKD_IR_LAYER || opcode == SKD_IR_TEXEL
@@ -807,7 +810,7 @@ static SKDBool skd_ir_clone_trace(SKDIRInstancer* instancer, const SKDIRFunction
 	const SKDBool keyed = global || step || sampled || loaded;
 	skd_ir_clone_push(instancer, keyed ? opcode : (SKDUint32)SKD_IR_NOP);
 	skd_ir_clone_push(instancer, (SKDAddress)info.type);
-	*rooted |= global || opcode == SKD_IR_LAYER;
+	*rooted |= global || sampled || opcode == SKD_IR_LAYER;
 	if (global) {
 		skd_ir_clone_push(instancer, skd_ir_index(info.def, 0));
 		return true;

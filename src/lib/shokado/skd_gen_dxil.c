@@ -101,7 +101,6 @@ struct SKDDXILValue {
 	SKDUint32   input;
 	SKDUint32   image;
 	SKDUint32   sampler;
-	SKDBool     bound;
 	SKDBool     heap;
 };
 
@@ -834,11 +833,19 @@ static SKDUint64 skd_dxil_bind(void* udata, SKDUint32 global, const SKDType* typ
 	if (binding.kind == SKD_IR_BIND_HEAP) {
 		return skd_dxil_heap_base(dxil, value, global);
 	} else if (!skd_ir_bind_is_buffer((SKDIRBind)binding.kind)) {
-		dxil->values[value].image = global + 1;
-		dxil->values[value].bound = true;
+		if (type->kind == SKD_TYPE_KIND_SAMPLER) {
+			dxil->values[value].sampler = global + 1;
+		} else {
+			dxil->values[value].image = global + 1;
+			dxil->values[value].sampler = skd_type_is_sampled(type) ? global + 1 : 0;
+		}
 		return skd_llvmbc_constant_undef(dxil->llvm, skd_llvmbc_lower(dxil->llvm, type));
 	}
 	return skd_dxil_resource(dxil, global);
+}
+
+static SKDBool skd_dxil_is_bound(const SKDDXILValue* record) {
+	return record->image || record->sampler;
 }
 
 static SKDUint64 skd_dxil_memory(SKDDXIL* dxil, const SKDIRInst* inst) {
@@ -848,7 +855,7 @@ static SKDUint64 skd_dxil_memory(SKDDXIL* dxil, const SKDIRInst* inst) {
 	if (dxil->values[skd_ir_index(inst, 0)].heap) {
 		return skd_dxil_fail(dxil, "the DXIL target cannot use '{}' from a heap whole yet", target);
 	} else if (store && skd_type_is_handle(target) && skd_llvmbc_address(gen, inst, 0)
-	        && dxil->values[skd_ir_index(inst, 1)].bound)
+	        && skd_dxil_is_bound(&dxil->values[skd_ir_index(inst, 1)]))
 	{
 		return skd_dxil_fail(dxil, "'{}' is bound to the entry point and has no handle to store",
 			target);
@@ -908,12 +915,14 @@ static SKDUint64 skd_dxil_sampler_handle(SKDDXIL* dxil, const SKDIRInst* inst, S
 	view.kind = compares;
 	view.basic = 14 | (SKDUint32)compares << 15;
 	view.type = skd_llvmbc_named_struct(gen, name, &i32, 1);
-	if (record->sampler) {
-		return skd_dxil_binding_handle(dxil, dxil->resource_of, record->sampler - 1, &view, 2);
-	} else if (record->image) {
-		return skd_dxil_binding_handle(dxil, dxil->sampler_of, record->image - 1, &view, 1);
+	if (!record->sampler) {
+		return skd_dxil_heap_handle(dxil, inst, true, &view);
 	}
-	return skd_dxil_heap_handle(dxil, inst, true, &view);
+	const SKDUint32 global = record->sampler - 1;
+	const SKDIRGlobal* const bound = skd_slice_load(dxil->base.module->globals, global);
+	return bound->binding.kind == SKD_IR_BIND_SAMPLER
+		? skd_dxil_binding_handle(dxil, dxil->resource_of, global, &view, 2)
+		: skd_dxil_binding_handle(dxil, dxil->sampler_of, global, &view, 1);
 }
 
 static SKDUint64 skd_dxil_query(SKDDXIL* dxil, const SKDIRInst* inst) {
@@ -1129,20 +1138,11 @@ static SKDUint64 skd_dxil_image(SKDDXIL* dxil, const SKDIRInst* inst) {
 	const SKDUint64 sampler = skd_llvmbc_value(gen, inst, 1);
 	const SKDUint64 zero = skd_dxil_i32(dxil, 0);
 	SKDUint64 parts[4];
-	if (first.bound && !second.bound) {
-		return skd_dxil_fail(dxil,
-			"a texture bound to the entry point cannot be combined with a stored sampler");
-	}
 	dxil->values[result].image = first.image;
-	dxil->values[result].sampler = second.image;
-	dxil->values[result].bound = second.bound;
-	if (first.bound) {
-		return skd_llvmbc_constant_undef(gen, skd_llvmbc_vector(gen, 4, i32));
-	}
-	for (SKDUint32 i = 0; i < 4; i++) {
-		parts[i] = i < 2
-			? skd_llvmbc_extract_element(gen, i32, texture, i)
-			: (second.bound ? zero : skd_llvmbc_extract_element(gen, i32, sampler, i - 2));
+	dxil->values[result].sampler = second.sampler;
+	for (SKDUint32 i = 0; i < 2; i++) {
+		parts[i] = first.image ? zero : skd_llvmbc_extract_element(gen, i32, texture, i);
+		parts[i + 2] = second.sampler ? zero : skd_llvmbc_extract_element(gen, i32, sampler, i);
 	}
 	const SKDUint32 vector = skd_llvmbc_vector(gen, 4, i32);
 	return skd_llvmbc_build_vector(gen, vector, skd_agg(SKDLLVMBCValues){ parts, 4 });
@@ -2058,7 +2058,7 @@ static SKDUint64 skd_dxil_translate(void* udata, const SKDIRInst* inst) {
 		const SKDUint32 i32 = skd_llvmbc_int(gen, 32);
 		if (!from_handle && !skd_type_is_handle(result)) {
 			return 0;
-		} else if (from_handle && dxil->values[skd_ir_index(inst, 1)].bound) {
+		} else if (from_handle && skd_dxil_is_bound(&dxil->values[skd_ir_index(inst, 1)])) {
 			return skd_dxil_fail(dxil, "'{}' is bound to the entry point and has no handle to store",
 				type);
 		} else if (slot->kind != SKD_TYPE_KIND_SCALAR || slot->as.scalar.bits != 32) {

@@ -938,8 +938,9 @@ def opengl_heaps():
 
 
 # Stored handles are generated for SPIR-V in every environment and for GLSL. Handles bound to an
-# entry point cannot be stored. Combined image samplers are for Vulkan alone and are never joined in
-# the shader. Samplers stored alone are refused for OpenGL and bindless textures for GLSL ES.
+# entry point cannot be stored. Combined image samplers are for Vulkan alone, and a sampled texture
+# joined in the shader has no combined handle to store. Samplers stored alone are refused for
+# OpenGL and bindless textures for GLSL ES.
 @test
 def stored_handles():
 	sbcs = {'raw': compile('spirv-bindless', name='raw'),
@@ -1045,6 +1046,32 @@ def heap_samplers():
 	if found('spirv-dis'):
 		expect(spirv_dis(work('heaped.vulkan1.0.spv'))).lacks(r'SamplerHeapEXT')
 		expect(spirv_dis(work('heaped.vulkan1.2.spv'))).has(r'SamplerHeapEXT')
+
+
+# A texture and a sampler that are each bound, stored, or read from the heap are joined in every
+# pairing and pass the validators: for Vulkan with descriptor indexing, combined image samplers and
+# descriptor heaps, for DXIL, and for AIR when no part is in a heap. A join is never read as a
+# combined image sampler.
+@test
+def joins():
+	heaped = 'bound_heap stored_heap heap_bound heap_stored heap_heap'.split()
+	for opt in RAW_AND_OPT:
+		sbc = compile('bindless-joins', *opt, name='joins')
+		for entry in 'bound_bound bound_stored stored_bound stored_stored'.split() + heaped:
+			for env in ('vulkan1.0', 'vulkan1.3'):
+				for mode in ((), ('--vk-combined-image-samplers',), ('--vk-descriptor-heap',)):
+					out = work('joins.%s.%s%s.spv' % (entry, env, ''.join(mode)))
+					skd_llc('--target=spirv', '--env=' + env, *mode, '--entry=' + entry, sbc, '-o', out)
+					spirv_val(out, env)
+					if mode == ('--vk-combined-image-samplers',) and found('spirv-dis'):
+						expect(spirv_dis(out)).lacks(r'Binding 3')
+			out = work('joins.%s.dxil' % entry)
+			skd_llc('--target=dxil', '--entry=' + entry, sbc, '-o', out)
+			dxv(out)
+			if entry not in heaped:
+				out = work('joins.%s.metallib' % entry)
+				skd_llc('--target=air', '--entry=' + entry, sbc, '-o', out)
+				expect(metallib('dump', out)).lacks(r'WRONG')
 
 
 # Integer dot products are native from SPIR-V 1.6 in Vulkan and lowered everywhere else.
