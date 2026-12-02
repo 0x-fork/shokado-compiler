@@ -103,6 +103,7 @@ struct BTOASTKindRow {
 	SKDString text;
 	SKDUint8  cls;
 	SKDUint8  subjects;
+	SKDUint8  items;
 };
 
 SKD_API extern const BTOASTKindRow BTO_AST_KINDS[];
@@ -131,6 +132,10 @@ SKD_INLINE BTOASTNode* bto_ast_child(const BTOASTNode* node, SKDLength index) {
 
 SKD_INLINE BTOASTNodes bto_ast_children(const BTOASTNode* node) {
 	return skd_agg(BTOASTNodes){ bto_ast_slots(node), node->count };
+}
+
+SKD_INLINE SKDBool bto_ast_is_poison(const BTOASTNode* node) {
+	return node->kind >= BTO_AST_POISON_TYPE && node->kind <= BTO_AST_POISON_DECL;
 }
 
 SKD_INLINE BTOASTLiteral* bto_ast_literal(const BTOASTNode* node) {
@@ -303,6 +308,7 @@ struct BTOAST {
 	SKDDigest   hash;
 	BTOASTNode* root;
 	BTOASTNodes imported; // nodes made by sema for exports of the imports
+	SKDBool     failed;
 };
 
 struct BTOParser {
@@ -381,7 +387,6 @@ SKD_API SKDDiagnostic bto_ast_diagnostic(const BTOAST* ast, SKDStatus status, SK
 SKDDiagnostic bto_ast_locate(const void* udata, SKDLocation at);
 SKD_API SKDDiagnostic bto_ast_attach(const BTOAST* ast, SKDStatus status, SKDLocation loc,
                                      SKDDiagnosticKind kind);
-SKD_API SKDBool bto_ast_poisoned(const BTOASTNode* node);
 SKD_API SKDBool bto_parse_is(BTOTokenKind kind, BTOTokenFlag flag);
 SKD_API const BTOASTNode* bto_ast_find(const BTOASTNode* node, SKDLocation offset);
 

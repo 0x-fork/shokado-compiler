@@ -248,6 +248,8 @@ struct SKDSequentialType {
 
 #define SKD(name, ...) SKD_API extern const SKDType SKD_TYPE_##name;
 #include "tab/scalar.inl"
+SKD_API extern const SKDType SKD_TYPE_POISON;
+SKD_API extern const SKDType SKD_TYPE_UNRESOLVED;
 
 struct SKDTypeTable {
 	const SKDAllocator*    allocator; // The backing allocator for this table

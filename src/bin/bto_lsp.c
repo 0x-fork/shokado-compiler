@@ -413,7 +413,7 @@ static void lsp_print_hover(const Server* server, const Document* document, cons
 {
 	const BTOASTNode* const target = node ? lsp_target(node) : SKD_NULLPTR;
 	const BTOASTNode* const decl = !target && node && lsp_declares(node) ? node : target;
-	if (!node || (!node->resolved && !decl)) {
+	if (!node || (node->resolved->kind == SKD_TYPE_KIND_POISON && !decl)) {
 		skd_stream_print(out, SKD_STRING("null"));
 		return;
 	}

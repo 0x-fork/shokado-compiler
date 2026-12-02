@@ -21,6 +21,16 @@ struct SKDTypeScalarEntry {
 	};
 #include "tab/scalar.inl"
 
+#define SKD_TYPE_POISON_INIT { \
+	SKD_TYPE_KIND_POISON, 1, SKD_TYPE_TEXELS, 0, { SKD_NULLPTR, 0 }, { SKD_NULLPTR, 0 }, \
+	{ { SKD_SCALAR_KIND_BOOL, 0 } }, \
+	1u << (SKD_TYPE_CONTENT_SCALARS + SKD_SCALAR_KIND_BOOL) \
+	  | 1u << (SKD_TYPE_CONTENT_KINDS + SKD_TYPE_KIND_POISON), 0, 0xffffffffu, 1, 0 \
+}
+const SKDType SKD_TYPE_POISON = SKD_TYPE_POISON_INIT;
+const SKDType SKD_TYPE_UNRESOLVED = SKD_TYPE_POISON_INIT;
+#undef SKD_TYPE_POISON_INIT
+
 static const SKDTypeScalarEntry SKD_TYPE_SCALARS[] = {
 #define SKD(name, text, ...) { SKD_STRING_INIT(#text), &SKD_TYPE_##name },
 #include "tab/scalar.inl"

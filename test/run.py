@@ -402,7 +402,7 @@ DXIL_SIMD_ENTRIES = ATOMIC_ENTRIES + entries('simdgroup-lowered:lowered')
 # must report exactly those errors and warnings. Unexpected notes and helps are allowed.
 
 DIRECTIVE = re.compile(r'// (error|warning): ')
-NOTE = re.compile(r' // (note|help): ')
+NOTE = re.compile(r' // (note|help|error|warning): ')
 REPORTED = re.compile(r'^(.*?):(\d+):\d+: (error|warning|note|help): (.*)$')
 
 

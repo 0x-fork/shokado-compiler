@@ -22,7 +22,8 @@ static void bto_parse_function(BTOParser* parser, BTOASTNode** fn);
 static void bto_parse_statement_body(BTOParser* parser, BTOASTNode** stmt);
 
 const BTOASTKindRow BTO_AST_KINDS[] = {
-#define BTO(name, text, cls, subjects) { SKD_STRING_INIT(text), BTO_AST_CLASS_##cls, subjects },
+#define BTO(name, text, cls, subjects, items) \
+	{ SKD_STRING_INIT(text), BTO_AST_CLASS_##cls, subjects, BTO_AST_##items },
 #include "tab/ast.inl"
 };
 
@@ -245,6 +246,7 @@ SKDBool bto_ast_new(SKDContext* ctx, BTOAST* ast, BTOASTKind kind, SKDLocation l
 	node->count = count;
 	node->location[0] = loc;
 	node->location[1] = loc;
+	node->resolved = &SKD_TYPE_UNRESOLVED;
 	skd_memory_copy(bto_ast_slots(node), children, sizeof *children * count);
 	return true;
 }
@@ -415,11 +417,22 @@ static BTOASTNode* bto_parse_make_node(BTOParser* parser, BTOASTKind kind) {
 	return bto_parse_make_node_at(parser, kind, parser->token.location);
 }
 
-// Report an unexpected token where a node was wanted and make the node poison.
-#define bto_parse_poison(parser, what, node) bto_parse_poison_((parser), SKD_STRING(what), (node))
+static BTOASTNode* bto_parse_poison_at(BTOParser* parser, BTOASTKind kind, SKDLocation loc) {
+	BTOASTNode* const poison = bto_parse_make_node_at(parser, kind, loc);
+	parser->ast->failed = true;
+	if (kind == BTO_AST_POISON_DECL) {
+		bto_ast_expr(poison)->type = bto_parse_make_node_at(parser, BTO_AST_POISON_TYPE, loc);
+	}
+	return poison;
+}
 
-static void bto_parse_poison_(BTOParser* parser, SKDString what, BTOASTNode** node) {
-	*node = bto_parse_make_node(parser, BTO_AST_POISON);
+// Report an unexpected token where a node was wanted and make the node poison of 'kind'.
+#define bto_parse_poison(parser, kind, what, node) \
+	bto_parse_poison_((parser), BTO_AST_##kind, SKD_STRING(what), (node))
+
+static void bto_parse_poison_(BTOParser* parser, BTOASTKind kind, SKDString what, BTOASTNode** node)
+{
+	*node = bto_parse_poison_at(parser, kind, parser->token.location);
 	bto_parse_fail_unexpected_(parser, what, false, parser->token.location);
 }
 
@@ -511,7 +524,7 @@ static void bto_parse_skip(BTOParser* parser, SKDLocation start, BTOTokenKind cl
 }
 
 static void bto_parse_items(BTOParser* parser, BTOParseList* list, BTOTokenKind close,
-                            BTOParseRule rule, SKDBool separated)
+                            BTOParseRule rule, SKDBool separated, BTOASTKind poison)
 {
 	SKDContext* const ctx = parser->ctx;
 	SKDLocation start = parser->token.location;
@@ -529,12 +542,14 @@ static void bto_parse_items(BTOParser* parser, BTOParseList* list, BTOTokenKind 
 			parser->token = parser->held;
 			parser->unwinding = false;
 			bto_parse_skip(parser, start, close, separated, parser->open - open);
-			item = bto_parse_make_node_at(parser, BTO_AST_POISON, start);
-			bto_ast_stmt(item)->target = partial;
+			item = bto_parse_poison_at(parser, poison, start);
+			if (poison == BTO_AST_POISON_STMT) {
+				bto_ast_stmt(item)->target = partial;
+			}
 		}
 		bto_parse_end(parser, item);
 		skd_vec_push(ctx, *list, item);
-		poisoned = item->kind == BTO_AST_POISON;
+		poisoned = bto_ast_is_poison(item);
 		if (separated && !bto_parse_accept(parser, BTO_TOKEN_COMMA)) {
 			break;
 		}
@@ -559,9 +574,9 @@ static void bto_parse_items(BTOParser* parser, BTOParseList* list, BTOTokenKind 
 		bto_parse_unwind(parser);
 		return;
 	} else if (!poisoned) {
-		BTOASTNode* const poison = bto_parse_make_node_at(parser, BTO_AST_POISON, junk);
-		bto_parse_end(parser, poison);
-		skd_vec_push(ctx, *list, poison);
+		BTOASTNode* const item = bto_parse_poison_at(parser, poison, junk);
+		bto_parse_end(parser, item);
+		skd_vec_push(ctx, *list, item);
 	}
 	bto_parse_expect(parser, close);
 }
@@ -575,7 +590,7 @@ static BTOASTNode* bto_parse_list(BTOParser* parser, BTOASTNode* first, BTOToken
 	if (first) {
 		skd_vec_push(ctx, list, first);
 	}
-	bto_parse_items(parser, &list, close, rule, separated);
+	bto_parse_items(parser, &list, close, rule, separated, BTO_AST_KINDS[kind].items);
 	BTOASTNode* const node = bto_parse_node(parser, kind, loc, list, skd_vec_length(list), spare);
 	skd_release_scratch_vec(ctx, list);
 	return node;
@@ -683,7 +698,7 @@ static void bto_parse_type_rule(BTOParser* parser, BTOASTNode** type) {
 		bto_parse_append(*type, with);
 		return;
 	} else if (!bto_parse_accept(parser, BTO_TOKEN_LBRACKET)) {
-		bto_parse_poison(parser, "a type", type);
+		bto_parse_poison(parser, POISON_TYPE, "a type", type);
 		return;
 	}
 	const SKDLength count = SKD_COUNTOF(BTO_PARSE_KIND_NAMES);
@@ -699,7 +714,7 @@ static void bto_parse_type_rule(BTOParser* parser, BTOASTNode** type) {
 			bto_parse_advance(parser);
 		}
 		bto_parse_type(parser, &parts[1]);
-		*type = bto_parse_make_node_at(parser, BTO_AST_POISON, loc);
+		*type = bto_parse_poison_at(parser, BTO_AST_POISON_TYPE, loc);
 		return;
 	}
 	BTOASTKind kind = BTO_PARSE_KINDS[at];
@@ -951,7 +966,7 @@ static void bto_parse_primary(BTOParser* parser, BTOASTNode** primary) {
 	} else if (kind == BTO_TOKEN_LT) {
 		*primary = bto_parse_pack(parser, loc);
 	} else {
-		bto_parse_poison(parser, "an expression", primary);
+		bto_parse_poison(parser, POISON_EXPR, "an expression", primary);
 	}
 }
 
@@ -1218,7 +1233,7 @@ static void bto_parse_binding_type(BTOParser* parser, BTOASTNode** type) {
 	}
 	bto_parse_advance(parser);
 	if (!bto_parse_starts_space(parser)) {
-		bto_parse_poison(parser, "a memory space after '&'", type);
+		bto_parse_poison(parser, POISON_TYPE, "a memory space after '&'", type);
 		return;
 	}
 	bto_parse_space_type(parser, true, &target);
@@ -1267,7 +1282,7 @@ static void bto_parse_pattern(BTOParser* parser, BTOASTNode** pattern) {
 		const SKDLocation at = items[i - 1]->location[0];
 		if (items[i - 1]->kind == BTO_AST_SPREAD) {
 			bto_parse_error_at(parser, at, "'...' can only end a pattern");
-			items[i - 1] = bto_parse_make_node_at(parser, BTO_AST_POISON, at);
+			items[i - 1] = bto_parse_poison_at(parser, BTO_AST_POISON_DECL, at);
 		}
 	}
 }
@@ -1484,7 +1499,7 @@ static void bto_parse_compile_time(BTOParser* parser, SKDBool inside, BTOASTNode
 	} else if (kind != BTO_TOKEN_IF && kind != BTO_TOKEN_FOR) {
 		bto_parse_const_rest(parser, loc, stmt);
 	} else if (!inside) {
-		*stmt = bto_parse_make_node(parser, BTO_AST_POISON);
+		*stmt = bto_parse_poison_at(parser, BTO_AST_POISON_STMT, parser->token.location);
 		bto_parse_fail(parser, "'const if' and 'const for' must be inside a function");
 	} else if (kind == BTO_TOKEN_IF) {
 		bto_parse_if(parser, true, loc, stmt);
@@ -1505,7 +1520,7 @@ static void bto_parse_scoped(BTOParser* parser, BTOASTNode** stmt) {
 	const BTOToken token = parser->token;
 	bto_parse_advance(parser);
 	if (parser->token.kind != BTO_TOKEN_IF && parser->token.kind != BTO_TOKEN_FOR) {
-		bto_parse_poison(parser, "'if' or 'for'", stmt);
+		bto_parse_poison(parser, POISON_STMT, "'if' or 'for'", stmt);
 		return;
 	}
 	bto_parse_statement_body(parser, stmt);
@@ -1715,7 +1730,7 @@ static void bto_parse_type_declaration(BTOParser* parser, BTOASTNode** node) {
 		*node = bto_parse_aggregate(parser, STRUCT, "a struct name", field);
 	} else if (parser->token.kind == BTO_TOKEN_INTERFACE) {
 		const SKDLocation at = parser->token.location;
-		*node = bto_parse_make_node(parser, BTO_AST_POISON);
+		*node = bto_parse_poison_at(parser, BTO_AST_POISON_STMT, at);
 		bto_parse_error_at(parser, at, "'interface' is reserved");
 		bto_parse_attach_at(parser, at, SKD_DIAGNOSTIC_HELP,
 			"use a struct for the inputs and outputs of a stage");
@@ -1844,7 +1859,7 @@ static void bto_parse_declaration_body(BTOParser* parser, BTOASTNode** decl) {
 		break;
 	case BTO_TOKEN_ENUM: case BTO_TOKEN_DOMAIN: case BTO_TOKEN_STRUCT: case BTO_TOKEN_INTERFACE:
 	case BTO_TOKEN_TYPE:      bto_parse_type_declaration(parser, decl); break;
-	default:                  bto_parse_poison(parser, "a declaration", decl); break;
+	default:                  bto_parse_poison(parser, POISON_STMT, "a declaration", decl); break;
 	}
 }
 
@@ -1911,19 +1926,6 @@ static const BTOASTNode* bto_ast_next(const BTOASTNode* node, SKDLength* at) {
 	return SKD_NULLPTR;
 }
 
-SKDBool bto_ast_poisoned(const BTOASTNode* node) {
-	SKDLength at = 0;
-	if (node->kind == BTO_AST_POISON) {
-		return true;
-	}
-	for (const BTOASTNode* part = bto_ast_next(node, &at); part; part = bto_ast_next(node, &at)) {
-		if (bto_ast_poisoned(part)) {
-			return true;
-		}
-	}
-	return false;
-}
-
 const BTOASTNode* bto_ast_find(const BTOASTNode* node, SKDLocation offset) {
 	SKDLength at = 0;
 	for (const BTOASTNode* part = bto_ast_next(node, &at); part; part = bto_ast_next(node, &at)) {
@@ -1980,7 +1982,7 @@ static void bto_ast_print_node(SKDStream* stream, const BTOASTNode* node, SKDUin
 	if (skd_string_length(value) != 0) {
 		skd_fmt(stream, " '{}'", value);
 	}
-	if (node->resolved) {
+	if (node->resolved->kind != SKD_TYPE_KIND_POISON) {
 		skd_fmt(stream, " <{}>", node->resolved);
 	}
 	for (SKDString doc = bto_ast_doc(node), line; bto_lex_split_doc_line(&doc, &line);) {
