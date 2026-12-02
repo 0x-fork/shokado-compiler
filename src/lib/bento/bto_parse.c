@@ -1451,7 +1451,8 @@ static void bto_parse_named_decl_(BTOParser* parser, BTOASTKind kind, SKDString 
 static void bto_parse_for_head(BTOParser* parser, BTOASTNode** parts) {
 	BTOASTNode* step = SKD_NULLPTR;
 	if (bto_parse_is_for_in(parser)) {
-		bto_parse_named_decl(parser, BTO_AST_DECL, "a variable name", &parts[0]);
+		parts[0] = bto_parse_make_node(parser, BTO_AST_DECL);
+		bto_parse_name(parser, "a variable name", &bto_ast_ref(parts[0])->name);
 		bto_parse_expect(parser, BTO_TOKEN_IN);
 		bto_parse_expr(parser, &parts[1]);
 		return;

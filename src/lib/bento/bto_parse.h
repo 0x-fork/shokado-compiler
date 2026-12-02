@@ -134,22 +134,27 @@ SKD_INLINE BTOASTNodes bto_ast_children(const BTOASTNode* node) {
 }
 
 SKD_INLINE BTOASTLiteral* bto_ast_literal(const BTOASTNode* node) {
+	SKD_ASSERT(BTO_AST_KINDS[node->kind].cls == BTO_AST_CLASS_LITERAL);
 	return (BTOASTLiteral*)node;
 }
 
 SKD_INLINE BTOASTStmt* bto_ast_stmt(const BTOASTNode* node) {
+	SKD_ASSERT(BTO_AST_KINDS[node->kind].cls == BTO_AST_CLASS_STMT);
 	return (BTOASTStmt*)node;
 }
 
 SKD_INLINE BTOASTExpr* bto_ast_expr(const BTOASTNode* node) {
+	SKD_ASSERT(BTO_AST_KINDS[node->kind].cls >= BTO_AST_CLASS_EXPR);
 	return (BTOASTExpr*)node;
 }
 
 SKD_INLINE BTOASTRef* bto_ast_ref(const BTOASTNode* node) {
+	SKD_ASSERT(BTO_AST_KINDS[node->kind].cls >= BTO_AST_CLASS_REF);
 	return (BTOASTRef*)node;
 }
 
 SKD_INLINE BTOASTDecl* bto_ast_decl(const BTOASTNode* node) {
+	SKD_ASSERT(BTO_AST_KINDS[node->kind].cls == BTO_AST_CLASS_DECL);
 	return (BTOASTDecl*)node;
 }
 

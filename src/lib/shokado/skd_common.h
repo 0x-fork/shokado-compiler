@@ -104,6 +104,24 @@
 #else
 #define SKD_NOINLINE
 #endif
+
+#if defined(SKD_COMPILER_CLANG)
+#define SKD_DEBUG_TRAP() __builtin_debugtrap()
+#elif defined(SKD_COMPILER_MSVC)
+#define SKD_DEBUG_TRAP() __debugbreak()
+#elif defined(SKD_COMPILER_GCC)
+#define SKD_DEBUG_TRAP() __builtin_trap()
+#else
+// Trap by writing to null. Not pretty but it'll do.
+#define SKD_DEBUG_TRAP() (void)(*(volatile int*)0 = 0)
+#endif
+
+#if defined(BENTO_DEBUG)
+#define SKD_ASSERT(condition) ((condition) ? (void)0 : SKD_DEBUG_TRAP())
+#else
+#define SKD_ASSERT(condition) ((void)0)
+#endif
+
 #define SKD_COUNTOF(array) (sizeof (array) / sizeof *(array))
 #define SKD_ALIGN(value, align) ((value) + ((~(value) + 1) & ((align) - 1)))
 #define SKD_MIN(a, b) ((a) < (b) ? (a) : (b))
