@@ -209,17 +209,12 @@ static void skd_link_files(SKDLinker* linker, SKDLinkSource* source) {
 		}
 		skd_vec_push(ctx, source->file_ids, id);
 	}
-	SKDIRFiles* const output = &linker->output->files;
+	const SKDLength n_files = skd_vec_length(linker->storage);
 	const SKDLength length = skd_vec_length(linker->files.keys);
-	SKDIRFile* data = skd_slice_data(*output);
-	SKDLength n_files = skd_slice_length(*output);
-	if (length > linker->file_capacity) {
-		linker->file_capacity = SKD_MAX(length, linker->file_capacity * 2);
-		data = SKD_ALLOC_ARRAY(ctx, allocator, SKDIRFile, linker->file_capacity, false);
-		n_files = 0;
-	}
-	skd_memory_copy(data + n_files, linker->files.keys + n_files, sizeof *data * (length - n_files));
-	*output = skd_agg(SKDIRFiles){ data, length };
+	skd_vec_resize(ctx, linker->storage, length);
+	skd_memory_copy(linker->storage + n_files, linker->files.keys + n_files,
+		sizeof *linker->storage * (length - n_files));
+	linker->output->files = skd_agg(SKDIRFiles){ linker->storage, length };
 }
 
 static SKDUint32 skd_link_global(SKDLinker* linker, const SKDLinkSource* source,
@@ -488,6 +483,7 @@ void skd_linker_init(SKDLinker* linker, SKDIRBuilder* builder, const SKDAllocato
 	skd_table_init(&linker->undefined, allocator, skd_acquire_seed(ctx));
 	skd_set_new(ctx, &linker->imports, allocator, skd_acquire_seed(ctx), 4);
 	skd_set_new(ctx, &linker->files, allocator, skd_acquire_seed(ctx), 4);
+	skd_vec_new(ctx, linker->storage, &builder->module->arena.allocator, 4);
 	skd_ir_instancer_init(&linker->instancer, builder, allocator, evaluator, locate, udata);
 }
 

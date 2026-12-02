@@ -35,7 +35,7 @@ struct SKDLinker {
 	SKDTable              undefined;
 	SKDSet(SKDString)     imports;
 	SKDSet(SKDIRFile)     files;
-	SKDLength             file_capacity; // of the files of the output
+	SKDVec(SKDIRFile)     storage;
 	SKDIRInstancer        instancer;
 };
 
