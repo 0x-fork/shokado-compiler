@@ -214,6 +214,20 @@ def write(name, data):
 	return path
 
 
+# Compile the program made for a size and for four times that size, and fail when the time grows by
+# more than twice the size does, as it would for work that grows with the square of the size.
+def scales(name, program, size, *flags):
+	took = []
+	for n in (size, 4 * size):
+		path = write('%s.%d.bento' % (name, n), program(n))
+		start = time.perf_counter()
+		bto_c(*flags, '-o', NULL, path)
+		took.append(time.perf_counter() - start)
+	if took[1] > 8 * took[0]:
+		fail('%s took %d ms at %d and %d ms at %d' % (name, took[0] * 1000, size, took[1] * 1000,
+			4 * size))
+
+
 def entries(text):
 	return [tuple(item.split(':')) for item in text.split()]
 
@@ -560,6 +574,19 @@ def narrow_loads():
 def ifconv_ternary():
 	expect(glsl('optifconv-ternary', 'paint', '--opt')).lacks(r'^\s*if \(')
 	expect(glsl('optifconv-ternary', 'main', '--opt')).count(r'^\s*if \(', 3)
+
+
+def siblings(n):
+	ifs = ['\tif d.v[%d] > %d { d.v[%d] = x * 3; }' % (i % 7, i, i % 11 + 20) for i in range(n)]
+	return ('struct Data { [[storage(0)]] v: [array; _]u32 }\n'
+		'[[stage(.Compute), workgroup_size(1)]]\n'
+		'fn main(d: Data) {\n\tlet x = d.v[0];\n%s\n}\n' % '\n'.join(ifs))
+
+
+# CSE over sibling blocks that compute the same value grows with the number of blocks.
+@test
+def cse_siblings():
+	scales('cse', siblings, 2000, '--opt')
 
 
 @test
