@@ -149,6 +149,15 @@ static SKDIROperand skd_lower_arith_constant(const SKDType* type, SKDFloat64 val
 	return skd_lower_arith_scalar(skd_lower_arith_lane(type), value);
 }
 
+static SKDIROperand skd_lower_arith_integer(const SKDType* type, SKDSint64 value) {
+	const SKDType* const lane = skd_lower_arith_lane(type);
+	return skd_ir_literal_of(lane, skd_const_normalize(lane, (SKDUint64)value));
+}
+
+static SKDSint64 skd_lower_arith_most(SKDUint32 bits, SKDBool sign) {
+	return (SKDSint64)(~0ull >> (64 - bits + (sign ? 1 : 0)));
+}
+
 static SKDIROperand skd_lower_arith_vector(SKDLower* arith, const SKDType* type,
                                            const SKDFloat64* values)
 {
@@ -1012,8 +1021,8 @@ static void skd_lower_arith_saturating(SKDLower* arith) {
 	const SKDIROperand b = skd_lower_arith_arg(arith, 1);
 	const SKDIROperand zero = skd_lower_arith_constant(type, 0.0);
 	const SKDIROperand top = skd_lower_arith_constant(type, bits - 1);
-	const SKDFloat64 peak = skd_lower_arith_signed(type) ? skd_f64_pow2(bits - 1) - 1.0 : -1.0;
-	const SKDIROperand most = skd_lower_arith_constant(type, peak);
+	const SKDIROperand most =
+		skd_lower_arith_integer(type, skd_lower_arith_most(bits, skd_lower_arith_signed(type)));
 	SKDIROperand halves[2];
 	SKDIROperand sum[2];
 	if (opcode == SKD_IR_UADDSAT) {
@@ -1050,14 +1059,14 @@ static void skd_lower_arith_saturating(SKDLower* arith) {
 		const SKDIROperand z = skd_lower_arith_widen(arith, 2, sign);
 		const SKDIROperand s = skd_lower_apply(arith, SKD_IR_IADD, wide, product, z);
 		if (sign) {
-			const SKDFloat64 high = skd_f64_pow2(bits - 1) - 1.0;
-			const SKDIROperand cap = skd_lower_arith_constant(wide, high);
+			const SKDSint64 high = skd_lower_arith_most(bits, true);
+			const SKDIROperand cap = skd_lower_arith_integer(wide, high);
 			const SKDIROperand capped = skd_lower_apply(arith, SKD_IR_IMIN, wide, s, cap);
-			const SKDIROperand low = skd_lower_arith_constant(wide, -high - 1.0);
+			const SKDIROperand low = skd_lower_arith_integer(wide, -high - 1);
 			const SKDIROperand floor = skd_lower_apply(arith, SKD_IR_IMAX, wide, capped, low);
 			skd_lower_arith_narrow(arith, floor, wide);
 		} else {
-			const SKDIROperand cap = skd_lower_arith_constant(wide, skd_f64_pow2(bits) - 1.0);
+			const SKDIROperand cap = skd_lower_arith_integer(wide, skd_lower_arith_most(bits, false));
 			const SKDIROperand capped = skd_lower_apply(arith, SKD_IR_UMIN, wide, s, cap);
 			skd_lower_arith_narrow(arith, capped, wide);
 		}

@@ -570,6 +570,13 @@ def algebra_numbers():
 
 
 @test
+def saturating_limits():
+	code = expect(glsl('lower-saturating', 'main'))
+	code.count(r'\^ int64_t\(9223372036854775807l\);', 2)
+	code.lacks(r'9223372036854775807l - 1l')
+
+
+@test
 def fold_compares():
 	ir = expect(opt_ir('optfold-compares'))
 	ir.count(r'^\s+return \$-1$', 4)
