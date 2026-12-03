@@ -566,9 +566,9 @@ static SKDIROperand bto_build_swizzle(BTOBuild* build, const BTOASTNode* node, S
 	return bto_build_construct(build, node->resolved, start);
 }
 
-static SKDBool bto_build_is_buffer(BTOBuild* build, SKDIROperand value) {
+static SKDBool bto_build_is_memory(BTOBuild* build, SKDIROperand value) {
 	return value.literal
-	    && skd_ir_bind_is_buffer((SKDIRBind)build->builder.globals[value.word]->binding.kind);
+	    && !skd_ir_bind_is_handle((SKDIRBind)build->builder.globals[value.word]->binding.kind);
 }
 
 static SKDIROperand bto_build_input(BTOBuild* build, SKDIROperand input) {
@@ -655,7 +655,7 @@ static SKDBool bto_build_addressed(BTOBuild* build, const BTOASTNode* target) {
 		}
 		SKDIROperand input = SKD_IR_NONE;
 		if (bto_build_find_input(build, target, &input)) {
-			return bto_build_is_buffer(build, input);
+			return bto_build_is_memory(build, input);
 		}
 		if (target->kind == BTO_AST_INDEX && bto_build_dynamic(bto_ast_child(target, 1))) {
 			dynamic = true;
@@ -691,7 +691,7 @@ static SKDIROperand bto_build_member(BTOBuild* build, BTOASTNode* node) {
 	} else if (bto_build_find_input(build, node, &aggregate)) {
 		// Buffer fields are references. Other fields are plain values.
 		const SKDIROperand value = bto_build_input(build, aggregate);
-		return bto_build_is_buffer(build, aggregate) ? bto_build_load(build, value) : value;
+		return bto_build_is_memory(build, aggregate) ? bto_build_load(build, value) : value;
 	}
 	aggregate = bto_build_read(build, base);
 	if (field && type->kind != SKD_TYPE_KIND_STRUCT) {
@@ -789,7 +789,7 @@ static SKDIROperand bto_build_place(BTOBuild* build, BTOASTNode* node) {
 			const SKDType ref = skd_type_compose(SKD_TYPE_KIND_REFERENCE, parts, 2);
 			skd_type_intern(&build->builder.module->types, build->ctx, ref, &reference);
 			return bto_build_keyed(build, SKD_IR_ACCESS, reference, node, operands, 1);
-		} else if (bto_build_is_buffer(build, pointer)) {
+		} else if (bto_build_is_memory(build, pointer)) {
 			return bto_build_input(build, pointer);
 		}
 	}

@@ -245,6 +245,7 @@ enum SKDIRSet {
 	SKD_IR_SET_BUFFERS,
 	SKD_IR_SET_TEXTURES,
 	SKD_IR_SET_SAMPLERS,
+	SKD_IR_SET_IMMEDIATES,
 	SKD_IR_SET_NONE
 };
 typedef enum SKDIRSet SKDIRSet;
@@ -471,6 +472,14 @@ struct SKDIRBindCounts {
 	SKDUint64 constants;
 	SKDUint64 textures;
 	SKDUint64 samplers;
+	SKDUint64 immediates;
+};
+
+typedef struct SKDIRImmediate SKDIRImmediate;
+
+struct SKDIRImmediate {
+	SKDUint64      offset;
+	const SKDType* type;
 };
 
 struct SKDIRCallee {
@@ -760,11 +769,19 @@ SKD_INLINE SKDIRInst* skd_ir_value_def(const SKDIRFunction* fn, SKDIRValue value
 		: SKD_NULLPTR;
 }
 
+// Where each kind is numbered apart, as registers in Direct3D 12 and bindings in OpenGL.
+SKD_INLINE SKDUint64 skd_ir_bind_register(SKDIRBindCounts counts, SKDIRBinding binding) {
+	const SKDBool constant = binding.kind == SKD_IR_BIND_CONSTANT || binding.kind == SKD_IR_BIND_HEAP;
+	return binding.number + (constant ? counts.immediates : 0);
+}
+
+// Where buffers are numbered together, and textures with images, as in Vulkan and Metal.
 SKD_INLINE SKDUint64 skd_ir_bind_slot(SKDIRBindCounts counts, SKDIRBinding binding) {
-	const SKDUint64 offset = binding.kind == SKD_IR_BIND_STORAGE
-		? counts.constants
-		: (binding.kind == SKD_IR_BIND_IMAGE ? counts.textures : 0);
-	return binding.number + offset;
+	SKDUint64 offset = binding.kind == SKD_IR_BIND_IMAGE ? counts.textures : 0;
+	if (binding.kind == SKD_IR_BIND_STORAGE) {
+		offset = counts.immediates + counts.constants;
+	}
+	return skd_ir_bind_register(counts, binding) + offset;
 }
 
 SKD_INLINE SKDBool skd_ir_bind_is_handle(SKDIRBind kind) {
@@ -837,6 +854,11 @@ SKD_API SKDBool skd_ir_bind_is_buffer(SKDIRBind kind);
 SKD_API SKDBool skd_ir_bind_takes(SKDIRBind kind, const SKDType* type);
 SKD_API SKDSpace skd_ir_global_space(const SKDIRGlobal* global);
 SKD_API SKDIRBindCounts skd_ir_bind_counts(const SKDIRModule* module);
+SKD_API SKDLength skd_ir_merge_immediates(SKDContext* ctx, void* items, SKDLength count,
+                                          SKDLength stride, SKDLength* kept);
+SKD_API SKDBool skd_ir_immediates(const SKDIRModule* module, SKDContext* ctx,
+                                  SKDVec(SKDIRImmediate)* members);
+SKD_API SKDLength skd_ir_immediate_member(const SKDVec(SKDIRImmediate) members, SKDUint64 offset);
 SKD_API void skd_ir_reach(const SKDIRModule* module, const SKDIRFunction* fn, SKDUint8* marks,
                           SKDUint32* stack);
 SKD_API void skd_ir_handles(const SKDIRModule* module, const SKDIRFunction* fn, SKDUint8* kinds);

@@ -1697,7 +1697,9 @@ static SKDBool skd_ir_verify_bound(const SKDIRGlobal* global) {
 		return skd_type_heap(type) != 0 && type->leaves < 0xffffffffu;
 	}
 	const SKDType* const leaf = skd_type_unarray(type);
-	return skd_ir_bind_is_buffer(kind) && !skd_type_is_handle(type)
+	const SKDBool data = skd_ir_bind_is_buffer(kind)
+	                  || (kind == SKD_IR_BIND_IMMEDIATE && binding.number % type->align == 0);
+	return data && !skd_type_is_handle(type)
 	    && type->kind != SKD_TYPE_KIND_REFERENCE
 	    && (kind == SKD_IR_BIND_STORAGE || !skd_type_unsized(type))
 	    && (leaf->kind != SKD_TYPE_KIND_STRUCT || skd_type_layout(leaf) != SKD_LAYOUT_NONE);
@@ -1747,6 +1749,13 @@ static void skd_ir_verify_module(SKDIRVerifier* verifier) {
 			skd_ir_verify_report(verifier, "its data", "doesn't fit its type and storage");
 		}
 	}
+	SKDVec(SKDIRImmediate) immediates = skd_acquire_scratch_vec(verifier->ctx, SKDIRImmediate, 8);
+	if (!skd_ir_immediates(module, verifier->ctx, &immediates)) {
+		verifier->owner = SKD_STRING("immediates");
+		skd_ir_verify_report(verifier, "an immediate",
+			"overlaps another or has a different type from another at its offset");
+	}
+	skd_release_scratch_vec(verifier->ctx, immediates);
 	// All signatures are checked before any body. Calls are checked against the type of the callee.
 	for skd_slice_each(SKDIRFunction* const, elem, module->functions) {
 		skd_ir_verify_signature(verifier, *elem);

@@ -66,6 +66,7 @@ enum SKDSPIRVClass {
 	SKD_SPV_OUTPUT           = 3,
 	SKD_SPV_WORKGROUP        = 4,
 	SKD_SPV_PRIVATE          = 6,
+	SKD_SPV_PUSH_CONSTANT    = 9,
 	SKD_SPV_FUNCTION         = 7,
 	SKD_SPV_IMAGE            = 11,
 	SKD_SPV_STORAGE_BUFFER   = 12
@@ -241,6 +242,7 @@ struct SKDSPIRV {
 	SKDGenerator                      base;
 	const SKDSPIRVEnvironment*        environment;
 	SKDIRBindCounts                   counts;
+	SKDUint32                         immediate_block;
 	SKDUint32                         version;                           // as 100 to 160
 	SKDUint32                         bound;
 	SKDUint32                         imports[SKD_GEN_EXT_COUNT];        // extended instruction sets, once made
@@ -285,6 +287,7 @@ struct SKDSPIRV {
 	SKDVec(SKDUint8)                  access;                            // per global, 1 when read and 2 when written, backed by a scratch arena of the context
 	SKDVec(SKDUint8)                  samples;
 	SKDVec(SKDUint8)                  formats;
+	SKDVec(SKDIRImmediate)            immediates;
 };
 
 static const SKDUint32 SKD_SPIRV_SCOPES[] = {
@@ -597,6 +600,8 @@ static void skd_spirv_require_bit_storage(SKDSPIRV* spirv, const SKDType* type, 
 	SKDGenExtension extension = SKD_GEN_EXT_STORAGE16;
 	if (space == SKD_SPV_UNIFORM) {
 		extension = wide ? SKD_GEN_EXT_UNIFORM16 : SKD_GEN_EXT_UNIFORM8;
+	} else if (space == SKD_SPV_PUSH_CONSTANT) {
+		extension = wide ? SKD_GEN_EXT_PUSH_CONSTANT16 : SKD_GEN_EXT_PUSH_CONSTANT8;
 	} else if (!wide) {
 		extension = SKD_GEN_EXT_STORAGE8;
 	} else if (interface) {
@@ -2643,7 +2648,9 @@ static void skd_spirv_vertex_block(SKDSPIRV* spirv, const SKDType* result) {
 static void skd_spirv_bind(SKDSPIRV* spirv, SKDUint32 index, SKDUint32 space, SKDUint32 type) {
 	const SKDIRBinding binding = skd_slice_load(spirv->base.module->globals, index)->binding;
 	const SKDBool vulkan = spirv->environment->vulkan;
-	const SKDUint64 slot = vulkan ? skd_ir_bind_slot(spirv->counts, binding) : binding.number;
+	const SKDUint64 slot = vulkan
+		? skd_ir_bind_slot(spirv->counts, binding)
+		: skd_ir_bind_register(spirv->counts, binding);
 	const SKDUint32 set = skd_ir_bind_row((SKDIRBind)binding.kind)->set;
 	const SKDUint32 variable = skd_spirv_variable(spirv, space, type, 0);
 	if (slot > 0xffffffffu) {
@@ -2664,16 +2671,15 @@ static void skd_spirv_bind(SKDSPIRV* spirv, SKDUint32 index, SKDUint32 space, SK
 // Before that, and in OpenGL, they are Uniform blocks decorated BufferBlock. Storage buffers with
 // 8-bit integers use the StorageBuffer class in every version since SPV_KHR_8bit_storage is only
 // defined for it. Below 1.3 the class comes from SPV_KHR_storage_buffer_storage_class.
-static void skd_spirv_check_layout(SKDSPIRV* spirv, const SKDIRGlobal* global) {
+static void skd_spirv_check_layout(SKDSPIRV* spirv, SKDIRBind bind, const SKDType* type) {
 	const SKDGenOptions* const options = spirv->base.options;
-	const SKDType* const type = global->symbol.type;
 	const SKDLayoutRule rule = skd_gen_buffer_layout(type);
-	const SKDBool constant = global->binding.kind == SKD_IR_BIND_CONSTANT;
-	const SKDString kind = constant ? SKD_STRING("constant") : SKD_STRING("storage");
+	const SKDBool constant = bind == SKD_IR_BIND_CONSTANT;
+	const SKDString kind = skd_ir_bind_row(bind)->name;
 	const SKDBool scalar = spirv->environment->scalar || options->vk_scalar_block_layout;
 	const SKDBool standard = scalar || options->vk_uniform_buffer_standard_layout;
 	if (!spirv->environment->vulkan) {
-		skd_gen_check_gl_buffer(&spirv->base, global);
+		skd_gen_check_gl_buffer(&spirv->base, bind, type);
 	} else if (rule == SKD_LAYOUT_SCALAR && !scalar) {
 		skd_spirv_fail(spirv, "Vulkan has no scalar {} buffer for '{}' without scalarBlockLayout",
 			kind, type);
@@ -2685,7 +2691,7 @@ static void skd_spirv_check_layout(SKDSPIRV* spirv, const SKDIRGlobal* global) {
 
 static void skd_spirv_buffer(SKDSPIRV* spirv, SKDUint32 index, SKDIRValue value) {
 	const SKDIRGlobal* const global = skd_slice_load(spirv->base.module->globals, index);
-	skd_spirv_check_layout(spirv, global);
+	skd_spirv_check_layout(spirv, (SKDIRBind)global->binding.kind, global->symbol.type);
 	const SKDBool storage = global->binding.kind == SKD_IR_BIND_STORAGE;
 	const SKDSPIRVLayout layout = SKD_SPV_EXPLICIT;
 	const SKDType* const target = global->symbol.type;
@@ -2717,6 +2723,47 @@ static void skd_spirv_buffer(SKDSPIRV* spirv, SKDUint32 index, SKDIRValue value)
 	}
 }
 
+static void skd_spirv_immediate(SKDSPIRV* spirv, SKDUint32 index, SKDIRValue value) {
+	SKDContext* const ctx = spirv->base.ctx;
+	const SKDIRGlobal* const global = skd_slice_load(spirv->base.module->globals, index);
+	const SKDBool vulkan = spirv->environment->vulkan;
+	const SKDUint32 space = vulkan ? SKD_SPV_PUSH_CONSTANT : SKD_SPV_UNIFORM;
+	const SKDSPIRVLayout layout = SKD_SPV_EXPLICIT;
+	const SKDLength count = skd_vec_length(spirv->immediates);
+	const SKDBool chain = spirv->values[value].chain;
+	if (!spirv->immediate_block) {
+		SKDVec(SKDUint32) words = skd_acquire_scratch_vec(ctx, SKDUint32, count + 1);
+		const SKDUint32 block = skd_spirv_id(spirv);
+		skd_vec_push(ctx, words, block);
+		for skd_vec_each(const SKDIRImmediate, member, spirv->immediates) {
+			skd_vec_push(ctx, words, skd_spirv_type(spirv, member->type, layout));
+		}
+		skd_spirv_emit(spirv, SKD_SPIRV_GLOBALS, SKD_SPV_OP_TYPE_STRUCT, words, count + 1);
+		skd_release_scratch_vec(ctx, words);
+		skd_spirv_decorate(spirv, block, SKD_SPV_BLOCK, 0, 0);
+		for skd_vec_enumerate(i, spirv->immediates) {
+			const SKDIRImmediate member = spirv->immediates[i];
+			const SKDUint32 offset = (SKDUint32)member.offset;
+			skd_spirv_check_layout(spirv, SKD_IR_BIND_IMMEDIATE, member.type);
+			skd_spirv_member_decorate(spirv, block, (SKDUint32)i, SKD_SPV_OFFSET, offset, 1);
+			skd_spirv_decorate_matrix(spirv, block, (SKDUint32)i, member.type);
+			skd_spirv_require_bit_storage(spirv, member.type, space, layout);
+		}
+		spirv->immediate_block = skd_spirv_variable(spirv, space, block, 0);
+		if (!vulkan) {
+			skd_spirv_decorate(spirv, spirv->immediate_block, SKD_SPV_BINDING, 0, 1);
+		}
+		skd_vec_push(ctx, spirv->globals, spirv->immediate_block);
+	}
+	const SKDLength at = skd_ir_immediate_member(spirv->immediates, global->binding.number);
+	const SKDSPIRVIndex member = { 1, (SKDUint32)at, 0 };
+	skd_spirv_record_base(spirv, value, spirv->immediate_block, space, layout)->count = 1;
+	skd_vec_push(ctx, spirv->indexes, member);
+	if (chain) {
+		skd_spirv_chain(spirv, value);
+	}
+}
+
 // Images and samplers are bound like buffers but as UniformConstant variables.
 static void skd_spirv_bound(SKDSPIRV* spirv, SKDUint32 index, SKDIRValue value) {
 	const SKDIRGlobal* const global = skd_slice_load(spirv->base.module->globals, index);
@@ -2740,6 +2787,9 @@ static void skd_spirv_bound(SKDSPIRV* spirv, SKDUint32 index, SKDIRValue value) 
 		return;
 	} else if (binding.kind == SKD_IR_BIND_HEAP) {
 		skd_spirv_fail(spirv, "OpenGL has no heap for '{}'", global->symbol.type);
+	} else if (binding.kind == SKD_IR_BIND_IMMEDIATE) {
+		skd_spirv_immediate(spirv, index, value);
+		return;
 	} else if (skd_ir_bind_is_buffer((SKDIRBind)binding.kind)) {
 		skd_spirv_buffer(spirv, index, value);
 		return;
@@ -2887,6 +2937,10 @@ static void skd_spirv_resolve_environment(SKDSPIRV* spirv) {
 	const SKDUint32 version = options->version;
 	spirv->version = version != 0 ? version : spirv->environment->version;
 	spirv->counts = skd_ir_bind_counts(spirv->base.module);
+	if (spirv->environment->vulkan) {
+		spirv->counts.immediates = 0;
+	}
+	skd_ir_immediates(spirv->base.module, spirv->base.ctx, &spirv->immediates);
 	skd_gen_walk(&spirv->base, spirv->samples, SKD_NULLPTR, skd_spirv_scan, spirv);
 	if (!spirv->environment->vulkan) {
 		skd_gen_check_gl_texels(&spirv->base, spirv->samples, SKD_STATUS_INVALID);
@@ -2964,7 +3018,7 @@ static void skd_spirv_write(SKDSPIRV* spirv, SKDStream* stream) {
 	V(o, globals, SKDUint32, 16) V(o, selections, SKDSPIRVSelection, 16) \
 	V(o, loops, SKDSPIRVLoop, 8) V(o, labels, SKDUint32, 32) V(o, variable_of, SKDUint32, 16) \
 	V(o, blocks, SKDUint32, 16) V(o, access, SKDUint8, 16) V(o, samples, SKDUint8, 16) \
-	V(o, formats, SKDUint8, 16)
+	V(o, formats, SKDUint8, 16) V(o, immediates, SKDIRImmediate, 8)
 
 static void skd_spirv_find_demotes(SKDSPIRV* spirv) {
 	SKDContext* const ctx = spirv->base.ctx;

@@ -302,7 +302,7 @@ void skd_gen_check(SKDGenerator* generator, const SKDIRFunction* fn);
 void skd_gen_check_scope(const SKDGenerator* generator, SKDUint32 scope, SKDStatus status);
 SKDLayoutRule skd_gen_buffer_layout(const SKDType* contents);
 SKDString skd_gen_layout_name(SKDLayoutRule rule);
-SKDLayoutRule skd_gen_check_gl_buffer(SKDGenerator* generator, const SKDIRGlobal* global);
+SKDLayoutRule skd_gen_check_gl_buffer(SKDGenerator* generator, SKDIRBind bind, const SKDType* type);
 void skd_gen_check_gl_texels(SKDGenerator* generator, const SKDUint8* samples, SKDStatus status);
 void skd_gen_walk(SKDGenerator* generator, SKDUint8* samples, SKDGenEnter enter, SKDGenVisit visit,
                   void* udata);

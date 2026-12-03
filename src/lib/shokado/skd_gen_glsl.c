@@ -62,7 +62,9 @@ struct SKDGLSL {
 	SKDMap(SKDString, SKDUint64) words;      // the lists each word is in, backed by a scratch arena of the context
 	SKDUint64                    affixes[2]; // the lengths of the prefix words and of the suffix words
 	SKDBool                      int64;
+	SKDBool                      immediates;
 	SKDUint64                    extensions;
+	SKDIRBindCounts              counts;
 	SKDVec(SKDUint8)             uses;       // per global, 1 read, 2 written, 4 declared, 8 atomic, 32 queried, backed by a scratch arena of the context
 	SKDVec(SKDUint8)             samples;
 	SKDBufferStream              buffers[4]; // backed by a scratch arena of the context
@@ -106,7 +108,8 @@ static const SKDString SKD_GLSL_BUILTIN_FUNCTIONS = SKD_STRING_INIT(
 	"unpackFloat#* unpackInt#* unpackUint#*");
 
 static const SKDString SKD_GLSL_GENERATED = SKD_STRING_INIT(
-	"r# r#_* in_# out_# storage_# constant_# image_# sampled_# Storage_# Constant_#");
+	"r# r#_* in_# out_# storage_# constant_# image_# sampled_# immediate_# Storage_# Constant_# "
+	"Immediates");
 
 static const SKDString SKD_GLSL_SWIZZLE = SKD_STRING_INIT("xyzw");
 
@@ -1880,7 +1883,7 @@ static void skd_glsl_declare_buffer(SKDGLSL* glsl, const SKDIRGlobal* global) {
 	const SKDType* const type = global->symbol.type;
 	const SKDUint32 number = global->binding.number;
 	const SKDIRBind bind = (SKDIRBind)global->binding.kind;
-	const SKDLayoutRule rule = skd_gen_check_gl_buffer(&glsl->base, global);
+	const SKDLayoutRule rule = skd_gen_check_gl_buffer(&glsl->base, bind, type);
 	const SKDString layout = skd_gen_layout_name(rule);
 	const SKDString block = skd_ir_bind_row(bind)->name;
 	SKDString kind = SKD_STRING("uniform");
@@ -1889,7 +1892,8 @@ static void skd_glsl_declare_buffer(SKDGLSL* glsl, const SKDIRGlobal* global) {
 		kind = SKD_STRING("buffer");
 		title = SKD_STRING("Storage");
 	}
-	skd_fmt(globals, "layout({}, binding = {}) {} {}_{} {{\n\t", layout, number, kind, title, number);
+	const SKDUint64 slot = skd_ir_bind_register(glsl->counts, global->binding);
+	skd_fmt(globals, "layout({}, binding = {}) {} {}_{} {{\n\t", layout, slot, kind, title, number);
 	if (skd_type_unsized(type)) {
 		skd_glsl_type(glsl, globals, skd_type_elem(type));
 		skd_fmt(globals, " data[];\n}} {}_{};\n", block, number);
@@ -1897,6 +1901,27 @@ static void skd_glsl_declare_buffer(SKDGLSL* glsl, const SKDIRGlobal* global) {
 		skd_glsl_type(glsl, globals, type);
 		skd_fmt(globals, " data;\n}} {}_{};\n", block, number);
 	}
+}
+
+static void skd_glsl_declare_immediates(SKDGLSL* glsl) {
+	SKDContext* const ctx = glsl->base.ctx;
+	SKDStream* const globals = glsl->globals;
+	SKDVec(SKDIRImmediate) members = skd_acquire_scratch_vec(ctx, SKDIRImmediate, 8);
+	glsl->immediates = true;
+	if (glsl->base.options->es) {
+		skd_glsl_fail(glsl, "GLSL ES has no offsets in uniform blocks for immediates");
+	}
+	skd_ir_immediates(glsl->base.module, ctx, &members);
+	skd_stream_print(globals, SKD_STRING("layout(std140, binding = 0) uniform Immediates {\n"));
+	for skd_vec_each(const SKDIRImmediate, member, members) {
+		skd_gen_check_gl_buffer(&glsl->base, SKD_IR_BIND_IMMEDIATE, member->type);
+		skd_glsl_name_type(glsl, member->type);
+		skd_fmt(globals, "\tlayout(offset = {}) ", member->offset);
+		skd_glsl_type(glsl, globals, member->type);
+		skd_fmt(globals, " immediate_{};\n", member->offset);
+	}
+	skd_stream_print(globals, SKD_STRING("};\n"));
+	skd_release_scratch_vec(ctx, members);
 }
 
 static void skd_glsl_name_inst(void* udata, SKDIRInst* inst) {
@@ -1916,6 +1941,11 @@ static void skd_glsl_name_inst(void* udata, SKDIRInst* inst) {
 	SKDStream* const globals = glsl->globals;
 	if (global->storage == SKD_IR_STORAGE_BOUND && binding.kind == SKD_IR_BIND_HEAP) {
 		skd_glsl_fail(glsl, "OpenGL has no heap for '{}'", type);
+	} else if (global->storage == SKD_IR_STORAGE_BOUND && binding.kind == SKD_IR_BIND_IMMEDIATE) {
+		if (!glsl->immediates) {
+			skd_glsl_declare_immediates(glsl);
+		}
+		return;
 	} else if (global->storage == SKD_IR_STORAGE_BOUND) {
 		if (skd_ir_bind_is_buffer((SKDIRBind)binding.kind) && !(glsl->uses[global_id] & 4)) {
 			skd_glsl_declare_buffer(glsl, global);
@@ -1956,6 +1986,7 @@ static void skd_glsl_init(SKDGLSL* glsl) {
 	skd_glsl_add_words(glsl, SKD_GLSL_BUILTIN_FUNCTIONS, 2);
 	skd_glsl_add_words(glsl, SKD_GLSL_GENERATED, 4);
 	const SKDLength n_globals = skd_slice_length(base->module->globals);
+	glsl->counts = skd_ir_bind_counts(base->module);
 	skd_vec_resize(ctx, glsl->uses, n_globals);
 	skd_vec_resize(ctx, glsl->samples, n_globals);
 	skd_vec_resize(ctx, glsl->fn_names, skd_slice_length(base->module->functions));

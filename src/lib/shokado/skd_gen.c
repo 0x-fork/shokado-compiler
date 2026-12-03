@@ -323,17 +323,15 @@ SKDString skd_gen_layout_name(SKDLayoutRule rule) {
 	return SKD_GEN_LAYOUTS[rule];
 }
 
-SKDLayoutRule skd_gen_check_gl_buffer(SKDGenerator* generator, const SKDIRGlobal* global) {
+SKDLayoutRule skd_gen_check_gl_buffer(SKDGenerator* generator, SKDIRBind bind, const SKDType* type)
+{
 	SKDContext* const ctx = generator->ctx;
-	const SKDType* const type = global->symbol.type;
 	const SKDLayoutRule rule = skd_gen_buffer_layout(type);
 	const SKDString layout = SKD_GEN_LAYOUTS[rule];
-	SKDString kind = SKD_STRING("storage");
-	SKDBool supported = rule != SKD_LAYOUT_SCALAR;
-	if (global->binding.kind == SKD_IR_BIND_CONSTANT) {
-		kind = SKD_STRING("constant");
-		supported = rule == SKD_LAYOUT_STD140;
-	}
+	const SKDString kind = skd_ir_bind_row(bind)->name;
+	const SKDBool supported = bind == SKD_IR_BIND_STORAGE
+		? rule != SKD_LAYOUT_SCALAR
+		: rule == SKD_LAYOUT_STD140;
 	if (!supported) {
 		skd_fail(ctx, SKD_STATUS_GEN, "OpenGL has no {} {} buffer for '{}'", layout, kind, type);
 	}

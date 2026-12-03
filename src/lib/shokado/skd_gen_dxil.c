@@ -208,6 +208,8 @@ struct SKDDXIL {
 	SKDVec(SKDDXILResource) resources;
 	SKDVec(SKDUint32)       resource_of;
 	SKDVec(SKDUint32)       sampler_of;
+	SKDIRBindCounts         counts;
+	SKDUint32               immediates;
 	SKDVec(SKDDXILValue)    values;
 	SKDBitset               nonuniform;
 	SKDDXILDeps             outputs_deps;
@@ -482,25 +484,25 @@ static SKDUint64 skd_dxil_heap_handle(SKDDXIL* dxil, const SKDIRInst* inst, SKDB
 	return skd_dxil_annotate(dxil, handle, view);
 }
 
-static SKDUint64 skd_dxil_binding_handle(SKDDXIL* dxil, SKDUint32* ids, SKDUint32 global,
-                                         const SKDDXILResource* view, SKDUint8 space)
+static SKDUint32 skd_dxil_register(SKDDXIL* dxil, SKDUint32 number, const SKDDXILResource* view,
+                                   SKDUint8 space)
 {
+	SKDDXILResource resource = *view;
+	resource.number = number;
+	resource.space = space;
+	resource.type = skd_llvmbc_pointer(dxil->llvm, view->type, 0);
+	resource.id = dxil->ids[resource.resource_class]++;
+	skd_vec_push(dxil->base.ctx, dxil->resources, resource);
+	return (SKDUint32)skd_vec_length(dxil->resources);
+}
+
+static SKDUint64 skd_dxil_handle(SKDDXIL* dxil, SKDUint32 id) {
 	SKDLLVMBCGen* const gen = dxil->llvm;
-	SKDUint32* const id = &ids[global];
 	const SKDString none = SKD_STRING("");
 	const SKDUint32 i32 = skd_llvmbc_int(gen, 32);
 	const SKDUint32 fields[4] = { i32, i32, i32, skd_llvmbc_int(gen, 8) };
 	const SKDDXILOp op = SKD_DXIL_OP_CREATE_HANDLE_FROM_BINDING;
-	if (!*id) {
-		SKDDXILResource resource = *view;
-		resource.number = skd_slice_load(dxil->base.module->globals, global)->binding.number;
-		resource.space = space;
-		resource.type = skd_llvmbc_pointer(gen, view->type, 0);
-		resource.id = dxil->ids[resource.resource_class]++;
-		skd_vec_push(dxil->base.ctx, dxil->resources, resource);
-		*id = (SKDUint32)skd_vec_length(dxil->resources);
-	}
-	const SKDDXILResource* const resource = &dxil->resources[*id - 1];
+	const SKDDXILResource* const resource = &dxil->resources[id - 1];
 	const SKDUint32 bind = skd_dxil_named(dxil, "dx.types.ResBind", none, fields, 4);
 	const SKDUint64 number = skd_dxil_i32(dxil, resource->number);
 	const SKDUint64 space_id = skd_dxil_i32(dxil, resource->space);
@@ -512,7 +514,18 @@ static SKDUint64 skd_dxil_binding_handle(SKDDXIL* dxil, SKDUint32* ids, SKDUint3
 	const SKDUint64 args[3] = { binding, number, non_uniform };
 	const SKDLLVMBCValues values = { args, 3 };
 	const SKDUint64 handle = skd_dxil_call(dxil, op, none, dxil->handle_type, values);
-	return skd_dxil_annotate(dxil, handle, view);
+	return skd_dxil_annotate(dxil, handle, resource);
+}
+
+static SKDUint64 skd_dxil_binding_handle(SKDDXIL* dxil, SKDUint32* ids, SKDUint32 global,
+                                         const SKDDXILResource* view, SKDUint8 space)
+{
+	const SKDIRBinding binding = skd_slice_load(dxil->base.module->globals, global)->binding;
+	if (!ids[global]) {
+		const SKDUint32 number = (SKDUint32)skd_ir_bind_register(dxil->counts, binding);
+		ids[global] = skd_dxil_register(dxil, number, view, space);
+	}
+	return skd_dxil_handle(dxil, ids[global]);
 }
 
 static SKDBool skd_dxil_has_layout(const SKDType* type) {
@@ -564,15 +577,29 @@ static SKDBool skd_dxil_in_rows(SKDContext* ctx, SKDTable* seen, const SKDType* 
 	return true;
 }
 
-static SKDBool skd_dxil_fits_rows(SKDDXIL* dxil, const SKDType* type) {
+static SKDBool skd_dxil_fits_rows(SKDDXIL* dxil, const SKDType* type, SKDUint64 at) {
 	SKDContext* const ctx = dxil->base.ctx;
 	if (skd_gen_buffer_layout(type) != SKD_LAYOUT_SCALAR) {
 		return true;
 	}
 	SKDTable seen = skd_acquire_scratch_table(ctx);
-	const SKDBool fits = skd_dxil_in_rows(ctx, &seen, type, 0);
+	const SKDBool fits = skd_dxil_in_rows(ctx, &seen, type, at);
 	skd_release_scratch_table(ctx, &seen);
 	return fits;
+}
+
+static SKDDXILResource skd_dxil_constants(SKDDXIL* dxil, SKDString name, SKDUint32 body,
+                                          SKDUint64 size)
+{
+	SKDDXILResource view;
+	skd_memory_fill(&view, 0, sizeof view);
+	view.resource_class = SKD_DXIL_CBV;
+	view.kind = 13;
+	view.size = (SKDUint32)size;
+	view.basic = 13;
+	view.extra = view.size;
+	view.type = skd_llvmbc_named_struct(dxil->llvm, name, &body, 1);
+	return view;
 }
 
 static SKDUint64 skd_dxil_resource(SKDDXIL* dxil, SKDUint32 index) {
@@ -584,28 +611,23 @@ static SKDUint64 skd_dxil_resource(SKDDXIL* dxil, SKDUint32 index) {
 	SKDDXILResource view;
 	if (!skd_dxil_has_layout(type)) {
 		return skd_dxil_fail(dxil, "the DXIL target cannot lay out '{}' in a buffer yet", target);
-	} else if (constant && !skd_dxil_fits_rows(dxil, target)) {
+	} else if (constant && !skd_dxil_fits_rows(dxil, target, 0)) {
 		return skd_dxil_fail(dxil,
 			"DXIL has no constant buffer for '{}' with a field across a 16-byte row", target);
 	}
-	skd_memory_fill(&view, 0, sizeof view);
 	if (constant) {
 		const SKDUint32 body = skd_llvmbc_lower(gen, target);
 		const SKDString name = skd_llvmbc_format(gen, "Constants{}", global->binding.number);
-		view.resource_class = SKD_DXIL_CBV;
-		view.kind = 13;
-		view.size = (SKDUint32)target->size;
-		view.basic = 13;
-		view.type = skd_llvmbc_named_struct(gen, name, &body, 1);
+		view = skd_dxil_constants(dxil, name, body, target->size);
 	} else {
 		const SKDUint32 i32 = skd_llvmbc_int(gen, 32);
+		skd_memory_fill(&view, 0, sizeof view);
 		view.resource_class = SKD_DXIL_UAV;
 		view.kind = 11;
 		view.basic = 11 | 1 << 12;
 		view.type = skd_dxil_named(dxil, "struct.RWByteAddressBuffer", SKD_STRING(""), &i32, 1);
 		dxil->flags |= SKD_DXIL_RAW_BUFFERS | SKD_DXIL_RES_MAY_NOT_ALIAS;
 	}
-	view.extra = view.size;
 	return skd_dxil_binding_handle(dxil, dxil->resource_of, index, &view, 0);
 }
 
@@ -873,12 +895,39 @@ static SKDUint64 skd_dxil_heap_base(SKDDXIL* dxil, SKDIRValue value, SKDUint32 i
 	return skd_dxil_cbuffer_load(dxil, handle, 0, 0, 0, SKD_TYPE_U32.as.scalar, 1);
 }
 
+static SKDUint64 skd_dxil_immediate(SKDDXIL* dxil, SKDUint32 global) {
+	SKDContext* const ctx = dxil->base.ctx;
+	SKDLLVMBCGen* const gen = dxil->llvm;
+	if (!dxil->immediates) {
+		SKDVec(SKDIRImmediate) members = skd_acquire_scratch_vec(ctx, SKDIRImmediate, 8);
+		skd_ir_immediates(dxil->base.module, ctx, &members);
+		for skd_vec_each(const SKDIRImmediate, member, members) {
+			if (!skd_dxil_has_layout(member->type)) {
+				skd_dxil_fail(dxil, "the DXIL target cannot lay out '{}' in a buffer yet", member->type);
+			} else if (!skd_dxil_fits_rows(dxil, member->type, member->offset)) {
+				skd_dxil_fail(dxil, "DXIL has no root constants for '{}' across a 16-byte row",
+					member->type);
+			}
+		}
+		const SKDIRImmediate last = skd_vec_last(members);
+		const SKDUint64 size = last.offset + last.type->size;
+		const SKDUint32 body = skd_llvmbc_array(gen, (size + 3) / 4, skd_llvmbc_int(gen, 32));
+		const SKDDXILResource view = skd_dxil_constants(dxil, SKD_STRING("Immediates"), body, size);
+		skd_release_scratch_vec(ctx, members);
+		dxil->immediates = skd_dxil_register(dxil, 0, &view, 0);
+	}
+	dxil->resource_of[global] = dxil->immediates;
+	return skd_dxil_handle(dxil, dxil->immediates);
+}
+
 static SKDUint64 skd_dxil_bind(void* udata, SKDUint32 global, const SKDType* type, SKDIRValue value)
 {
 	SKDDXIL* const dxil = (SKDDXIL*)udata;
 	const SKDIRBinding binding = skd_slice_load(dxil->base.module->globals, global)->binding;
 	if (binding.kind == SKD_IR_BIND_HEAP) {
 		return skd_dxil_heap_base(dxil, value, global);
+	} else if (binding.kind == SKD_IR_BIND_IMMEDIATE) {
+		return skd_dxil_immediate(dxil, global);
 	} else if (!skd_ir_bind_is_buffer((SKDIRBind)binding.kind)) {
 		if (type->kind == SKD_TYPE_KIND_SAMPLER) {
 			dxil->values[value].sampler = global + 1;
@@ -2314,6 +2363,7 @@ static void skd_dxil_execute(void* udata) {
 	dxil->nonuniform = skd_acquire_scratch_bitset(ctx, 0);
 	skd_vec_resize(ctx, dxil->resource_of, n_globals);
 	skd_vec_resize(ctx, dxil->sampler_of, n_globals);
+	dxil->counts = skd_ir_bind_counts(dxil->base.module);
 	dxil->env = SKD_DXIL_ENVS;
 	if (!skd_dxil_find_env(dxil->base.options, &dxil->env)) {
 		skd_dxil_fail(dxil, "there is no DXIL environment by that name");

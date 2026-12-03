@@ -447,7 +447,7 @@ TEST_ENTRIES = entries('''
 	sampling:paint.frag sampling:level.comp sampling:stored.frag lower-queries:forms.comp
 	context-samples:shade.frag context-samples:fade.frag builtin-outputs:layered.vert
 	builtin-outputs:deeper.frag builtin-outputs:shallower.frag interpolate-sampling:project.vert
-	interpolate-sampling:shade.frag
+	interpolate-sampling:shade.frag immediates:project.vert immediates:shade.frag immediates:fill.comp
 ''')
 ES_ENTRIES = entries('''
 	test:project.vert test:tint.frag test:shade.frag glsl-names:shade.frag glsl-index:main.comp
@@ -478,6 +478,7 @@ AIR_ENTRIES = entries('''
 	spirv-bindless:join spirv-bindless:bound spirv-bindless:stamp sampling:stored
 	context-samples:shade context-samples:fade builtin-outputs:layered builtin-outputs:deeper
 	builtin-outputs:shallower interpolate-sampling:project interpolate-sampling:shade
+	immediates:project immediates:shade immediates:fill
 ''')
 # Entry points using 8-bit buffers, tuples, struct values, references to structs, or math with no
 # translation to DXIL yet.
@@ -1290,6 +1291,42 @@ def interpolate_sampling():
 		air = expect(run(['llvm-dis', '-o', '-', work('sampling') / 'shade.bc']))
 		air.has(r'"user\(locn5\)", !"air.sample", !"air.no_perspective"')
 		air.has(r'"user\(locn6\)", !"air.flat", !"air.arg_type_name"')
+
+
+# Immediates are one block for the module. Vulkan has them as push constants and leaves the
+# constant buffers where they are. Elsewhere the block is constant buffer 0 and the others follow it.
+@test
+def immediate_block():
+	sbc = compile('immediates', name='immediates')
+	if found('spirv-dis'):
+		skd_llc('--target=spirv', '--entry=shade', sbc, '-o', work('immediates.spv'))
+		shade = expect(spirv_dis(work('immediates.spv')))
+		shade.has(r'OpVariable %\w+ PushConstant')
+		shade.has(r'OpMemberDecorate %\w+ 3 Offset 96')
+		skd_llc('--target=spirv', '--entry=project', sbc, '-o', work('immediates.spv'))
+		expect(spirv_dis(work('immediates.spv'))).has(r'OpDecorate %\w+ Binding 0')
+		skd_llc('--target=spirv', '--env=opengl4.5', '--entry=project', sbc, '-o',
+			work('immediates.spv'))
+		expect(spirv_dis(work('immediates.spv'))).has(r'OpDecorate %\w+ Binding 1')
+	shade = expect(skd_llc('--target=glsl', '--entry=shade', sbc, '-o', '-'))
+	shade.has(r'^layout\(std140, binding = 0\) uniform Immediates \{')
+	shade.has(r'^\tlayout\(offset = 80\) Light immediate_80;')
+	expect(skd_llc('--target=glsl', '--entry=project', sbc, '-o', '-')).has(
+		r'^layout\(std140, binding = 1\) uniform Constant_0')
+	expect.fails(skd_llc, '--es', '--entry=shade', sbc, '-o', NULL,
+		error=r'GLSL ES has no offsets in uniform blocks for immediates')
+	skd_llc('--target=dxil', '--entry=project', sbc, '-o', work('immediates.dxil'))
+	dumped = dxc_dump(work('immediates.dxil'))
+	if dumped:
+		expect(dumped).has(r'%Immediates\* undef, !"", i32 0, i32 0, i32 1, i32 100,')
+		expect(dumped).has(r'%Constants0\* undef, !"", i32 0, i32 1, i32 1,')
+	if llvm():
+		skd_llc('--target=air', '--entry=project', sbc, '-o', work('immediates.metallib'))
+		metallib('extract', work('immediates.metallib'), work('immediates'))
+		air = expect(run(['llvm-dis', '-o', '-', work('immediates') / 'project.bc']))
+		air.has(r'"air.location_index", i32 0, i32 1, !"air.read", .*!"uchar", !"air.arg_name", '
+			r'!"immediate0"')
+		air.has(r'"air.location_index", i32 1, i32 1, .*!"air.arg_name", !"constant0"')
 
 
 # Buffers use the layout of the struct type. OpenGL has std140 constant buffers and std140 or std430

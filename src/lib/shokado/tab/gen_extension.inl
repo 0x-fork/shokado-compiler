@@ -29,6 +29,8 @@ SKD(UNIFORM16,           "",                                              0, "SP
 SKD(INPUT_OUTPUT16,      "",                                              0, "SPV_KHR_16bit_storage",                4436, 130, "")
 SKD(STORAGE8,            "",                                              0, "SPV_KHR_8bit_storage",                 4448, 150, "")
 SKD(UNIFORM8,            "",                                              0, "SPV_KHR_8bit_storage",                 4449, 150, "")
+SKD(PUSH_CONSTANT16,     "",                                              0, "SPV_KHR_16bit_storage",                4435, 130, "")
+SKD(PUSH_CONSTANT8,      "",                                              0, "SPV_KHR_8bit_storage",                 4450, 150, "")
 SKD(STORAGE_CLASS,       "",                                              0, "SPV_KHR_storage_buffer_storage_class", 1,    130, "")
 SKD(DESCRIPTOR_HEAP,     "",                                              0, "SPV_EXT_descriptor_heap",              5128, 0,   "")
 SKD(UNTYPED_POINTERS,    "",                                              0, "SPV_KHR_untyped_pointers",             4473, 0,   "")

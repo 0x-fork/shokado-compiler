@@ -3033,7 +3033,7 @@ void skd_ir_handles(const SKDIRModule* module, const SKDIRFunction* fn, SKDUint8
 }
 
 SKDIRBindCounts skd_ir_bind_counts(const SKDIRModule* module) {
-	SKDIRBindCounts counts = { 0, 0, 0 };
+	SKDIRBindCounts counts = { 0, 0, 0, 0 };
 	for skd_slice_each(SKDIRGlobal* const, elem, module->globals) {
 		const SKDIRBinding binding = (*elem)->binding;
 		const SKDUint64 next = (SKDUint64)binding.number + 1;
@@ -3045,9 +3045,80 @@ SKDIRBindCounts skd_ir_bind_counts(const SKDIRModule* module) {
 			counts.textures = SKD_MAX(counts.textures, next);
 		} else if (binding.kind == SKD_IR_BIND_SAMPLER) {
 			counts.samplers = SKD_MAX(counts.samplers, next);
+		} else if (binding.kind == SKD_IR_BIND_IMMEDIATE) {
+			counts.immediates = 1;
 		}
 	}
 	return counts;
+}
+
+static SKDSint32 skd_ir_compare_immediates(const void* udata, const void* a, const void* b) {
+	const SKDUint64 left = ((const SKDIRImmediate*)a)->offset;
+	const SKDUint64 right = ((const SKDIRImmediate*)b)->offset;
+	(void)udata;
+	return (left > right) - (left < right);
+}
+
+// Return the first item in conflict with the last one kept, or 'count' when none is.
+SKDLength skd_ir_merge_immediates(SKDContext* ctx, void* items, SKDLength count, SKDLength stride,
+                                  SKDLength* kept)
+{
+	SKDUint8* const bytes = (SKDUint8*)items;
+	SKDArena* const scratch = skd_acquire_scratch(ctx);
+	void* const spare = SKD_ALLOC_ARRAY(ctx, &scratch->allocator, SKDUint8, count * stride, false);
+	skd_sort(items, spare, count, stride, skd_ir_compare_immediates, SKD_NULLPTR);
+	skd_release_scratch(ctx, scratch);
+	*kept = 0;
+	for (SKDLength i = 0; i < count; i++) {
+		const SKDIRImmediate* const member = (const SKDIRImmediate*)(bytes + i * stride);
+		const SKDIRImmediate* const last = *kept != 0
+			? (const SKDIRImmediate*)(bytes + (*kept - 1) * stride)
+			: SKD_NULLPTR;
+		if (last && last->offset == member->offset && last->type == member->type) {
+			continue;
+		} else if (last && last->offset + last->type->size > member->offset) {
+			return i;
+		}
+		if (*kept != i) {
+			skd_memory_copy(bytes + *kept * stride, member, stride);
+		}
+		*kept += 1;
+	}
+	return count;
+}
+
+SKDBool skd_ir_immediates(const SKDIRModule* module, SKDContext* ctx,
+                          SKDVec(SKDIRImmediate)* members)
+{
+	SKDLength kept = 0;
+	skd_vec_clear(*members);
+	for skd_slice_each(SKDIRGlobal* const, elem, module->globals) {
+		const SKDIRGlobal* const global = *elem;
+		if (global->storage == SKD_IR_STORAGE_BOUND
+		 && global->binding.kind == SKD_IR_BIND_IMMEDIATE)
+		{
+			const SKDIRImmediate member = { global->binding.number, global->symbol.type };
+			skd_vec_push(ctx, *members, member);
+		}
+	}
+	const SKDLength count = skd_vec_length(*members);
+	const SKDLength conflict = skd_ir_merge_immediates(ctx, *members, count, sizeof **members, &kept);
+	skd_vec_resize(ctx, *members, kept);
+	return conflict == count;
+}
+
+SKDLength skd_ir_immediate_member(const SKDVec(SKDIRImmediate) members, SKDUint64 offset) {
+	SKDLength low = 0;
+	SKDLength high = skd_vec_length(members);
+	while (high - low > 1) {
+		const SKDLength middle = low + (high - low) / 2;
+		if (members[middle].offset <= offset) {
+			low = middle;
+		} else {
+			high = middle;
+		}
+	}
+	return low;
 }
 
 typedef struct SKDIRReach SKDIRReach;

@@ -23,6 +23,7 @@ BTO(LOCATION,         "location",         BTO_AST_ON_FIELD,                     
 BTO(COLOR,            "color",            BTO_AST_ON_FIELD,                                                      NONE,     1, 2,                 U32,         INDEX)
 BTO(STORAGE,          "storage",          BTO_AST_ON_FIELD,                                                      NONE,     1, 1,                 U32,         NONE)
 BTO(CONSTANT,         "constant",         BTO_AST_ON_FIELD,                                                      NONE,     1, 1,                 U32,         NONE)
+BTO(IMMEDIATE,        "immediate",        BTO_AST_ON_FIELD,                                                      NONE,     1, 1,                 U32,         NONE)
 BTO(IMAGE,            "image",            BTO_AST_ON_FIELD,                                                      NONE,     1, 1,                 U32,         NONE)
 BTO(TEXTURE,          "texture",          BTO_AST_ON_FIELD,                                                      NONE,     1, 1,                 U32,         NONE)
 BTO(SAMPLER,          "sampler",          BTO_AST_ON_FIELD,                                                      NONE,     1, 1,                 U32,         NONE)

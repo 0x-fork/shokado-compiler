@@ -1778,8 +1778,10 @@ static SKDUint64 skd_llvmbc_global(SKDLLVMBCGen* gen, SKDUint32 global, const SK
                                    SKDIRValue value)
 {
 	const SKDUint64 bound = skd_llvmbc_outer(gen, SKD_IR_CONTEXT_COUNT + global, type, value);
-	const SKDIRBind kind = (SKDIRBind)skd_slice_load(gen->base.module->globals, global)->binding.kind;
-	if (kind != SKD_IR_BIND_STORAGE && kind != SKD_IR_BIND_CONSTANT) {
+	const SKDIRBinding binding = skd_slice_load(gen->base.module->globals, global)->binding;
+	const SKDIRBind kind = (SKDIRBind)binding.kind;
+	const SKDBool immediate = kind == SKD_IR_BIND_IMMEDIATE;
+	if (kind != SKD_IR_BIND_STORAGE && kind != SKD_IR_BIND_CONSTANT && !immediate) {
 		return bound;
 	}
 	const SKDType* const target = skd_type_nonref(type);
@@ -1787,6 +1789,7 @@ static SKDUint64 skd_llvmbc_global(SKDLLVMBCGen* gen, SKDUint32 global, const SK
 	SKDLLVMBCAddress* const address = &gen->addresses[value];
 	address->base = bound;
 	address->global = global;
+	address->offset = immediate ? binding.number : 0;
 	address->align = held->align;
 	return bound;
 }

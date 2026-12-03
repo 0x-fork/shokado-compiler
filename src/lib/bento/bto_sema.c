@@ -20,6 +20,7 @@
 typedef struct BTOSema          BTOSema;
 typedef struct BTOSemaSymbol    BTOSemaSymbol;
 typedef struct BTOSemaEdge      BTOSemaEdge;
+typedef struct BTOSemaImmediate BTOSemaImmediate;
 typedef struct BTOSemaWalk      BTOSemaWalk;
 typedef struct BTOSemaLookup    BTOSemaLookup;
 typedef struct BTOSemaMember    BTOSemaMember;
@@ -193,6 +194,11 @@ struct BTOSemaEdge {
 	SKDUint8          stages;
 };
 
+struct BTOSemaImmediate {
+	SKDIRImmediate    member;
+	const BTOASTNode* field;
+};
+
 struct BTOSemaSampler {
 	const BTOASTNode* base;
 	SKDLength         first;
@@ -292,6 +298,7 @@ struct BTOSema {
 	SKDVec(SKDUint32)                      order;
 	SKDVec(BTOSemaVar*)                    vars;
 	SKDVec(BTOSemaLink)                    links;
+	SKDVec(BTOSemaImmediate)               immediates;
 	SKDLength                              n_vars;
 	SKDMap(const BTOASTNode*, BTOAffine)   forms;
 	BTOAffineSpace                         affine;
@@ -8245,6 +8252,15 @@ static void bto_sema_check_binding(BTOSema* sema, SKDTable* slots, BTOASTNodes f
 		const SKDString name = bto_ast_ref(skd_slice_load(fields, other))->name;
 		bto_sema_error(sema, attr, "this binding overlaps the binding of '{}'", name);
 	}
+	if (kind == SKD_IR_BIND_IMMEDIATE && skd_type_handles(have)) {
+		bto_sema_error(sema, written, "an immediate cannot contain resources or samplers");
+	} else if (kind == SKD_IR_BIND_IMMEDIATE && args[0] % have->align != 0) {
+		bto_sema_error(sema, from, "immediate offset {} is not a multiple of {}, the alignment of '{}'",
+			args[0], (SKDUint64)have->align, have);
+	} else if (kind == SKD_IR_BIND_IMMEDIATE) {
+		const BTOSemaImmediate immediate = { { args[0], have }, field };
+		skd_vec_push(sema->ctx, sema->immediates, immediate);
+	}
 	if (system && row->length != 0) {
 		*distances += skd_type_length(have);
 		*last = attr;
@@ -9366,7 +9382,7 @@ static void bto_sema_reserve_imports(BTOSema* sema) {
 	S(o, used, 4) V(o, scopes, BTOSemaScope, 8) V(o, edges, BTOSemaEdge, 64) \
 	V(o, builtins, const SKDType*, 64) V(o, pending, BTOSemaPending, 8) V(o, pended, SKDArg, 16) \
 	V(o, order, SKDUint32, 16) V(o, vars, BTOSemaVar*, 64) \
-	V(o, links, BTOSemaLink, 64)
+	V(o, links, BTOSemaLink, 64) V(o, immediates, BTOSemaImmediate, 8)
 
 static void bto_sema_init(BTOSema* sema) {
 	SKDContext* const ctx = sema->ctx;
@@ -9391,6 +9407,19 @@ static void bto_sema_fini(BTOSema* sema) {
 
 #undef BTO_SEMA_SCRATCH
 
+static void bto_sema_check_immediates(BTOSema* sema) {
+	const SKDLength count = skd_vec_length(sema->immediates);
+	const SKDLength size = sizeof *sema->immediates;
+	SKDLength kept = 0;
+	const SKDLength at = skd_ir_merge_immediates(sema->ctx, sema->immediates, count, size, &kept);
+	if (at != count) {
+		const BTOASTNode* const field = sema->immediates[at].field;
+		const SKDString other = bto_ast_ref(sema->immediates[kept - 1].field)->name;
+		bto_sema_error(sema, bto_ast_attribute(field, SKD_STRING("immediate")),
+			"this immediate overlaps the immediate '{}'", other);
+	}
+}
+
 static void bto_sema_execute(void* udata) {
 	BTOSema* const sema = (BTOSema*)udata;
 	bto_sema_init(sema);
@@ -9409,6 +9438,7 @@ static void bto_sema_execute(void* udata) {
 	}
 	bto_sema_default_since(sema, 0, 0);
 	bto_sema_check_calls(sema);
+	bto_sema_check_immediates(sema);
 	if (!sema->failed) {
 		skd_profile_begin(sema->ctx, SKD_STRING("build"));
 		const SKDStatus built = bto_build_rest(sema->build);
