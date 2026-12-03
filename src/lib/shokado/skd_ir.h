@@ -887,6 +887,24 @@ SKD_INLINE const SKDIRUse* skd_ir_uses_next(const SKDIRUses* uses, const SKDIRUs
 
 #define skd_ir_uses_each(id, uses, value) \
 	(const SKDIRUse* id = skd_ir_uses_first((uses), (value)); id; id = skd_ir_uses_next((uses), id))
+
+typedef struct SKDIRSpread SKDIRSpread;
+
+// Values of a function marked as depending on others. Marks spread from a value to what the
+// instructions reading it define, and to the variable a store writes it to.
+struct SKDIRSpread {
+	const SKDIRModule*   module;
+	const SKDIRFunction* fn;
+	SKDBitset*           values;
+	SKDIRUses            uses;
+	SKDVec(SKDIRValue)   pending; // marked values whose readers are not marked yet, backed by a scratch arena of the context
+};
+
+void skd_ir_spread_init(SKDIRSpread* spread, const SKDIRModule* module, const SKDIRFunction* fn,
+                        SKDBitset* values, SKDContext* ctx);
+void skd_ir_spread_fini(SKDIRSpread* spread);
+void skd_ir_spread_mark(SKDIRSpread* spread, SKDIRValue value);
+void skd_ir_spread_run(SKDIRSpread* spread);
 SKD_API SKDBool skd_ir_find_symbol(SKDIRModule* module, SKDContext* ctx, SKDString name,
                                    SKDIRSymbolKind kind, SKDLength* cursor, SKDUint32* id);
 const SKDIRGlobal* skd_ir_loaded_constant(const SKDIRModule* module, const SKDIRFunction* fn,
@@ -998,6 +1016,8 @@ SKD_API SKDIRInst* skd_ir_build_template_call(SKDIRBuilder* builder, SKDUint32 t
                                               const SKDType* callee, const SKDIROperand* operands,
                                               SKDUint32 count, const SKDType* const* types,
                                               SKDUint32 results);
+SKD_API SKDUint32 skd_ir_build_nested(SKDIRBuilder* builder, SKDIROpcode opcode,
+                                      SKDIROperand condition, SKDIRScope scope);
 SKD_API SKDUint32 skd_ir_build_if(SKDIRBuilder* builder, SKDIROperand condition, SKDIRScope scope);
 SKD_API SKDUint32 skd_ir_build_if_const(SKDIRBuilder* builder, SKDIROperand condition);
 SKD_API SKDUint32 skd_ir_build_loop_const(SKDIRBuilder* builder);

@@ -47,6 +47,7 @@ struct SKDIRInstancer {
 	SKDVec(SKDIRValue)                     dropped_args;
 	SKDVec(SKDUint32)                      value_uses;
 	SKDArena*                              scratch;
+	SKDBitset                              waiting;                // by template value, on a constant with no value yet, backed by SKDIRInstancer::scratch
 	SKDIREval                              eval;
 	SKDIRVerifier                          verifier;               // of instances of templates read from an image
 	const SKDArg*                          bindings;

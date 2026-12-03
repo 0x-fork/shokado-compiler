@@ -256,17 +256,15 @@ static SKDBool skd_ir_instance_nest(SKDIRInstancer* instancer, const SKDIRFuncti
                                     const SKDIRInst* inst, SKDIROperand condition)
 {
 	SKDIRBuilder* const builder = instancer->builder;
+	const SKDIROpcode opcode = skd_ir_opcode(inst);
 	const SKDIRScope scope = (SKDIRScope)skd_ir_flags(inst);
-	const SKDUint32 count = skd_ir_opcode_blocks(skd_ir_opcode(inst));
+	const SKDUint32 count = skd_ir_opcode_blocks(opcode);
 	const SKDBool outer_breaks = instancer->loop_breaks;
 	const SKDLength outer_unrolls = instancer->loop_unrolls;
-	SKDUint32 first;
+	const SKDUint32 first = skd_ir_build_nested(builder, opcode, condition, scope);
 	SKDBool yields = false;
 	SKDUint8 jumped = 0;
-	if (count == 2) {
-		first = skd_ir_build_if(builder, condition, scope);
-	} else {
-		first = skd_ir_build_loop(builder, scope);
+	if (opcode == SKD_IR_LOOP) {
 		instancer->loop_breaks = false;
 		instancer->loop_unrolls = skd_vec_length(instancer->iv_values);
 	}
@@ -286,9 +284,8 @@ static SKDBool skd_ir_instance_nest(SKDIRInstancer* instancer, const SKDIRFuncti
 		jumped |= (SKDUint8)((instancer->unreachable && skd_ir_block_yields(source, from)) << i);
 	}
 	instancer->jumped_arms = jumped;
-	if (count == 2) {
-		instancer->unreachable = !yields;
-	} else {
+	instancer->unreachable = !yields;
+	if (opcode == SKD_IR_LOOP) {
 		instancer->unreachable = !instancer->loop_breaks;
 		instancer->loop_breaks = outer_breaks;
 	}
@@ -323,6 +320,85 @@ static SKDConst skd_ir_instance_eval_operand(const SKDIRInstancer* instancer,
                                              SKDLength id, SKDUint64* storage)
 {
 	return skd_ir_eval_operand(instancer->module, source, instancer->constants, inst, id, storage);
+}
+
+// Whether an operand the table marks as deciding 'inst' is marked in 'values'.
+static SKDBool skd_ir_instance_decided_by(const SKDIRInst* inst, const SKDBitset* values) {
+	const SKDUint32 decided = SKD_IR_OPCODES[skd_ir_opcode(inst)].decided;
+	for (SKDLength i = 0; decided >> i != 0; i++) {
+		if ((decided >> i & 1u) != 0 && !skd_ir_is_literal_at(inst, i)
+		 && skd_bitset_test(values, skd_ir_index(inst, i)))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+static SKDBool skd_ir_instance_settled(void* udata, SKDIRInst* inst) {
+	return !skd_ir_instance_decided_by(inst, ((const SKDIRSpread*)udata)->values);
+}
+
+static SKDBool skd_ir_instance_mark_loop(void* udata, SKDIRInst* inst) {
+	SKDIRSpread* const spread = (SKDIRSpread*)udata;
+	if (skd_ir_opcode(inst) != SKD_IR_LOOP_CONST) {
+		return true;
+	}
+	const SKDIRBlock* const body = skd_ir_block(spread->fn, inst, 0);
+	if (!skd_ir_visit(spread->fn, body, skd_ir_instance_settled, spread)) {
+		skd_ir_spread_mark(spread, skd_ir_result(skd_slice_data(body->insts)->inst));
+		skd_ir_spread_run(spread);
+	}
+	return true;
+}
+
+// Mark the values of a template that wait on a constant with no value yet. A loop.const is not
+// unrolled when anything decided in its body waits, and then its iv waits too. Loops are visited
+// outside in, so what a nested loop decides on is marked by then.
+static void skd_ir_instance_find_waiting(SKDIRInstancer* instancer, const SKDIRFunction* source) {
+	SKDContext* const ctx = instancer->ctx;
+	const SKDIRModule* const module = instancer->module;
+	const SKDLength n_values = skd_slice_length(source->values);
+	SKDIRSpread spread;
+	SKDLength seeds = 0;
+	skd_bitset_init(ctx, &instancer->waiting, &instancer->scratch->allocator, n_values);
+	for skd_slice_each(const SKDIRValueInfo, info, source->values) {
+		seeds += info->def && skd_ir_opcode(info->def) == SKD_IR_GLOBAL
+		      && skd_ir_global_is_unset(skd_slice_load(module->globals, skd_ir_index(info->def, 0)));
+	}
+	if (seeds == 0) {
+		return;
+	}
+	skd_ir_spread_init(&spread, module, source, &instancer->waiting, ctx);
+	for skd_slice_enumerate(value, source->values) {
+		const SKDIRInst* const def = skd_slice_addr(source->values, value)->def;
+		if (def && skd_ir_opcode(def) == SKD_IR_GLOBAL
+		 && skd_ir_global_is_unset(skd_slice_load(module->globals, skd_ir_index(def, 0))))
+		{
+			skd_ir_spread_mark(&spread, (SKDIRValue)value);
+		}
+	}
+	skd_ir_spread_run(&spread);
+	skd_ir_visit(source, skd_ir_body(source), skd_ir_instance_mark_loop, &spread);
+	skd_ir_spread_fini(&spread);
+}
+
+// A compile-time instruction waits on a constant with no value yet when an operand deciding it
+// does. The loop.const, iv.const, and latch.const of a loop wait together, on the iv.
+static SKDBool skd_ir_instance_waits(const SKDIRInstancer* instancer, const SKDIRFunction* source,
+                                     const SKDIRInst* inst)
+{
+	const SKDIROpcode opcode = skd_ir_opcode(inst);
+	const SKDBitset* const waiting = &instancer->waiting;
+	if (opcode == SKD_IR_LOOP_CONST) {
+		const SKDIRInst* const iv = skd_slice_data(skd_ir_block(source, inst, 0)->insts)->inst;
+		return skd_bitset_test(waiting, skd_ir_result(iv));
+	} else if (opcode == SKD_IR_IV_CONST) {
+		return skd_bitset_test(waiting, skd_ir_result(inst));
+	} else if (opcode == SKD_IR_LATCH_CONST) {
+		return skd_bitset_test(waiting, skd_ir_index(inst, 0));
+	}
+	return skd_ir_instance_decided_by(inst, waiting);
 }
 
 static SKDBool skd_ir_instance_fold(SKDIRInstancer* instancer, const SKDIRFunction* source,
@@ -453,7 +529,7 @@ static SKDBool skd_ir_instance_fix(SKDIRInstancer* instancer, const SKDIRFunctio
 		const SKDLength n_lanes = skd_slice_length(constant.values);
 		if (n_lanes == 0) {
 			return skd_ir_instance_fail(instancer, at,
-				"this call has a 'const' argument the instance can't work out");
+				"the 'const' argument of this call cannot be evaluated");
 		}
 		skd_array_push(args, skd_arg_value(constant.type, skd_slice_data(constant.values), n_lanes));
 		next++;
@@ -513,10 +589,10 @@ static SKDBool skd_ir_instance_build(SKDIRInstancer* instancer, const SKDIRFunct
 			? skd_ir_build_convert(builder, values[1], type, types[0])
 			: skd_ir_build_typed(builder, (SKDIROpcode)opcode, types[0], type, values + 1, count);
 		return true;
-	} else if (opcode == SKD_IR_IV_CONST) {
+	} else if (opcode == SKD_IR_IV_CONST && !skd_ir_instance_waits(instancer, source, inst)) {
 		*first = skd_ir_build_literal(builder, types[0], skd_vec_last(instancer->iv_values));
 		return true;
-	} else if (opcode == SKD_IR_IF || opcode == SKD_IR_LOOP) {
+	} else if (skd_ir_opcode_blocks(opcode) != 0) {
 		return skd_ir_instance_nest(instancer, source, inst, values[0]);
 	} else if (opcode == SKD_IR_CALL_CONST) {
 		const SKDIRCallee callee = skd_slice_load(source->callees, *skd_slice_data(operands));
@@ -601,7 +677,7 @@ static SKDBool skd_ir_instance_fold_if(SKDIRInstancer* instancer, const SKDIRFun
 	const SKDConst test = skd_ir_instance_eval_operand(instancer, source, inst, 0, &literal);
 	if (skd_slice_length(test.values) == 0) {
 		return skd_ir_instance_fail(instancer, slot->location,
-			"this constant if has a condition the instance can't work out");
+			"the condition of this constant if cannot be evaluated");
 	}
 	const SKDLength pick = *skd_slice_data(test.values) == 0;
 	if (!skd_ir_instance_splice(instancer, source, skd_ir_block(source, inst, pick))) {
@@ -631,7 +707,7 @@ static SKDBool skd_ir_instance_latch(SKDIRInstancer* instancer, const SKDIRFunct
 	const SKDConst next = skd_ir_instance_eval_operand(instancer, source, slot->inst, 1, &literal);
 	if (skd_slice_length(next.values) == 0) {
 		return skd_ir_instance_fail(instancer, slot->location,
-			"this constant for loop has a step the instance can't work out");
+			"the step of this constant for loop cannot be evaluated");
 	}
 	instancer->latch_value = *skd_slice_data(next.values);
 	instancer->latched = true;
@@ -665,7 +741,7 @@ static SKDBool skd_ir_instance_unroll(SKDIRInstancer* instancer, const SKDIRFunc
 	const SKDConst start = skd_ir_instance_eval_operand(instancer, source, iv, 0, &literal);
 	if (skd_slice_length(start.values) == 0) {
 		return skd_ir_instance_fail(instancer, slot->location,
-			"this constant for loop has a start the instance can't work out");
+			"the start of this constant for loop cannot be evaluated");
 	}
 	instancer->latch_value = *skd_slice_data(start.values);
 	do {
@@ -704,20 +780,24 @@ static SKDBool skd_ir_instance_build_blocks(SKDIRInstancer* instancer, const SKD
 				break;
 			}
 			const SKDIROpcode opcode = skd_ir_opcode(list[i].inst);
-			const SKDBool branches = opcode == SKD_IR_IF || opcode == SKD_IR_IF_CONST;
-			const SKDLength phis = branches ? skd_ir_count_phis(block, i + 1) : 0;
-			if (opcode == SKD_IR_BR) {
+			const SKDBool waits = skd_ir_instance_waits(instancer, source, list[i].inst);
+			const SKDBool folds = SKD_IR_OPCODES[opcode].phase == SKD_IR_PHASE_CONST && !waits;
+			const SKDLength phis = skd_ir_is_if(opcode) ? skd_ir_count_phis(block, i + 1) : 0;
+			if (waits && skd_slice_length(skd_type_generics(source->symbol.type)) != 0) {
+				return skd_ir_instance_fail(instancer, list[i].location,
+					"a constant if or for in a generic function cannot depend on a feature yet");
+			} else if (opcode == SKD_IR_BR) {
 				skd_ir_build_branch(builder, skd_ir_next(source, block)->fast);
-			} else if (opcode == SKD_IR_IF_CONST) {
+			} else if (opcode == SKD_IR_IF_CONST && folds) {
 				if (!skd_ir_instance_fold_if(instancer, source, list + i, phis)) {
 					return false;
 				}
 				i += phis;
-			} else if (opcode == SKD_IR_LOOP_CONST) {
+			} else if (opcode == SKD_IR_LOOP_CONST && folds) {
 				if (!skd_ir_instance_unroll(instancer, source, list + i)) {
 					return false;
 				}
-			} else if (opcode == SKD_IR_LATCH_CONST) {
+			} else if (opcode == SKD_IR_LATCH_CONST && folds) {
 				if (!skd_ir_instance_latch(instancer, source, list + i)) {
 					return false;
 				}
@@ -727,7 +807,7 @@ static SKDBool skd_ir_instance_build_blocks(SKDIRInstancer* instancer, const SKD
 				}
 				skd_ir_instance_note(instancer, source, list[i].inst);
 			}
-			if (opcode != SKD_IR_IF) {
+			if (!skd_ir_is_if(opcode) || folds) {
 				continue;
 			}
 			for (SKDLength k = 1; k <= phis; k++) {
@@ -753,6 +833,7 @@ static void skd_ir_instance_begin(SKDIRInstancer* instancer, SKDIRFunction* fn,
 	skd_vec_clear(instancer->pending_phis);
 	skd_map_clear(&instancer->substituted);
 	skd_arena_reset(instancer->scratch);
+	skd_ir_instance_find_waiting(instancer, source);
 	instancer->eval.function = SKD_NULLPTR;
 	instancer->unreachable = instancer->loop_breaks = false;
 	instancer->loop_unrolls = 0;
@@ -1061,6 +1142,7 @@ static SKDBool skd_ir_instance_define_undefined(SKDIRInstancer* instancer, SKDUi
 	SKD_IR_INSTANCE_FUNCTION_SCRATCH(&outer, SKD_IR_INSTANCE_RESTORE, SKD_IR_INSTANCE_RESTORE,
 		SKD_IR_INSTANCE_RESTORE, SKD_IR_INSTANCE_RESTORE)
 	instancer->scratch = outer.scratch;
+	instancer->waiting = outer.waiting;
 	instancer->eval = outer.eval;
 	instancer->bindings = outer.bindings;
 	instancer->unreachable = outer.unreachable;
@@ -1147,7 +1229,7 @@ static SKDBool skd_ir_instance_run(SKDIRInstancer* instancer, SKDLength first) {
 		SKDIRFunction* const fn = skd_slice_load(functions, i);
 		if (skd_slice_length(fn->callees) != 0 && !skd_ir_instance_resolve_calls(instancer, fn)) {
 			return false;
-		} else if (!fn->instance && skd_ir_has_const_ops(fn) && !skd_ir_find_unset(module, fn)) {
+		} else if (!fn->instance && skd_ir_has_const_ops(fn)) {
 			skd_ir_instance_mark_pending(instancer, (SKDUint32)i);
 		}
 	}
