@@ -1397,7 +1397,7 @@ static void skd_ir_verify_signature(SKDIRVerifier* verifier, const SKDIRFunction
 		skd_ir_verify_report(verifier, "its modes", "are only allowed on a fragment entry point");
 	} else if (skd_ir_depth(fn) != SKD_IR_DEPTH_ANY && !skd_ir_verify_writes_depth(fn)) {
 		skd_ir_verify_report(verifier, "its modes", "limit a depth it doesn't write");
-	} else if (fn->inlining > SKD_IR_INLINE_ALWAYS) {
+	} else if (fn->inlining >= SKD_IR_INLINE_COUNT) {
 		skd_ir_verify_report(verifier, "its inlining", "is none that exists");
 	} else if (fn->method > 1) {
 		skd_ir_verify_report(verifier, "its method flag", "is neither set nor clear");

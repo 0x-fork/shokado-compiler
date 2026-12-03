@@ -2401,6 +2401,11 @@ static void skd_spirv_open(SKDSPIRV* spirv) {
 	}
 }
 
+static const SKDUint32 SKD_SPIRV_INLINES[] = {
+#define SKD(name, text, spirv, ...) spirv,
+#include "tab/ir_inline.inl"
+};
+
 static void skd_spirv_function(SKDSPIRV* spirv, SKDUint32 function_id) {
 	const SKDIRFunction* const fn = skd_slice_load(spirv->base.module->functions, function_id);
 	const SKDTypes params = skd_type_params(fn->symbol.type);
@@ -2426,7 +2431,7 @@ static void skd_spirv_function(SKDSPIRV* spirv, SKDUint32 function_id) {
 	}
 	const SKDUint32 id = spirv->functions[function_id];
 	const SKDUint32 signature = skd_spirv_intern_type(spirv, SKD_SPV_OP_TYPE_FUNCTION, types, count);
-	const SKDUint32 words[4] = { types[0], id, 0, signature };
+	const SKDUint32 words[4] = { types[0], id, SKD_SPIRV_INLINES[fn->inlining], signature };
 	skd_spirv_emit(spirv, SKD_SPIRV_HEAD, SKD_SPV_OP_FUNCTION, words, 4);
 	for (SKDLength i = 1; i < count; i++) {
 		skd_spirv_emit2(spirv, SKD_SPIRV_HEAD, SKD_SPV_OP_FUNCTION_PARAMETER, types[i], ids[i]);

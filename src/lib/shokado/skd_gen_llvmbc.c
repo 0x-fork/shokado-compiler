@@ -314,7 +314,7 @@ struct SKDLLVMBCGen {
 	SKDVec(SKDLLVMBCRecord)   aggregates;
 	SKDVec(SKDUint64)         parts;
 	SKDVec(SKDLLVMBCFunction) functions;
-	SKDUint8                  attribute_groups[SKD_LLVMBC_NODUPLICATE << 1];
+	SKDUint8                  attribute_groups[SKD_LLVMBC_ALWAYSINLINE << 1];
 	SKDVec(SKDLLVMBCVariable) variables;
 	SKDVec(SKDUint64)         variable_of;
 	SKDVec(SKDUint8)          names;
@@ -2141,6 +2141,11 @@ static SKDUint32 skd_llvmbc_signature(SKDLLVMBCGen* gen, SKDUint32 result, const
 #define SKD_LLVMBC_CLOSE(name) \
 	gen->body.name.count = skd_vec_length(gen->name) - gen->body.name.first;
 
+static const SKDUint32 SKD_LLVMBC_INLINES[] = {
+#define SKD(name, text, spirv, llvm) SKD_LLVMBC_##llvm,
+#include "tab/ir_inline.inl"
+};
+
 // Functions other than the entry are internal, named by their overload, and return their result
 // as is.
 static void skd_llvmbc_define(SKDLLVMBCGen* gen, SKDUint32 index) {
@@ -2153,6 +2158,7 @@ static void skd_llvmbc_define(SKDLLVMBCGen* gen, SKDUint32 index) {
 	const SKDUint32 type = skd_llvmbc_signature(gen, lowered, args, gen->body.params.count);
 	const SKDUint32 body = (SKDUint32)skd_vec_length(gen->bodies);
 	SKDLLVMBCFunction function = { skd_vec_length(gen->names), 0, type, none ? 0 : lowered, 0, body };
+	function.attributes = SKD_LLVMBC_INLINES[fn->inlining];
 	const SKDString name = fn->symbol.name;
 	skd_llvmbc_append(gen, names, skd_slice_data(name), skd_string_length(name));
 	if (fn->symbol.overload != 0) {
@@ -2674,7 +2680,7 @@ SKDUint64 skd_llvmbc_entry_node(SKDLLVMBCGen* gen) {
 }
 
 static void skd_llvmbc_write_attributes(SKDLLVMBCGen* gen) {
-	static const SKDUint8 KINDS[] = { 18, 20, 21, 61, 45, 43, 12 };
+	static const SKDUint8 KINDS[] = { 18, 20, 21, 61, 45, 43, 12, 14, 2 };
 	SKDLLVMBCWriter* const writer = &gen->writer;
 	SKDUint8 n_groups = 0;
 	SKDUint64 n_written = 0;

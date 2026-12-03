@@ -862,6 +862,9 @@ def build_assign():
 	expect(skd_dis(sbc, '-o', '-')).count(r'call @next', 6)
 
 
+# The inline hint of each function is written in every target with a place for it: the function
+# control in SPIR-V and the noinline and alwaysinline attributes in DXIL and AIR. With --opt the
+# only function left is the one never inlined.
 @test
 def inline_attributes():
 	ir = expect(opt_ir('optinline-attributes'))
@@ -869,6 +872,25 @@ def inline_attributes():
 	ir.lacks(r'call @forced')
 	ir.has(r'fast\(allowreassoc, nonans\):')
 	ir.has(r'= fma ')
+	want = (((), 'forced Inline,fused None,kept DontInline,sum None',
+		'forced alwaysinline,fused,kept noinline,sum'), (('--opt',), 'kept DontInline', 'kept noinline'))
+	for flags, spirv, llvm in want:
+		sbc = compile('optinline-attributes', *flags, name='inline')
+		skd_llc('--target=spirv', '--entry=main', sbc, '-o', work('inline.spv'))
+		controls = re.findall(r'%(\w+) = OpFunction %float (\w+)', spirv_dis(work('inline.spv')))
+		expect.equal(','.join(sorted('%s %s' % control for control in controls)), spirv,
+			'the function controls')
+		skd_llc('--target=dxil', '--entry=main', sbc, '-o', work('inline.dxil'))
+		dxv(work('inline.dxil'))
+		if not found('llvm-dis'):
+			continue
+		skd_llc('--target=air', '--entry=main', sbc, '-o', work('inline.metallib'))
+		metallib('extract', work('inline.metallib'), work('inline'))
+		module = run(['llvm-dis', '-o', '-', work('inline') / 'main.bc']).text
+		groups = dict(re.findall(r'^attributes (#\d+) = \{ (.*) \}$', module, re.M))
+		defined = re.findall(r'^define internal [^@]*@(\w+)\([^)]*\)(?: (#\d+))?', module, re.M)
+		attributes = sorted(('%s %s' % (name, groups.get(group, ''))).rstrip() for name, group in defined)
+		expect.equal(','.join(attributes), llvm, 'the function attributes')
 
 
 @test

@@ -342,9 +342,9 @@ enum SKDIRDepth {
 typedef enum SKDIRDepth SKDIRDepth;
 
 enum SKDIRInline {
-	SKD_IR_INLINE_AUTO,
-	SKD_IR_INLINE_NEVER,
-	SKD_IR_INLINE_ALWAYS
+#define SKD(name, ...) SKD_IR_INLINE_##name,
+#include "tab/ir_inline.inl"
+	SKD_IR_INLINE_COUNT
 };
 typedef enum SKDIRInline SKDIRInline;
 

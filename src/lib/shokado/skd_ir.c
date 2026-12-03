@@ -3164,6 +3164,11 @@ static const SKDString SKD_IR_LINKAGES[] = {
 #include "tab/ir_linkage.inl"
 };
 
+static const SKDString SKD_IR_INLINES[] = {
+#define SKD(name, text, ...) SKD_STRING_INIT(text),
+#include "tab/ir_inline.inl"
+};
+
 static const SKDString SKD_IR_SCOPES[] = {
 #define SKD(name, text, ...) SKD_STRING_INIT(text),
 #include "tab/ir_scope.inl"
@@ -3489,10 +3494,7 @@ static void skd_ir_print_function(SKDStream* stream, const SKDIRModule* module,
 		skd_fmt(stream, " {}", SKD_IR_DEPTHS[depth]);
 	}
 	if (function->inlining != SKD_IR_INLINE_AUTO) {
-		const SKDString inlining = function->inlining == SKD_IR_INLINE_ALWAYS
-			? SKD_STRING(" inline")
-			: SKD_STRING(" noinline");
-		skd_stream_print(stream, inlining);
+		skd_fmt(stream, " {}", SKD_IR_INLINES[function->inlining]);
 	}
 	if (function->scope != SKD_IR_SCOPE_THREAD) {
 		skd_fmt(stream, " {}", SKD_IR_SCOPES[function->scope]);

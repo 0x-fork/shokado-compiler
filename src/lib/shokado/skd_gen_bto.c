@@ -93,6 +93,11 @@ static const SKDString SKD_GEN_BTO_LINKAGES[] = {
 #include "tab/ir_linkage.inl"
 };
 
+static const SKDString SKD_GEN_BTO_INLINES[] = {
+#define SKD(name, ...) SKD_STRING_INIT("SKD_IR_INLINE_" #name),
+#include "tab/ir_inline.inl"
+};
+
 static const SKDString SKD_GEN_BTO_STORAGES[] = {
 #define SKD(name, ...) SKD_STRING_INIT("SKD_IR_STORAGE_" #name),
 #include "tab/ir_storage.inl"
@@ -822,10 +827,7 @@ static void skd_gen_bto_write_function(SKDGenBTO* gen, SKDLength function_id) {
 		skd_gen_bto_line(gen, "f->method = 1;\n");
 	}
 	if (fn->inlining != SKD_IR_INLINE_AUTO) {
-		const SKDString inlining = fn->inlining == SKD_IR_INLINE_ALWAYS
-			? SKD_STRING("SKD_IR_INLINE_ALWAYS")
-			: SKD_STRING("SKD_IR_INLINE_NEVER");
-		skd_gen_bto_line(gen, "f->inlining = {};\n", inlining);
+		skd_gen_bto_line(gen, "f->inlining = {};\n", SKD_GEN_BTO_INLINES[fn->inlining]);
 	}
 	skd_gen_bto_write_scope(gen, fn);
 	for (SKDLength n = SKD_COUNTOF(fn->workgroup), i = 0; i < n; i++) {
