@@ -6,7 +6,7 @@
 #include "skd_type.h"
 #include "skd_const.h"
 #include "skd_math.h"
-#include "skd_vm.h"
+#include "skd_ir_eval.h"
 
 typedef struct SKDIRPrinter SKDIRPrinter;
 typedef struct SKDIRTargets SKDIRTargets;
@@ -552,7 +552,9 @@ void skd_ir_rewrite(SKDIRModule* module, SKDContext* ctx, SKDIRFunction* fn, SKD
 		}
 		operands[i] = operand;
 	}
-	if (result < count && n == 2 && skd_ir_fold_compare(opcode, operands, &folded)) {
+	if (result < count && SKD_IR_OPCODES[opcode].typing == SKD_IR_TYPING_COMPARE
+	 && skd_ir_eval_compare(opcode, skd_ir_operand_type(module, fn, inst, 0), operands, &folded))
+	{
 		replace[result] = folded;
 		skd_ir_inst_erase(module, fn, inst);
 		skd_ir_inst_nop(inst);
@@ -1981,29 +1983,6 @@ SKDBool skd_ir_add_constants(SKDIRModule* module, SKDContext* ctx, const SKDIRGl
 	return true;
 }
 
-SKDBool skd_ir_fold_compare(SKDUint32 opcode, const SKDIROperand* pair, SKDIROperand* folded) {
-	const SKDIROpcodeRow* const row = &SKD_IR_OPCODES[opcode];
-	if (row->typing != SKD_IR_TYPING_COMPARE || !pair[0].literal
-	 || !pair[1].literal)
-	{
-		return false;
-	}
-	const SKDBool wide = pair[0].wide || pair[1].wide;
-	const SKDBool real = row->pick == 1u << SKD_SCALAR_KIND_FLOAT;
-	const SKDScalarType scalar = {
-		real ? SKD_SCALAR_KIND_FLOAT : SKD_SCALAR_KIND_UINT, wide ? 64u : 32u
-	};
-	const SKDVMKernel kernel = SKD_VM_KERNELS[skd_vm_kernel_of((SKDIROpcode)opcode, scalar)];
-	SKDWord64 x[2];
-	SKDWord32 result;
-	for (SKDLength i = 0; i < 2; i++) {
-		const SKDUint64 bits = (SKDUint64)(wide ? pair[i].high : 0) << 32 | pair[i].word;
-		skd_const_store_bits(&x[i], scalar.bits / 8, bits);
-	}
-	kernel(0, &result, &x[0], &x[1], SKD_NULLPTR, SKD_NULLPTR);
-	*folded = skd_ir_literal(result.u != 0);
-	return true;
-}
 typedef SKDMap(SKDString, SKDUint32) SKDIROverloads;
 
 // Overload numbers count earlier declarations with the same name. The first is printed bare. Later
@@ -2513,10 +2492,6 @@ static SKDIROperand skd_ir_build_value_(SKDIRBuilder* builder, SKDIROpcode opcod
                                         const SKDType* type, const SKDIROperand* operands,
                                         SKDUint32 count)
 {
-	SKDIROperand folded;
-	if (count == 2 && skd_ir_fold_compare(opcode, operands, &folded)) {
-		return folded;
-	}
 	const SKDIRInst* const inst = skd_ir_build_(builder, opcode, 0, operands, count, &type, 1);
 	return inst ? skd_ir_value(skd_ir_result(inst)) : SKD_IR_NONE;
 }

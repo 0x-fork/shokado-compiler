@@ -893,8 +893,6 @@ SKD_API SKDBool skd_ir_narrow(const SKDIRModule* module, const SKDIRFunction* fu
 SKD_API SKDIROperand skd_ir_literal_of(const SKDType* type, SKDUint64 imm);
 SKD_API SKDUint64 skd_ir_literal_imm(const SKDType* type, SKDIROperand operand);
 SKD_API SKDBool skd_ir_is_canonical(const SKDType* type, SKDUint64 imm);
-SKD_API SKDBool skd_ir_fold_compare(SKDUint32 opcode, const SKDIROperand* pair,
-                                    SKDIROperand* folded);
 SKD_API SKDBool skd_ir_name_type(SKDIRModule* module, SKDContext* ctx, const SKDType* type,
                                  SKDUint32* index);
 SKD_API SKDBool skd_ir_add_constants(SKDIRModule* module, SKDContext* ctx,

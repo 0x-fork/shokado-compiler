@@ -3,6 +3,7 @@
 
 #include "skd_common.h"
 #include "skd_ir_pass.h"
+#include "skd_ir_eval.h"
 #include "skd_opt.h"
 
 SKD_EXTERN_C_BEGIN
@@ -208,6 +209,17 @@ SKD_INLINE SKDIROperand skd_lower_apply(SKDLower* lower, SKDIROpcode opcode, con
 	return skd_lower_emit(lower, opcode, type, operands, skd_ir_is_none(b) ? 1 : 2);
 }
 
+// Compare 'a' and 'b' of type 'operand', folded when both are literals.
+SKD_INLINE SKDIROperand skd_lower_compare(SKDLower* lower, SKDIROpcode opcode, const SKDType* type,
+                                          const SKDType* operand, SKDIROperand a, SKDIROperand b)
+{
+	const SKDIROperand pair[2] = { a, b };
+	SKDIROperand folded;
+	return skd_ir_eval_compare(opcode, operand, pair, &folded)
+		? folded
+		: skd_lower_emit(lower, opcode, type, pair, 2);
+}
+
 SKD_INLINE SKDIROperand skd_lower_select(SKDLower* lower, const SKDType* type, SKDIROperand test,
                                          SKDIROperand yes, SKDIROperand no)
 {
@@ -239,6 +251,19 @@ SKD_INLINE void skd_lower_finish(SKDLower* lower, SKDIROpcode opcode, SKDIROpera
 {
 	const SKDIROperand operands[2] = { a, b };
 	skd_lower_rebuild(&lower->pass, lower->slot, opcode, operands, skd_ir_is_none(b) ? 1 : 2);
+}
+
+// Finish with the comparison of 'a' and 'b' of type 'operand', folded when both are literals.
+SKD_INLINE void skd_lower_finish_compare(SKDLower* lower, SKDIROpcode opcode,
+                                         const SKDType* operand, SKDIROperand a, SKDIROperand b)
+{
+	const SKDIROperand pair[2] = { a, b };
+	SKDIROperand folded;
+	if (skd_ir_eval_compare(opcode, operand, pair, &folded)) {
+		skd_ir_pass_remove(&lower->pass, lower->slot->inst, folded);
+	} else {
+		skd_lower_finish(lower, opcode, a, b);
+	}
 }
 
 typedef void (*SKDGenEnter)(void* udata, const SKDIRFunction* fn);

@@ -327,7 +327,7 @@ static void skd_lower_arith_classify(SKDLower* arith) {
 		const SKDIROperand x = skd_lower_arith_arg(arith, 1);
 		const SKDIROperand size = skd_lower_apply(arith, SKD_IR_FABS, real, x, SKD_IR_NONE);
 		const SKDIROperand least = skd_lower_arith_scalar(lane, skd_float_least(lane->as.scalar.bits));
-		first = skd_lower_apply(arith, SKD_IR_FGEQ, arith->type, size, least);
+		first = skd_lower_compare(arith, SKD_IR_FGEQ, arith->type, real, size, least);
 	} else {
 		first = skd_lower_arith_not(arith, SKD_IR_ISNAN);
 	}
@@ -352,9 +352,9 @@ static void skd_lower_arith_sign(SKDLower* arith) {
 		greater = SKD_IR_FGT;
 	}
 	const SKDIROperand zero = skd_lower_arith_splat_constant(arith, type, 0.0);
-	const SKDIROperand negative = skd_lower_apply(arith, less, test, x, zero);
+	const SKDIROperand negative = skd_lower_compare(arith, less, test, type, x, zero);
 	const SKDIROperand minus_one = skd_lower_arith_splat_constant(arith, type, -1.0);
-	const SKDIROperand positive = skd_lower_apply(arith, greater, test, x, zero);
+	const SKDIROperand positive = skd_lower_compare(arith, greater, test, type, x, zero);
 	const SKDIROperand one = skd_lower_arith_splat_constant(arith, type, 1.0);
 	const SKDIROperand nonpositive = skd_lower_select(arith, type, negative, minus_one, x);
 	skd_lower_arith_choose(arith, positive, one, nonpositive);
@@ -459,7 +459,7 @@ static void skd_lower_arith_refract(SKDLower* arith) {
 	const SKDIROperand sine = skd_lower_apply(arith, SKD_IR_FSUB, lane, one, cosine);
 	const SKDIROperand bent = skd_lower_apply(arith, SKD_IR_FMUL, lane, squared, sine);
 	const SKDIROperand k = skd_lower_apply(arith, SKD_IR_FSUB, lane, one, bent);
-	const SKDIROperand inside = skd_lower_apply(arith, SKD_IR_FGEQ, test, k, zero);
+	const SKDIROperand inside = skd_lower_compare(arith, SKD_IR_FGEQ, test, lane, k, zero);
 	const SKDIROperand scaled = skd_lower_apply(arith, SKD_IR_FMUL, type, i, eta);
 	const SKDIROperand root = skd_lower_apply(arith, SKD_IR_FSQRT, lane, k, SKD_IR_NONE);
 	const SKDIROperand along = skd_lower_apply(arith, SKD_IR_FMUL, lane, d, eta);
@@ -616,7 +616,7 @@ static void skd_lower_arith_inverse(SKDLower* arith) {
 	const SKDIROperand inverse = skd_lower_emit(arith, SKD_IR_CONSTRUCT, type, columns, n);
 	const SKDType* const test = skd_lower_arith_test(arith, lane);
 	const SKDIROperand zero = skd_lower_arith_scalar(lane, 0.0);
-	const SKDIROperand invertible = skd_lower_apply(arith, SKD_IR_FNE, test, det, zero);
+	const SKDIROperand invertible = skd_lower_compare(arith, SKD_IR_FNE, test, lane, det, zero);
 	skd_lower_arith_choose(arith, invertible, inverse, m);
 }
 
@@ -655,10 +655,10 @@ static void skd_lower_arith_atan2(SKDLower* arith) {
 	const SKDIROperand angle = skd_lower_apply(arith, SKD_IR_FATAN, type, ratio, SKD_IR_NONE);
 	const SKDIROperand above = skd_lower_apply(arith, SKD_IR_FADD, type, angle, pi);
 	const SKDIROperand below = skd_lower_apply(arith, SKD_IR_FADD, type, angle, minus_pi);
-	const SKDIROperand left = skd_lower_apply(arith, SKD_IR_FLT, test, x, zero);
-	const SKDIROperand axis = skd_lower_apply(arith, SKD_IR_FEQ, test, x, zero);
-	const SKDIROperand upper = skd_lower_apply(arith, SKD_IR_FGEQ, test, y, zero);
-	const SKDIROperand lower = skd_lower_apply(arith, SKD_IR_FLT, test, y, zero);
+	const SKDIROperand left = skd_lower_compare(arith, SKD_IR_FLT, test, type, x, zero);
+	const SKDIROperand axis = skd_lower_compare(arith, SKD_IR_FEQ, test, type, x, zero);
+	const SKDIROperand upper = skd_lower_compare(arith, SKD_IR_FGEQ, test, type, y, zero);
+	const SKDIROperand lower = skd_lower_compare(arith, SKD_IR_FLT, test, type, y, zero);
 	const SKDIROperand down = skd_lower_arith_splat_constant(arith, type, -SKD_LOWER_PI / 2.0);
 	const SKDIROperand up = skd_lower_arith_splat_constant(arith, type, SKD_LOWER_PI / 2.0);
 	const SKDIROperand sides[4] = { upper, lower, lower, upper };
@@ -763,7 +763,7 @@ static void skd_lower_arith_frexp(SKDLower* arith) {
 	const SKDIROperand nan = skd_lower_cast(arith, SKD_IR_ISNAN, test, x, type);
 	const SKDIROperand inf = skd_lower_cast(arith, SKD_IR_ISINF, test, x, type);
 	const SKDIROperand nil = skd_lower_arith_constant(type, 0.0);
-	const SKDIROperand zero = skd_lower_apply(arith, SKD_IR_FEQ, test, x, nil);
+	const SKDIROperand zero = skd_lower_compare(arith, SKD_IR_FEQ, test, type, x, nil);
 	const SKDIROperand nonfinite = skd_lower_apply(arith, SKD_IR_LOR, test, nan, inf);
 	const SKDIROperand special = skd_lower_apply(arith, SKD_IR_LOR, test, nonfinite, zero);
 	const SKDIROperand logb = skd_lower_cast(arith, SKD_IR_FILOGB, ints, x, type);
@@ -813,11 +813,11 @@ static void skd_lower_arith_ilogb(SKDLower* arith) {
 	const SKDIROperand base = skd_lower_arith_constant(type, 32.0 - mantissa - bias);
 	const SKDIROperand subnormal = skd_lower_apply(arith, SKD_IR_ISUB, type, base, zeros);
 	const SKDIROperand empty = skd_lower_arith_constant(wide, 0.0);
-	const SKDIROperand tiny = skd_lower_apply(arith, SKD_IR_IEQ, test, field, empty);
+	const SKDIROperand tiny = skd_lower_compare(arith, SKD_IR_IEQ, test, wide, field, empty);
 	const SKDIROperand exponent = skd_lower_select(arith, type, tiny, subnormal, normal);
 	const SKDIROperand nan = skd_lower_cast(arith, SKD_IR_ISNAN, test, x, real);
 	const SKDIROperand zero = skd_lower_arith_constant(real, 0.0);
-	const SKDIROperand nil = skd_lower_apply(arith, SKD_IR_FEQ, test, x, zero);
+	const SKDIROperand nil = skd_lower_compare(arith, SKD_IR_FEQ, test, real, x, zero);
 	const SKDIROperand none = skd_lower_apply(arith, SKD_IR_LOR, test, nan, nil);
 	const SKDIROperand inf = skd_lower_cast(arith, SKD_IR_ISINF, test, x, real);
 	const SKDIROperand huge = skd_lower_arith_constant(type, 2147483647.0);
@@ -839,16 +839,16 @@ static void skd_lower_arith_nextafter(SKDLower* arith) {
 	const SKDFloat64 high = skd_f64_pow2(skd_lower_arith_bits(real) - 1);
 	const SKDIROperand sign = skd_lower_arith_constant(word, high);
 	const SKDIROperand bits = skd_lower_cast(arith, SKD_IR_BITCAST, word, x, real);
-	const SKDIROperand less = skd_lower_apply(arith, SKD_IR_FLT, test, x, y);
-	const SKDIROperand positive = skd_lower_apply(arith, SKD_IR_FGT, test, x, zero);
-	const SKDIROperand toward = skd_lower_apply(arith, SKD_IR_BEQ, test, less, positive);
+	const SKDIROperand less = skd_lower_compare(arith, SKD_IR_FLT, test, real, x, y);
+	const SKDIROperand positive = skd_lower_compare(arith, SKD_IR_FGT, test, real, x, zero);
+	const SKDIROperand toward = skd_lower_compare(arith, SKD_IR_BEQ, test, test, less, positive);
 	const SKDIROperand up = skd_lower_apply(arith, SKD_IR_IADD, word, bits, one);
 	const SKDIROperand down = skd_lower_apply(arith, SKD_IR_ISUB, word, bits, one);
 	const SKDIROperand stepped = skd_lower_select(arith, word, toward, up, down);
 	const SKDIROperand raw = skd_lower_cast(arith, SKD_IR_BITCAST, word, y, real);
 	const SKDIROperand side = skd_lower_apply(arith, SKD_IR_BAND, word, raw, sign);
 	const SKDIROperand least = skd_lower_apply(arith, SKD_IR_BOR, word, side, one);
-	const SKDIROperand nil = skd_lower_apply(arith, SKD_IR_FEQ, test, x, zero);
+	const SKDIROperand nil = skd_lower_compare(arith, SKD_IR_FEQ, test, real, x, zero);
 	const SKDIROperand b = skd_lower_select(arith, word, nil, least, stepped);
 	const SKDIROperand moved = skd_lower_cast(arith, SKD_IR_BITCAST, real, b, word);
 	const SKDIROperand left = skd_lower_cast(arith, SKD_IR_ISNAN, test, x, real);
@@ -856,7 +856,7 @@ static void skd_lower_arith_nextafter(SKDLower* arith) {
 	const SKDIROperand nan = skd_lower_apply(arith, SKD_IR_LOR, test, left, right);
 	const SKDIROperand sum = skd_lower_apply(arith, SKD_IR_FADD, real, x, y);
 	const SKDIROperand other = skd_lower_select(arith, real, nan, sum, moved);
-	skd_lower_arith_choose(arith, skd_lower_apply(arith, SKD_IR_FEQ, test, x, y), y, other);
+	skd_lower_arith_choose(arith, skd_lower_compare(arith, SKD_IR_FEQ, test, real, x, y), y, other);
 }
 
 // Native for: AIR, GLSL and SPIR-V with AMD_shader_trinary_minmax
@@ -910,7 +910,7 @@ static void skd_lower_arith_zeros(SKDLower* arith) {
 	const SKDIROperand zero = skd_lower_arith_constant(type, 0.0);
 	const SKDIROperand top = skd_lower_arith_constant(type, bits - 1);
 	if (skd_lower_arith_opcode(arith) == SKD_IR_ICTZ) {
-		const SKDIROperand cond = skd_lower_apply(arith, SKD_IR_IEQ, test, x, zero);
+		const SKDIROperand cond = skd_lower_compare(arith, SKD_IR_IEQ, test, type, x, zero);
 		const SKDIROperand width = skd_lower_arith_constant(type, bits);
 		const SKDIROperand lsb = skd_lower_apply(arith, SKD_IR_ILSB, type, x, SKD_IR_NONE);
 		skd_lower_arith_choose(arith, cond, width, lsb);
@@ -918,7 +918,7 @@ static void skd_lower_arith_zeros(SKDLower* arith) {
 		const SKDIROperand msb = skd_lower_apply(arith, SKD_IR_UMSB, type, x, SKD_IR_NONE);
 		skd_lower_finish(arith, SKD_IR_ISUB, top, msb);
 	} else {
-		const SKDIROperand cond = skd_lower_apply(arith, SKD_IR_ILT, test, x, zero);
+		const SKDIROperand cond = skd_lower_compare(arith, SKD_IR_ILT, test, type, x, zero);
 		const SKDIROperand msb = skd_lower_apply(arith, SKD_IR_IMSB, type, x, SKD_IR_NONE);
 		const SKDIROperand count = skd_lower_apply(arith, SKD_IR_ISUB, type, top, msb);
 		skd_lower_arith_choose(arith, cond, zero, count);
@@ -941,7 +941,7 @@ static void skd_lower_arith_findbits(SKDLower* arith) {
 	if (opcode == SKD_IR_ILSB) {
 		const SKDType* const test = skd_lower_arith_test(arith, type);
 		const SKDIROperand zero = skd_lower_arith_constant(type, 0.0);
-		const SKDIROperand cond = skd_lower_apply(arith, SKD_IR_IEQ, test, x, zero);
+		const SKDIROperand cond = skd_lower_compare(arith, SKD_IR_IEQ, test, type, x, zero);
 		const SKDIROperand none = skd_lower_arith_constant(type, -1.0);
 		const SKDIROperand ctz = skd_lower_apply(arith, SKD_IR_ICTZ, type, x, SKD_IR_NONE);
 		skd_lower_arith_choose(arith, cond, none, ctz);
@@ -1018,9 +1018,9 @@ static void skd_lower_arith_saturating(SKDLower* arith) {
 	SKDIROperand sum[2];
 	if (opcode == SKD_IR_UADDSAT) {
 		const SKDIROperand s = skd_lower_apply(arith, SKD_IR_IADD, type, a, b);
-		skd_lower_arith_choose(arith, skd_lower_apply(arith, SKD_IR_ULT, test, s, a), most, s);
+		skd_lower_arith_choose(arith, skd_lower_compare(arith, SKD_IR_ULT, test, type, s, a), most, s);
 	} else if (opcode == SKD_IR_USUBSAT) {
-		const SKDIROperand cond = skd_lower_apply(arith, SKD_IR_ULT, test, a, b);
+		const SKDIROperand cond = skd_lower_compare(arith, SKD_IR_ULT, test, type, a, b);
 		const SKDIROperand s = skd_lower_apply(arith, SKD_IR_ISUB, type, a, b);
 		skd_lower_arith_choose(arith, cond, zero, s);
 	} else if (opcode == SKD_IR_IADDSAT || opcode == SKD_IR_ISUBSAT) {
@@ -1039,7 +1039,7 @@ static void skd_lower_arith_saturating(SKDLower* arith) {
 		const SKDIROperand over = skd_lower_apply(arith, SKD_IR_BAND, type, left, right);
 		const SKDIROperand fill = skd_lower_apply(arith, SKD_IR_ISHR, type, a, top);
 		const SKDIROperand limit = skd_lower_apply(arith, SKD_IR_BXOR, type, fill, most);
-		const SKDIROperand cond = skd_lower_apply(arith, SKD_IR_ILT, test, over, zero);
+		const SKDIROperand cond = skd_lower_compare(arith, SKD_IR_ILT, test, type, over, zero);
 		skd_lower_arith_choose(arith, cond, limit, s);
 	} else if (bits < 32) {
 		const SKDBool sign = opcode == SKD_IR_IMADSAT;
@@ -1065,7 +1065,7 @@ static void skd_lower_arith_saturating(SKDLower* arith) {
 		skd_lower_arith_pair(arith, SKD_IR_UMULE, type, a, b, halves);
 		skd_lower_arith_pair(arith, SKD_IR_IADDC, type, halves[0], skd_lower_arith_arg(arith, 2), sum);
 		const SKDIROperand over = skd_lower_apply(arith, SKD_IR_BOR, type, halves[1], sum[1]);
-		const SKDIROperand cond = skd_lower_apply(arith, SKD_IR_INE, test, over, zero);
+		const SKDIROperand cond = skd_lower_compare(arith, SKD_IR_INE, test, type, over, zero);
 		skd_lower_arith_choose(arith, cond, most, sum[0]);
 	} else {
 		const SKDIROperand c = skd_lower_arith_arg(arith, 2);
@@ -1075,7 +1075,7 @@ static void skd_lower_arith_saturating(SKDLower* arith) {
 		const SKDIROperand partial = skd_lower_apply(arith, SKD_IR_IADD, type, halves[1], shifted);
 		const SKDIROperand t = skd_lower_apply(arith, SKD_IR_IADD, type, partial, sum[1]);
 		const SKDIROperand sign = skd_lower_apply(arith, SKD_IR_ISHR, type, sum[0], top);
-		const SKDIROperand fits = skd_lower_apply(arith, SKD_IR_IEQ, test, t, sign);
+		const SKDIROperand fits = skd_lower_compare(arith, SKD_IR_IEQ, test, type, t, sign);
 		const SKDIROperand fill = skd_lower_apply(arith, SKD_IR_ISHR, type, t, top);
 		const SKDIROperand limit = skd_lower_apply(arith, SKD_IR_BXOR, type, fill, most);
 		skd_lower_arith_choose(arith, fits, sum[0], limit);
@@ -1425,7 +1425,7 @@ static void skd_lower_arith_srgb_pack(SKDLower* arith) {
 	const SKDIROperand offset = skd_lower_arith_constant(real, 0.055);
 	const SKDIROperand curve = skd_lower_apply(arith, SKD_IR_FSUB, real, scaled, offset);
 	const SKDIROperand edge = skd_lower_arith_constant(real, 0.0031308);
-	const SKDIROperand low = skd_lower_apply(arith, SKD_IR_FLT, test, x, edge);
+	const SKDIROperand low = skd_lower_compare(arith, SKD_IR_FLT, test, real, x, edge);
 	const SKDIROperand slope = skd_lower_arith_constant(real, 12.92);
 	const SKDIROperand linear = skd_lower_apply(arith, SKD_IR_FMUL, real, x, slope);
 	const SKDIROperand c = skd_lower_select(arith, real, low, linear, curve);
@@ -1451,7 +1451,7 @@ static void skd_lower_arith_srgb_unpack(SKDLower* arith) {
 	const SKDIROperand exponent = skd_lower_arith_splat_constant(arith, real, 2.4);
 	const SKDIROperand curve = skd_lower_apply(arith, SKD_IR_FPOW, real, scaled, exponent);
 	const SKDIROperand edge = skd_lower_arith_constant(real, 0.04045);
-	const SKDIROperand low = skd_lower_apply(arith, SKD_IR_FLEQ, test, c, edge);
+	const SKDIROperand low = skd_lower_compare(arith, SKD_IR_FLEQ, test, real, c, edge);
 	const SKDIROperand slope = skd_lower_arith_constant(real, 12.92);
 	const SKDIROperand linear = skd_lower_apply(arith, SKD_IR_FDIV, real, c, slope);
 	const SKDIROperand rgb = skd_lower_select(arith, real, low, linear, curve);
@@ -1664,7 +1664,7 @@ static void skd_lower_arith_msad(SKDLower* arith) {
 	const SKDIROperand r = skd_lower_apply(arith, SKD_IR_UNPACKU8, lanes, x, SKD_IR_NONE);
 	const SKDIROperand s = skd_lower_apply(arith, SKD_IR_UNPACKU8, lanes, y, SKD_IR_NONE);
 	const SKDIROperand zero = skd_lower_arith_constant(lanes, 0.0);
-	const SKDIROperand cond = skd_lower_apply(arith, SKD_IR_INE, test, r, zero);
+	const SKDIROperand cond = skd_lower_compare(arith, SKD_IR_INE, test, lanes, r, zero);
 	const SKDIROperand d = skd_lower_apply(arith, SKD_IR_UABSDIFF, lanes, r, s);
 	const SKDIROperand masked = skd_lower_select(arith, lanes, cond, d, zero);
 	skd_lower_arith_sum(arith, skd_lower_arith_arg(arith, 2), masked, 4, SKD_IR_IADD);

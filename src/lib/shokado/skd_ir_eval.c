@@ -390,6 +390,30 @@ SKDConst skd_ir_eval_operand(const SKDIRModule* module, const SKDIRFunction* fun
 	return skd_agg(SKDConst){ literal.type, { storage, 1 } };
 }
 
+SKDBool skd_ir_eval_compare(SKDIROpcode opcode, const SKDType* type, const SKDIROperand* pair,
+                            SKDIROperand* folded)
+{
+	const SKDIREval eval = { SKD_NULLPTR, SKD_NULLPTR, 0, SKD_IR_EVAL_PORTABLE };
+	SKDString reason = skd_string_make(SKD_NULLPTR, 0);
+	SKDUint64 lanes[2];
+	SKDConst operands[2];
+	SKDUint64 out = 0;
+	if (!pair[0].literal || !pair[1].literal || skd_type_is_generic(type)) {
+		return false;
+	}
+	for (SKDLength i = 0; i < 2; i++) {
+		lanes[i] = skd_ir_literal_imm(type, pair[i]);
+		operands[i] = skd_agg(SKDConst){ type, { &lanes[i], 1 } };
+	}
+	if (skd_ir_eval_opcode(&eval, opcode, &SKD_TYPE_B32, operands, 2, &out, &reason)
+	 != SKD_IR_EVAL_OK)
+	{
+		return false;
+	}
+	*folded = skd_ir_literal(out != 0);
+	return true;
+}
+
 SKDBool skd_ir_eval_value(SKDContext* ctx, const SKDIREval* eval, SKDConst* constants,
                           const SKDIRInst* inst, const SKDAllocator* allocator)
 {

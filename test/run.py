@@ -145,7 +145,8 @@ def bento_tests(mode, names):
 		result = ran()
 		passed, took, lines = bento_results(result.text).get(name, (False, 0, None))
 		if lines is None:
-			fail('bento-test exited with status %d before it\n%s' % (result.code, result.err.strip()))
+			error = result.err.strip()
+			fail('bento-test exited with status %d before it%s' % (result.code, error and '\n' + error))
 		elif not passed:
 			fail('\n'.join(lines))
 		return took, [('bento-test', True, took)]
@@ -566,6 +567,13 @@ def algebra_numbers():
 	ir = expect(opt_ir('optalgebra-numbers'))
 	ir.count(r' = fgeq | = fgt ', 2)
 	ir.count(r' = flt ', 1)
+
+
+@test
+def fold_compares():
+	ir = expect(opt_ir('optfold-compares'))
+	ir.count(r'^\s+return \$-1$', 4)
+	ir.lacks(r'^\s+return \$255$')
 
 
 @test

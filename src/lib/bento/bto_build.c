@@ -786,12 +786,6 @@ static SKDIROperand bto_build_place(BTOBuild* build, BTOASTNode* node) {
 	return bto_build_fail(build, node->location[0], "this has no place in memory");
 }
 
-static SKDIROperand bto_build_comparable(const SKDType* type, SKDIROperand operand, SKDBool real) {
-	return real
-		? skd_ir_literal(operand.word)
-		: skd_ir_literal_of(&SKD_TYPE_I64, skd_ir_literal_imm(type, operand));
-}
-
 static SKDIROperand bto_build_operation(BTOBuild* build, BTOTokenKind token, const SKDType* type,
                                         const SKDType* left, const SKDType* right, SKDIROperand lhs,
                                         SKDIROperand rhs)
@@ -804,17 +798,6 @@ static SKDIROperand bto_build_operation(BTOBuild* build, BTOTokenKind token, con
 	if (op == SKD_OPERATOR_MUL && right && skd_type_product(left, right, &cols, &rows)) {
 		return bto_build_value(build, SKD_IR_MFMUL, type, operands + 1, 2);
 	} else if (skd_type_is_generic(left)) {
-		if (right && lhs.literal && rhs.literal) {
-			const SKDBool real = skd_type_kinds(left) == 1u << SKD_SCALAR_KIND_FLOAT;
-			const SKDIROperand pair[2] = {
-				bto_build_comparable(left, lhs, real), bto_build_comparable(right, rhs, real)
-			};
-			const SKDScalarKind kind = real ? SKD_SCALAR_KIND_FLOAT : SKD_SCALAR_KIND_SINT;
-			SKDIROperand folded;
-			if (skd_ir_fold_compare(skd_ir_pick(op, kind, 2), pair, &folded)) {
-				return folded;
-			}
-		}
 		return bto_build_value(build, SKD_IR_PICK_CONST, type, operands, count + 1);
 	}
 	const SKDIROpcode opcode = op == SKD_OPERATOR_AT && rhs.literal
