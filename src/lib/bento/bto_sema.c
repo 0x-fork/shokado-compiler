@@ -324,6 +324,7 @@ struct BTOSema {
 	SKDMap(SKDString, SKDUint32)           modules;     // host modules by name, the last of each, backed by a scratch arena of the context
 	SKDMap(SKDString, BTOSemaRange)        imported;    // symbols in scope 0 of each import by name, backed by a scratch arena of the context
 	SKDTable                               unqualified; // imported symbols in scope 0, backed by a scratch arena of the context
+	SKDSet(SKDString)                      used;        // modules brought in whole by 'using module', backed by a scratch arena of the context
 	SKDTypeCloner                          cloner;
 	SKDBool                                importing;
 	const SKDType*                         types[BTO_SEMA_TYPE_COUNT];
@@ -9046,6 +9047,7 @@ static void bto_sema_using(BTOSema* sema, BTOASTNode* decl) {
 	const SKDLength split = using_module ? skd_string_length(name) : skd_string_index(name, ':');
 	const SKDString module = skd_string_slice(name, 0, split);
 	SKDUint32 from = 0;
+	SKDUint32 found = 0;
 	if (!using_module && split == skd_string_length(name)) {
 		bto_sema_fail(sema, decl, "'using' requires a qualified name, as in 'using std::normalize;'");
 		return;
@@ -9054,8 +9056,11 @@ static void bto_sema_using(BTOSema* sema, BTOASTNode* decl) {
 		return;
 	} else if (!bto_sema_find_module(sema, module)) {
 		return;
+	} else if (using_module && skd_set_find(skd_string, &sema->used, module, &found)) {
+		return;
 	} else if (using_module) {
 		const BTOSemaRange range = sema->imported.values[from];
+		skd_set_insert(sema->ctx, skd_string, &sema->used, module);
 		for (SKDLength i = range.first; i < range.end; i++) {
 			const SKDString symbol = sema->scopes[0].symbols[i].name;
 			bto_sema_add_alias(sema, decl, i, skd_string_drop(symbol, split + 2));
@@ -9272,7 +9277,7 @@ static void bto_sema_reserve_imports(BTOSema* sema) {
 #define BTO_SEMA_SCRATCH(o, V, H, M, S) \
 	H(o, compile_time) S(o, signatures, 64) M(o, members, 64) M(o, walks, 16) \
 	M(o, forms, 64) M(o, bodies, 16) M(o, modules, 8) M(o, imported, 8) H(o, unqualified) \
-	V(o, scopes, BTOSemaScope, 8) V(o, edges, BTOSemaEdge, 64) \
+	S(o, used, 4) V(o, scopes, BTOSemaScope, 8) V(o, edges, BTOSemaEdge, 64) \
 	V(o, builtins, const SKDType*, 64) V(o, pending, BTOSemaPending, 8) V(o, pended, SKDArg, 16) \
 	V(o, order, SKDUint32, 16) V(o, uses, BTOSemaUse, 16) V(o, vars, BTOSemaVar*, 64) \
 	V(o, links, BTOSemaLink, 64)

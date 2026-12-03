@@ -216,10 +216,12 @@ def write(name, data):
 
 # Compile the program made for a size and for four times that size, and fail when the time grows by
 # more than twice the size does, as it would for work that grows with the square of the size.
-def scales(name, program, size, *flags):
+def scales(name, program, size, *flags, setup=None):
 	took = []
 	for n in (size, 4 * size):
 		path = write('%s.%d.bento' % (name, n), program(n))
+		if setup:
+			setup(n)
 		start = time.perf_counter()
 		bto_c(*flags, '-o', NULL, path)
 		took.append(time.perf_counter() - start)
@@ -597,6 +599,24 @@ def narrow_loads():
 def ifconv_ternary():
 	expect(glsl('optifconv-ternary', 'paint', '--opt')).lacks(r'^\s*if \(')
 	expect(glsl('optifconv-ternary', 'main', '--opt')).count(r'^\s*if \(', 3)
+
+
+def exports(n):
+	text = 'module big;\n' + ''.join('export const B%d: u32 = %d;\n' % (i, i) for i in range(n))
+	bto_c('-o', work('using') / 'big.sbc', write('using/big.bento', text))
+
+
+def usings(n):
+	return ('import big;\n' + 'using module big;\n' * n +
+		'struct Data { [[storage(0)]] v: [array; _]u32 }\n'
+		'[[stage(.Compute), workgroup_size(1)]]\n'
+		'fn main(d: Data) { d.v[0] = B7 + B%d; }\n' % (n - 1))
+
+
+# Saying 'using module' again for a module already brought in costs nothing more.
+@test
+def using_modules():
+	scales('using', usings, 500, '-i', work('using'), setup=exports)
 
 
 def domain_table(n):
