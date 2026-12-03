@@ -5860,6 +5860,21 @@ static const SKDType* bto_sema_exponent(BTOSema* sema, const BTOASTNode* node, c
 		: bto_sema_report_operator(sema, node, bto_sema_default_var(sema, value), SKD_NULLPTR);
 }
 
+static const SKDConst* bto_sema_folded(BTOSema* sema, BTOASTNode* node) {
+	const SKDBool folds = !skd_type_is_generic(node->resolved)
+	                   && bto_sema_is_constant(sema, node, BTO_SEMA_CONST_COMPILE_TIME)
+	                   && !bto_sema_instanced(sema, node) && bto_sema_ok(bto_sema_fold(sema, node));
+	return folds ? node->constant : SKD_NULLPTR;
+}
+
+static SKDBool bto_sema_folded_lane(const SKDConst* folded, SKDLength i, SKDUint64* lane) {
+	if (!folded || i >= skd_slice_length(folded->values)) {
+		return false;
+	}
+	*lane = skd_slice_load(folded->values, i);
+	return true;
+}
+
 static SKDLength bto_sema_lane_forms(BTOSema* sema, BTOASTNode* operand, BTOAffine* lanes) {
 	const SKDType* const type = operand->resolved;
 	const SKDLength n_lanes = skd_type_lanes(type);
@@ -5872,16 +5887,14 @@ static SKDLength bto_sema_lane_forms(BTOSema* sema, BTOASTNode* operand, BTOAffi
 			}
 		}
 		return n_lanes;
-	} else if (skd_type_is_generic(type)
-	        || !bto_sema_is_constant(sema, operand, BTO_SEMA_CONST_COMPILE_TIME)
-	        || bto_sema_instanced(sema, operand) || !bto_sema_ok(bto_sema_fold(sema, operand)))
-	{
+	}
+	const SKDConst* const folded = bto_sema_folded(sema, operand);
+	if (!folded) {
 		return 0;
 	}
-	const SKDLength n_values = SKD_MIN(skd_slice_length(operand->constant->values), 4);
+	const SKDLength n_values = SKD_MIN(skd_slice_length(folded->values), 4);
 	for (SKDLength i = 0; i < n_values; i++) {
-		const SKDUint64 lane = skd_slice_load(operand->constant->values, i);
-		lanes[i] = bto_affine_exact(bto_affine_value(type, lane));
+		lanes[i] = bto_affine_exact(bto_affine_value(type, skd_slice_load(folded->values, i)));
 	}
 	return n_values;
 }
@@ -5918,14 +5931,17 @@ static const SKDType* bto_sema_check_defined(BTOSema* sema, const BTOASTNode* no
 	}
 	const SKDBool sint = !shift && (skd_type_kinds(type) & SKD_KINDS_SINT) != 0;
 	const SKDType* const part = skd_type_scalar_part(type);
+	const SKDConst* const folded = bto_sema_folded(sema, operand);
+	const SKDBool negative = skd_type_scalar_of(operand->resolved).kind == SKD_SCALAR_KIND_SINT;
+	const SKDUint32 bits = part->kind == SKD_TYPE_KIND_PARAM
+		? BTO_SEMA_LEAST[SKD_SCALAR_KIND_SINT]
+		: part->as.scalar.bits;
 	BTOSemaBuffer spelled;
 	SKDStream* const stream = bto_sema_stream(&spelled);
 	BTOAffineSet allowed;
 	SKDLocation at;
+	SKDUint64 lane = 0;
 	if (shift) {
-		const SKDUint32 bits = part->kind == SKD_TYPE_KIND_PARAM
-			? BTO_SEMA_LEAST[SKD_SCALAR_KIND_SINT]
-			: part->as.scalar.bits;
 		allowed = bto_affine_set(0, (SKDSint64)bits - 1);
 		at = operand->location[0];
 		skd_fmt(stream, "the shift amount must be in 0..<{}", bits);
@@ -5936,6 +5952,12 @@ static const SKDType* bto_sema_check_defined(BTOSema* sema, const BTOASTNode* no
 	}
 	const SKDString reason = bto_sema_text(&spelled);
 	for (SKDLength i = 0; i < n_lanes; i++) {
+		const SKDBool known = bto_sema_folded_lane(folded, i, &lane);
+		if (known && shift && (!negative || (SKDSint64)lane >= 0) && lane < bits) {
+			continue;
+		} else if (known && !shift && lane != 0) {
+			continue;
+		}
 		const SKDType* const result =
 			bto_sema_prove(sema, at, &lanes[i], &allowed, reason, BTO_SEMA_WHEN);
 		bto_sema_propagate(result);
@@ -5958,9 +5980,12 @@ static const SKDType* bto_sema_check_defined(BTOSema* sema, const BTOASTNode* no
 		}
 		skd_fmt(bto_sema_stream(&smallest), "this can divide the smallest '{}' by -1", part);
 		const SKDString reason = bto_sema_text(&smallest);
-		const SKDLength lane = SKD_MIN(i, n_lanes - 1);
+		const SKDLength at_lane = SKD_MIN(i, n_lanes - 1);
+		if (bto_sema_folded_lane(folded, at_lane, &lane) && (SKDSint64)lane != -1) {
+			continue;
+		}
 		const SKDType* const result =
-			bto_sema_prove(sema, at, &lanes[lane], &other, reason, BTO_SEMA_WHEN);
+			bto_sema_prove(sema, at, &lanes[at_lane], &other, reason, BTO_SEMA_WHEN);
 		bto_sema_propagate(result);
 	}
 	return type;
