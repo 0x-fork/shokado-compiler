@@ -1741,7 +1741,7 @@ static void skd_dxil_prepare(void* udata, const SKDIRFunction* function) {
 	skd_vec_resize(dxil->base.ctx, dxil->values, count);
 	skd_memory_fill(dxil->values, 0, sizeof *dxil->values * count);
 	skd_bitset_resize(dxil->base.ctx, &dxil->nonuniform, count);
-	skd_ir_find_nonuniform(dxil->base.module, function, &dxil->nonuniform);
+	skd_ir_find_nonuniform(dxil->base.module, function, &dxil->nonuniform, dxil->base.ctx);
 }
 
 static SKDUint64 skd_dxil_extended(SKDDXIL* dxil, SKDDXILOp op, const SKDIRInst* inst) {

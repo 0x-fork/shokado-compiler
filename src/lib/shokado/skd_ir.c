@@ -721,45 +721,55 @@ const SKDIRGlobal* skd_ir_find_unset(const SKDIRModule* module, const SKDIRFunct
 	return read.global;
 }
 
+static SKDBool skd_ir_add_uses(void* udata, SKDIRInst* inst) {
+	SKDIRUses* const uses = (SKDIRUses*)udata;
+	const SKDIRValues operands = skd_ir_operands(inst);
+	for skd_slice_enumerate(i, operands) {
+		if (!skd_ir_is_literal_at(inst, i)) {
+			const SKDIRValue value = skd_slice_load(operands, i);
+			const SKDIRUse use = { inst, uses->heads[value] };
+			skd_vec_push(uses->ctx, uses->list, use);
+			uses->heads[value] = (SKDUint32)skd_vec_length(uses->list);
+		}
+	}
+	return true;
+}
+
+void skd_ir_uses_init(SKDIRUses* uses, const SKDIRFunction* fn, SKDContext* ctx) {
+	const SKDLength n_values = skd_slice_length(fn->values);
+	uses->ctx = ctx;
+	uses->scratch = skd_acquire_scratch(ctx);
+	uses->heads = SKD_ALLOC_ARRAY(ctx, &uses->scratch->allocator, SKDUint32, n_values, true);
+	uses->list = skd_acquire_scratch_vec(ctx, SKDIRUse, 64);
+	skd_ir_visit(fn, skd_ir_body(fn), skd_ir_add_uses, uses);
+}
+
+void skd_ir_uses_fini(SKDIRUses* uses) {
+	skd_release_scratch_vec(uses->ctx, uses->list);
+	skd_release_scratch(uses->ctx, uses->scratch);
+}
+
 typedef struct SKDIRNonuniform SKDIRNonuniform;
 
 struct SKDIRNonuniform {
 	const SKDIRModule*   module;
 	const SKDIRFunction* fn;
 	SKDBitset*           values;
-	SKDBool              changed;
+	SKDContext*          ctx;
+	SKDVec(SKDIRValue)   pending; // marked values whose readers are not marked yet, backed by a scratch arena of the context
 };
 
 static void skd_ir_mark_nonuniform(SKDIRNonuniform* walk, SKDIRValue value) {
-	if (skd_bitset_test(walk->values, value)) {
-		return;
+	if (!skd_bitset_test(walk->values, value)) {
+		skd_bitset_mark(walk->values, value);
+		skd_vec_push(walk->ctx, walk->pending, value);
 	}
-	walk->changed = true;
-	skd_bitset_mark(walk->values, value);
 }
 
-static SKDBool skd_ir_is_nonuniform(const SKDIRNonuniform* walk, const SKDIRInst* inst) {
-	const SKDIROpcode opcode = skd_ir_opcode(inst);
-	const SKDIRValues operands = skd_ir_operands(inst);
-	if (opcode == SKD_IR_NURI || opcode == SKD_IR_CALL) {
-		return true;
-	}
-	for skd_slice_enumerate(i, operands) {
-		if (skd_ir_is_literal_at(inst, i)) {
-			continue;
-		} else if (skd_bitset_test(walk->values, skd_slice_load(operands, i))) {
-			return true;
-		}
-	}
-	return false;
-}
-
-static SKDBool skd_ir_check_nonuniform(void* udata, SKDIRInst* inst) {
-	SKDIRNonuniform* const walk = (SKDIRNonuniform*)udata;
+// Mark what 'inst' defines as non-uniform, or for a store the variable it writes.
+static void skd_ir_spread_nonuniform(SKDIRNonuniform* walk, const SKDIRInst* inst) {
 	const SKDIRValue result = skd_ir_result(inst);
-	if (!skd_ir_is_nonuniform(walk, inst)) {
-		return true;
-	} else if (skd_ir_opcode(inst) == SKD_IR_STORE) {
+	if (skd_ir_opcode(inst) == SKD_IR_STORE) {
 		SKDIRValue root = skd_ir_index(inst, 0);
 		for (const SKDIRInst* def = skd_ir_value_def(walk->fn, root);
 		     def && skd_ir_opcode(def) == SKD_IR_ACCESS; def = skd_ir_value_def(walk->fn, root))
@@ -771,20 +781,37 @@ static SKDBool skd_ir_check_nonuniform(void* udata, SKDIRInst* inst) {
 	for (SKDUint32 n = skd_ir_result_count(walk->module, walk->fn, inst), i = 0; i < n; i++) {
 		skd_ir_mark_nonuniform(walk, result + i);
 	}
-	return true;
 }
 
-void skd_ir_find_nonuniform(const SKDIRModule* module, const SKDIRFunction* fn, SKDBitset* values) {
+// Parameters of functions that aren't entry points are non-uniform, and so is what calls and nuri
+// define, whatever they read. Each value marked makes what its readers define non-uniform in turn.
+void skd_ir_find_nonuniform(const SKDIRModule* module, const SKDIRFunction* fn, SKDBitset* values,
+                            SKDContext* ctx)
+{
 	const SKDLength n_args = fn->stage == SKD_IR_STAGE_NONE ? skd_slice_length(fn->args) : 0;
-	SKDIRNonuniform walk = { module, fn, values, true };
+	SKDIRNonuniform walk = { module, fn, values, ctx, SKD_NULLPTR };
+	SKDIRUses uses;
+	skd_ir_uses_init(&uses, fn, ctx);
+	walk.pending = skd_acquire_scratch_vec(ctx, SKDIRValue, 64);
 	skd_bitset_clear_range(values, 0, values->size);
 	for (SKDLength i = 0; i < n_args; i++) {
-		skd_bitset_mark(values, skd_slice_load(fn->args, i));
+		skd_ir_mark_nonuniform(&walk, skd_slice_load(fn->args, i));
 	}
-	while (walk.changed) {
-		walk.changed = false;
-		skd_ir_visit(fn, skd_ir_body(fn), skd_ir_check_nonuniform, &walk);
+	for skd_slice_enumerate(value, fn->values) {
+		const SKDIRInst* const def = skd_slice_addr(fn->values, value)->def;
+		const SKDIROpcode opcode = def ? skd_ir_opcode(def) : SKD_IR_NOP;
+		if (opcode == SKD_IR_NURI || opcode == SKD_IR_CALL) {
+			skd_ir_mark_nonuniform(&walk, (SKDIRValue)value);
+		}
 	}
+	while (skd_vec_length(walk.pending) != 0) {
+		const SKDIRValue value = skd_vec_pop(walk.pending);
+		for skd_ir_uses_each(use, &uses, value) {
+			skd_ir_spread_nonuniform(&walk, use->inst);
+		}
+	}
+	skd_release_scratch_vec(ctx, walk.pending);
+	skd_ir_uses_fini(&uses);
 }
 
 // Instructions are visited before the nested blocks, and blocks a branch leads to after the block

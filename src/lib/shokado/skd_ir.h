@@ -853,7 +853,39 @@ SKD_API void skd_ir_store_operand(SKDIRInst* inst, SKDLength index, SKDIROperand
 SKD_API SKDBool skd_ir_falls_through(const SKDIRFunction* function, const SKDIRInst* inst);
 SKDBool skd_ir_has_const_ops(const SKDIRFunction* fn);
 const SKDIRGlobal* skd_ir_find_unset(const SKDIRModule* module, const SKDIRFunction* fn);
-void skd_ir_find_nonuniform(const SKDIRModule* module, const SKDIRFunction* fn, SKDBitset* values);
+void skd_ir_find_nonuniform(const SKDIRModule* module, const SKDIRFunction* fn, SKDBitset* values,
+                            SKDContext* ctx);
+
+typedef struct SKDIRUse  SKDIRUse;
+typedef struct SKDIRUses SKDIRUses;
+
+struct SKDIRUse {
+	SKDIRInst* inst;
+	SKDUint32  next; // the next use of the same value plus one, or 0
+};
+
+// The instructions that read each value of a function.
+struct SKDIRUses {
+	SKDContext*      ctx;
+	SKDArena*        scratch;
+	SKDUint32*       heads; // first use of each value plus one, or 0
+	SKDVec(SKDIRUse) list;  // backed by a scratch arena of the context
+};
+
+void skd_ir_uses_init(SKDIRUses* uses, const SKDIRFunction* fn, SKDContext* ctx);
+void skd_ir_uses_fini(SKDIRUses* uses);
+
+SKD_INLINE const SKDIRUse* skd_ir_uses_first(const SKDIRUses* uses, SKDIRValue value) {
+	const SKDUint32 at = uses->heads[value];
+	return at ? &uses->list[at - 1] : SKD_NULLPTR;
+}
+
+SKD_INLINE const SKDIRUse* skd_ir_uses_next(const SKDIRUses* uses, const SKDIRUse* use) {
+	return use->next ? &uses->list[use->next - 1] : SKD_NULLPTR;
+}
+
+#define skd_ir_uses_each(id, uses, value) \
+	(const SKDIRUse* id = skd_ir_uses_first((uses), (value)); id; id = skd_ir_uses_next((uses), id))
 SKD_API SKDBool skd_ir_find_symbol(SKDIRModule* module, SKDContext* ctx, SKDString name,
                                    SKDIRSymbolKind kind, SKDLength* cursor, SKDUint32* id);
 const SKDIRGlobal* skd_ir_loaded_constant(const SKDIRModule* module, const SKDIRFunction* fn,

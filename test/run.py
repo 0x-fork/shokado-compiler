@@ -703,6 +703,25 @@ def dxil_array_loads():
 	scales('dxil-loads', 2500, compiled('dxil-loads', copied_array, '--gen=dxil', '--entry=main'))
 
 
+def rotated(n):
+	lets = ''.join('\tlet a%d: u32 = %d;\n' % (i, i) for i in range(1, n + 1))
+	moves = ''.join('\t\ta%d = a%d;\n' % (i, i + 1) for i in range(1, n))
+	return ('struct Data { [[storage(0)]] v: [array; _]u32 }\n'
+		'fn h(x: u32, n: u32) -> u32 {\n%s\tfor let i: u32 = 0; i < n; i += 1 {\n%s\t\ta%d = x;\n'
+		'\t}\n\treturn a1;\n}\n'
+		'[[stage(.Compute), workgroup_size(1)]]\n'
+		'fn main(d: Data) { d.v[0] = h(d.v[1], d.v[2]); }\n' % (lets, moves, n))
+
+
+# SPIR-V and DXIL find non-uniform values in time that grows with the function, even when values
+# pass it along a chain of loop PHIs.
+@test
+def nonuniform_chains():
+	for target in ('spirv', 'dxil'):
+		name = 'nonuniform-' + target
+		scales(name, 500, compiled(name, rotated, '--gen=' + target, '--entry=main'))
+
+
 def domain_table(n):
 	values = ', '.join(str(2 * k) for k in range(n))
 	keys = ', '.join('%d..=%d = %d' % (2 * k, 2 * k, k) for k in range(n))

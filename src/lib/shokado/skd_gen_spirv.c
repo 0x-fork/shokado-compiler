@@ -2368,7 +2368,7 @@ static SKDBool skd_spirv_mark_uses(void* udata, SKDIRInst* inst) {
 static void skd_spirv_begin(SKDSPIRV* spirv, const SKDIRFunction* function) {
 	spirv->base.function = function;
 	skd_bitset_resize(spirv->base.ctx, &spirv->nonuniform, skd_slice_length(function->values));
-	skd_ir_find_nonuniform(spirv->base.module, function, &spirv->nonuniform);
+	skd_ir_find_nonuniform(spirv->base.module, function, &spirv->nonuniform, spirv->base.ctx);
 	skd_vec_clear(spirv->values);
 	skd_vec_clear(spirv->sections[SKD_SPIRV_HEAD]);
 	skd_vec_clear(spirv->sections[SKD_SPIRV_LOCALS]);
