@@ -979,9 +979,9 @@ SKD_API SKDIROperand skd_ir_build_binary(SKDIRBuilder* builder, SKDIROpcode opco
 SKD_API SKDIROperand skd_ir_build_ternary(SKDIRBuilder* builder, SKDIROpcode opcode,
                                           const SKDType* type, SKDIROperand a, SKDIROperand b,
                                           SKDIROperand c);
-SKD_API SKDIROperand skd_ir_build_cast(SKDIRBuilder* builder, SKDIROpcode opcode,
-                                       const SKDType* type, SKDIROperand value,
-                                       const SKDType* from);
+SKD_API SKDIROperand skd_ir_build_typed(SKDIRBuilder* builder, SKDIROpcode opcode,
+                                        const SKDType* type, const SKDType* named,
+                                        const SKDIROperand* operands, SKDUint32 count);
 SKD_API SKDIROperand skd_ir_build_literal(SKDIRBuilder* builder, const SKDType* type,
                                           SKDUint64 imm);
 SKD_API SKDIROperand skd_ir_build_folded(SKDIRBuilder* builder, const SKDType* type,

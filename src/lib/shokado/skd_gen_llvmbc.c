@@ -1126,13 +1126,14 @@ static SKDUint64 skd_llvmbc_apply(SKDLLVMBCGen* gen, SKDUint32 operation, SKDUin
 const SKDType* skd_llvmbc_spread(SKDLLVMBCGen* gen, const SKDIRInst* inst, SKDUint64* a,
                                  SKDUint64* b)
 {
-	const SKDType* const left = skd_llvmbc_operand_type(gen, inst, 0);
-	const SKDType* const right = skd_llvmbc_operand_type(gen, inst, 1);
+	const SKDLength first = skd_ir_names_type(skd_ir_opcode(inst));
+	const SKDType* const left = skd_llvmbc_operand_type(gen, inst, first);
+	const SKDType* const right = skd_llvmbc_operand_type(gen, inst, first + 1);
 	const SKDType* const wide = skd_type_lanes(left) >= skd_type_lanes(right) ? left : right;
 	const SKDUint32 lanes = skd_type_lanes(wide);
 	const SKDUint32 type = skd_llvmbc_lower(gen, wide);
-	*a = skd_llvmbc_splat(gen, skd_llvmbc_value(gen, inst, 0), type, lanes);
-	*b = skd_llvmbc_splat(gen, skd_llvmbc_value(gen, inst, 1), type, lanes);
+	*a = skd_llvmbc_splat(gen, skd_llvmbc_value(gen, inst, first), type, lanes);
+	*b = skd_llvmbc_splat(gen, skd_llvmbc_value(gen, inst, first + 1), type, lanes);
 	return wide;
 }
 
@@ -1141,14 +1142,15 @@ const SKDType* skd_llvmbc_spread(SKDLLVMBCGen* gen, const SKDIRInst* inst, SKDUi
 static SKDUint64 skd_llvmbc_operation(SKDLLVMBCGen* gen, const SKDIRInst* inst, const SKDType* type,
                                       SKDUint32 operation)
 {
-	const SKDLength count = skd_slice_length(skd_ir_operands(inst));
+	const SKDLength first = skd_ir_names_type(skd_ir_opcode(inst));
+	const SKDLength count = skd_slice_length(skd_ir_operands(inst)) - first;
 	const SKDUint32 result = skd_llvmbc_lower(gen, type);
 	SKDUint64 a = 0;
 	SKDUint64 b = 0;
 	if (count == 2) {
 		skd_llvmbc_spread(gen, inst, &a, &b);
 	} else {
-		a = skd_llvmbc_value(gen, inst, 0);
+		a = skd_llvmbc_value(gen, inst, first);
 	}
 	const SKDScalarType scalar = skd_llvmbc_lane(type);
 	const SKDUint32 lanes = skd_type_lanes(type);

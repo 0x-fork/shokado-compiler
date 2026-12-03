@@ -36,10 +36,16 @@ static SKDUint64 skd_opt_bits_literal(const SKDOptBits* bits, const SKDIRInst* i
 	return skd_ir_operand_literal(bits->pass.module, bits->pass.function, inst, at).imm;
 }
 
+static SKDLength skd_opt_bits_pair(const SKDIRInst* inst, SKDLength i) {
+	const SKDLength first = skd_ir_names_type(skd_ir_opcode(inst));
+	return i == first ? first + 1 : first;
+}
+
 static SKDUint64 skd_opt_bits_other(const SKDOptBits* bits, const SKDIRInst* inst, SKDLength i,
                                     SKDUint64 fallback)
 {
-	return skd_ir_is_literal_at(inst, 1 - i) ? skd_opt_bits_literal(bits, inst, 1 - i) : fallback;
+	const SKDLength other = skd_opt_bits_pair(inst, i);
+	return skd_ir_is_literal_at(inst, other) ? skd_opt_bits_literal(bits, inst, other) : fallback;
 }
 
 static SKDBool skd_opt_bits_amount(const SKDOptBits* bits, const SKDIRInst* inst, SKDLength i,
@@ -70,12 +76,14 @@ static SKDBool skd_opt_bits_field(const SKDOptBits* bits, const SKDIRInst* inst,
 static SKDUint64 skd_opt_bits_compare(const SKDOptBits* bits, const SKDIRInst* inst,
                                       SKDIRDemand demand, SKDLength i, SKDUint64 all)
 {
+	const SKDLength other = skd_opt_bits_pair(inst, i);
 	const SKDBool inclusive = demand == SKD_IR_DEMAND_ILEQ || demand == SKD_IR_DEMAND_ULEQ;
 	const SKDBool sign = demand == SKD_IR_DEMAND_ILT || demand == SKD_IR_DEMAND_ILEQ;
-	if (!skd_ir_is_literal_at(inst, 1 - i)) {
+	if (!skd_ir_is_literal_at(inst, other)) {
 		return all;
 	}
-	const SKDUint64 bound = (skd_opt_bits_literal(bits, inst, 1 - i) + (inclusive != (i == 1))) & all;
+	const SKDUint64 limit = skd_opt_bits_literal(bits, inst, other);
+	const SKDUint64 bound = (limit + (inclusive != (other < i))) & all;
 	return (all & ~((bound - 1) & ~bound)) | (sign ? all ^ (all >> 1) : 0);
 }
 

@@ -52,7 +52,7 @@ static const Mutation VERIFY_MUTATIONS[] = {
 	VERIFY_MUTATION(0, "fill", STORE, 2, SKD_IR_BIND_CONSTANT, "store: has operands"),
 	VERIFY_MUTATION(0, "paint", OPCODE, SKD_IR_CONSTRUCT, SKD_IR_FSIN,
 		"fsin: has operands or results its opcode does not allow"),
-	VERIFY_MUTATION(0, "paint", OPCODE, SKD_IR_UNDEF, SKD_IR_ALLOCA,
+	VERIFY_MUTATION(0, "paint", OPCODE, SKD_IR_GLOBAL, SKD_IR_ALLOCA,
 		"alloca: isn't with the allocas at the top of the body"),
 	VERIFY_MUTATION(0, "soften", OPCODE, SKD_IR_FSMOOTHSTEP, SKD_IR_FSTEP,
 		"fstep: has operands or results its opcode does not allow"),
@@ -530,7 +530,8 @@ static SKDBool verify_cast(Suite* suite, SKDIROpcode opcode, SKDScalarKind from,
 	skd_ir_builder_init(&b, &module, ctx);
 	if (fn) {
 		skd_ir_function_begin(&b, SKD_STRING("cast"), fn, SKD_IR_LINKAGE_INTERNAL, false);
-		const SKDIROperand made = skd_ir_build_cast(&b, opcode, target, skd_ir_value(1), source);
+		const SKDIROperand param = skd_ir_value(1);
+		const SKDIROperand made = skd_ir_build_typed(&b, opcode, target, source, &param, 1);
 		skd_ir_build_terminator(&b, SKD_IR_RETURN, &made, 1);
 		skd_ir_function_end(&b);
 	}
@@ -558,7 +559,8 @@ static SKDBool verify_classify(Suite* suite, SKDBool domain, SKDString message) 
 	skd_ir_builder_init(&b, &module, ctx);
 	if (fn) {
 		skd_ir_function_begin(&b, SKD_STRING("normal"), fn, SKD_IR_LINKAGE_INTERNAL, false);
-		const SKDIROperand made = skd_ir_build_cast(&b, SKD_IR_ISNORMAL, b32, skd_ir_value(1), source);
+		const SKDIROperand param = skd_ir_value(1);
+		const SKDIROperand made = skd_ir_build_typed(&b, SKD_IR_ISNORMAL, b32, source, &param, 1);
 		skd_ir_build_terminator(&b, SKD_IR_RETURN, &made, 1);
 		skd_ir_function_end(&b);
 	}
@@ -648,7 +650,8 @@ static SKDBool verify_build(SKDIRModule* module, SKDContext* ctx, enum Fold whic
 		o[1] = skd_ir_build_ternary(&b, SKD_IR_SELECT, vec, skd_ir_literal(1), other, r2);
 	} else {
 		const SKDIROperand v = skd_ir_build_unary(&b, SKD_IR_LOAD, vec, p);
-		const SKDIROperand c = skd_ir_build_binary(&b, SKD_IR_FLT, bvec, v, lanes[0]);
+		const SKDIROperand pair[2] = { v, lanes[0] };
+		const SKDIROperand c = skd_ir_build_typed(&b, SKD_IR_FLT, bvec, vec, pair, 2);
 		const SKDIROperand r = skd_ir_build_binary(&b, SKD_IR_LAND, bvec, skd_ir_literal(0), c);
 		o[1] = skd_ir_build_ternary(&b, SKD_IR_SELECT, vec, r, v, skd_ir_build_f32(&b, 0.0f));
 	}
@@ -1062,7 +1065,7 @@ static SKDBool verify_literal_case(Suite* suite, const LiteralCase* test) {
 		if (test->space == SPACE_STORAGE) {
 			operands[0] = skd_ir_build_binary(&b, SKD_IR_ACCESS, pointer, skd_ir_value(1), zero);
 		} else if (test->space == SPACE_THREAD) {
-			operands[0] = skd_ir_build_value(&b, SKD_IR_ALLOCA, local, SKD_NULLPTR, 0);
+			operands[0] = skd_ir_build_typed(&b, SKD_IR_ALLOCA, local, u32, SKD_NULLPTR, 0);
 		} else if (test->space == SPACE_IMAGE) {
 			operands[0] = verify_texel(&b, &module, ctx, u32);
 		}

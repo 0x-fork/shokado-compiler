@@ -1715,14 +1715,20 @@ static SKDIROperand skd_lower_arith_build(SKDLower* arith, const SKDLowerNode* n
 	const SKDIROpcode opcode = (SKDIROpcode)node->code;
 	const SKDType* const lane = skd_lower_arith_lane(arith->type);
 	const SKDType* type = arith->type;
-	SKDIROperand operands[3];
-	SKDUint32 n_operands = 0;
+	const SKDType* operand = arith->type;
+	SKDIROperand operands[4];
+	SKDUint32 n_operands = skd_ir_names_type(opcode);
 	if (node->kind == SKD_LOWER_NODE_LANE) {
 		type = lane;
+		operand = lane;
 	} else if (node->kind == SKD_LOWER_NODE_FIRST) {
 		type = skd_lower_arith_arg_type(arith, 0);
+		operand = type;
 	} else if (node->kind == SKD_LOWER_NODE_TEST || node->kind == SKD_LOWER_NODE_LANE_TEST) {
-		type = skd_lower_arith_test(arith, node->kind == SKD_LOWER_NODE_TEST ? arith->type : lane);
+		operand = node->kind == SKD_LOWER_NODE_TEST ? arith->type : lane;
+		type = skd_lower_arith_test(arith, operand);
+	} else if (node->kind == SKD_LOWER_NODE_CAST) {
+		operand = skd_lower_arith_arg_type(arith, first->code);
 	}
 	if (node->kind == SKD_LOWER_NODE_ARG) {
 		return skd_lower_arith_arg(arith, node->code);
@@ -1735,14 +1741,14 @@ static SKDIROperand skd_lower_arith_build(SKDLower* arith, const SKDLowerNode* n
 		operands[n_operands++] = skd_lower_arith_build(arith, nodes, at);
 	}
 	(*at)++;
+	if (skd_ir_names_type(opcode)) {
+		operands[0] = skd_lower_named(&arith->pass, operand);
+	}
 	if (node == nodes) {
 		skd_lower_rebuild(&arith->pass, arith->slot, opcode, operands, n_operands);
 		return SKD_IR_NONE;
 	} else if (node->kind == SKD_LOWER_NODE_DOT) {
 		return skd_lower_arith_dot(arith, arith->type, operands[0], operands[1]);
-	} else if (node->kind == SKD_LOWER_NODE_CAST) {
-		const SKDType* const from = skd_lower_arith_arg_type(arith, first->code);
-		return skd_lower_cast(arith, opcode, arith->type, operands[0], from);
 	}
 	return skd_lower_emit(arith, opcode, type, operands, n_operands);
 }

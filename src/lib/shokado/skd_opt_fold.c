@@ -163,8 +163,7 @@ static void skd_opt_fold_value(SKDOptFold* fold, SKDIRInst* inst) {
 	const SKDType* const type = skd_opt_fold_type(fold, result);
 	if (constant && skd_type_underlying(type)->kind == SKD_TYPE_KIND_SCALAR) {
 		const SKDUint64 lane = *skd_slice_data(constant->values);
-		const SKDUint64 imm = skd_ir_eval_canonicalize(&fold->eval, type, lane);
-		skd_ir_pass_replace(&fold->pass, result, skd_ir_literal_of(type, imm));
+		skd_ir_pass_replace(&fold->pass, result, skd_ir_eval_literal(&fold->eval, type, lane));
 	}
 }
 
@@ -188,8 +187,7 @@ static void skd_opt_fold_materialize(SKDOptFold* fold, SKDIRSlot* slot) {
 	const SKDType* const lane = *skd_slice_data(type->parts);
 	const SKDUint32 n_lanes = skd_type_lanes(type);
 	for (SKDUint32 i = 0; i < n_lanes; i++) {
-		const SKDUint64 imm = skd_ir_eval_canonicalize(&fold->eval, lane, skd_const_lane(constant, i));
-		lanes[i] = skd_ir_literal_of(lane, imm);
+		lanes[i] = skd_ir_eval_literal(&fold->eval, lane, skd_const_lane(constant, i));
 	}
 	const SKDAllocator* const allocator = &pass->module->arena.allocator;
 	skd_ir_inst_new(pass->ctx, allocator, SKD_IR_CONSTRUCT, 0, result, lanes, n_lanes, &construct);

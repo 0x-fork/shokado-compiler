@@ -508,9 +508,10 @@ static SKDBool skd_ir_instance_build(SKDIRInstancer* instancer, const SKDIRFunct
 		if (!skd_ir_instance_substitute(instancer, named, at, &type)) {
 			return false;
 		}
+		const SKDUint32 count = (SKDUint32)skd_slice_length(operands) - 1;
 		*first = opcode == SKD_IR_CONVERT
 			? skd_ir_build_convert(builder, values[1], type, types[0])
-			: skd_ir_build_cast(builder, (SKDIROpcode)opcode, types[0], values[1], type);
+			: skd_ir_build_typed(builder, (SKDIROpcode)opcode, types[0], type, values + 1, count);
 		return true;
 	} else if (opcode == SKD_IR_IV_CONST) {
 		*first = skd_ir_build_literal(builder, types[0], skd_vec_last(instancer->iv_values));
@@ -551,10 +552,13 @@ static SKDBool skd_ir_instance_build(SKDIRInstancer* instancer, const SKDIRFunct
 		if (!skd_ir_instance_substitute(instancer, from, at, &type)) {
 			return false;
 		}
-		skip = 1;
 		const SKDScalarKind kind = skd_type_scalar_of(type).kind;
 		const SKDUint32 arity = (SKDUint32)skd_slice_length(operands) - 1;
 		opcode = skd_ir_pick(*skd_slice_data(operands), kind, arity);
+		skip = !skd_ir_names_type(opcode);
+		if (!skip && !skd_ir_name_type(module, instancer->ctx, type, &values[0].word)) {
+			return false;
+		}
 	}
 	if (evaluates && opcode == SKD_IR_CALL && dropped == 0
 	 && !skd_ir_instance_evaluate_call(instancer, source, inst, values[0].word, at, &folded))

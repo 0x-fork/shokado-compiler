@@ -781,6 +781,18 @@ def algebra_split():
 
 
 @test
+def algebra_choose():
+	ir = opt_ir('optalgebra-choose')
+	wants = {'yes': r'^\treturn \$true$', 'no': r'^\treturn \$false$', 'choose': r'^\treturn %r1$'}
+	names = re.findall(r'^fn @((yes|no|choose)_\w+)\(', ir, re.M)
+	expect.equal(len(names), 209, 'the count of folded functions')
+	for name, kind in names:
+		body = expect(function(ir, name))
+		body.count(r'^\t', 1)
+		body.has(wants[kind])
+
+
+@test
 def algebra_canonical():
 	expect(opt_ir('optalgebra-canonical')).count(r' = fcanonicalize ', 1)
 

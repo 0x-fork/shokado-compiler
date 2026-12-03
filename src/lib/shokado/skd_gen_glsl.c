@@ -715,9 +715,10 @@ static void skd_glsl_splat(SKDGLSL* glsl, SKDStream* stream, const SKDIRInst* in
 static void skd_glsl_infix(SKDGLSL* glsl, SKDStream* stream, const SKDIRInst* inst,
                            SKDString symbol)
 {
-	skd_glsl_operand(glsl, stream, inst, 0);
+	const SKDLength first = skd_ir_names_type(skd_ir_opcode(inst));
+	skd_glsl_operand(glsl, stream, inst, first);
 	skd_fmt(stream, " {} ", symbol);
-	skd_glsl_operand(glsl, stream, inst, 1);
+	skd_glsl_operand(glsl, stream, inst, first + 1);
 }
 
 #define skd_glsl_print_call(glsl, stream, inst, name) \
@@ -739,36 +740,37 @@ static void skd_glsl_operator(SKDGLSL* glsl, SKDStream* stream, const SKDIRInst*
 	const SKDOperator op = SKD_GLSL_OPCODES[opcode].op;
 	const SKDString symbol = skd_operator_row(op)->name;
 	const SKDString vector = SKD_GLSL_OPCODES[opcode].name;
-	const SKDType* const left = skd_glsl_operand_type(glsl, inst, 0);
-	const SKDBool unary = skd_slice_length(skd_ir_operands(inst)) == 1;
+	const SKDLength first = skd_ir_names_type(opcode);
+	const SKDType* const left = skd_glsl_operand_type(glsl, inst, first);
+	const SKDBool unary = skd_slice_length(skd_ir_operands(inst)) == first + 1;
 	const SKDType* const wide = left->kind == SKD_TYPE_KIND_VECTOR || unary
 		? left
-		: skd_glsl_operand_type(glsl, inst, 1);
+		: skd_glsl_operand_type(glsl, inst, first + 1);
 	const SKDBool has_function = wide->kind == SKD_TYPE_KIND_VECTOR && skd_string_length(vector) != 0;
 	if (unary && !has_function) {
 		skd_stream_print(stream, symbol);
-		skd_glsl_operand(glsl, stream, inst, 0);
+		skd_glsl_operand(glsl, stream, inst, first);
 	} else if (unary) {
 		skd_glsl_print_call_(glsl, stream, inst, vector);
 	} else if (!has_function && (op == SKD_OPERATOR_LSHIFT || op == SKD_OPERATOR_RSHIFT)) {
 		// GLSL shifts a vector by a scalar but not a scalar by a vector.
-		skd_glsl_splat(glsl, stream, inst, 0, wide);
+		skd_glsl_splat(glsl, stream, inst, first, wide);
 		skd_fmt(stream, " {} ", symbol);
-		skd_glsl_operand(glsl, stream, inst, 1);
+		skd_glsl_operand(glsl, stream, inst, first + 1);
 	} else if (!has_function) {
 		skd_glsl_infix(glsl, stream, inst, symbol);
 	} else if (op == SKD_OPERATOR_LAND || op == SKD_OPERATOR_LOR) {
 		const SKDUint32 lanes = skd_type_lanes(wide);
 		skd_fmt(stream, "bvec{}(uvec{}(", lanes, lanes);
-		skd_glsl_splat(glsl, stream, inst, 0, wide);
+		skd_glsl_splat(glsl, stream, inst, first, wide);
 		skd_fmt(stream, ") {} uvec{}(", vector, lanes);
-		skd_glsl_splat(glsl, stream, inst, 1, wide);
+		skd_glsl_splat(glsl, stream, inst, first + 1, wide);
 		skd_stream_print(stream, SKD_STRING("))"));
 	} else {
 		skd_fmt(stream, "{}(", vector);
-		skd_glsl_splat(glsl, stream, inst, 0, wide);
+		skd_glsl_splat(glsl, stream, inst, first, wide);
 		skd_stream_print(stream, SKD_STRING(", "));
-		skd_glsl_splat(glsl, stream, inst, 1, wide);
+		skd_glsl_splat(glsl, stream, inst, first + 1, wide);
 		skd_stream_print_char(stream, ')');
 	}
 }

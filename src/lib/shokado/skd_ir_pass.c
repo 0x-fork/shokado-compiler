@@ -63,9 +63,9 @@ static void skd_ir_pass_tidy(const SKDIRPass* pass, const SKDBitset* read, SKDIR
 }
 
 // Walk the function, then put in the edits of the walk and rewrite every instruction with the
-// replacements. Comparisons folded by the rewrite can be read by PHIs rewritten before them, which
-// another rewrite catches. Everything after the walk is skipped when no edits were counted
-// during it.
+// replacements. The rewrite folds every instruction whose operands are all literals. A folded
+// value can be read by PHIs rewritten before it, which another rewrite catches. Everything after
+// the walk is skipped when no edits were counted during it.
 void skd_ir_pass_run_function(SKDIRPass* pass, SKDIRFunction* function, SKDIRPassWalk walk) {
 	SKDContext* const ctx = pass->ctx;
 	SKDIRBlock* const body = skd_ir_body(function);

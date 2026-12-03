@@ -47,9 +47,9 @@ SKDConst skd_ir_eval_operand(const SKDIRModule* module, const SKDIRFunction* fun
                              SKDUint64* storage);
 SKDBool skd_ir_eval_value(SKDContext* ctx, const SKDIREval* eval, SKDConst* constants,
                           const SKDIRInst* inst, const SKDAllocator* allocator);
-// Fold the comparison 'opcode' of 'pair' to a literal when both are literals of 'type'.
-SKDBool skd_ir_eval_compare(SKDIROpcode opcode, const SKDType* type, const SKDIROperand* pair,
-                            SKDIROperand* folded);
+SKDIROperand skd_ir_eval_literal(const SKDIREval* eval, const SKDType* type, SKDUint64 lane);
+SKDBool skd_ir_eval_fold(const SKDIRModule* module, const SKDIRFunction* function,
+                         const SKDIRInst* inst, SKDIROperand* folded);
 
 SKD_EXTERN_C_END
 

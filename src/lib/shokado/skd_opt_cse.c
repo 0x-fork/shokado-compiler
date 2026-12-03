@@ -85,11 +85,12 @@ static void skd_opt_number(SKDOptCommon* common, SKDIRInst* inst) {
 	// Sort the operands of commutative ops, as in b + a -> a + b when b is numbered after a, with
 	// literals after values.
 	if (SKD_IR_OPCODES[skd_ir_opcode(inst)].commutes) {
-		const SKDIROperand a = skd_ir_operand(inst, 0);
-		const SKDIROperand b = skd_ir_operand(inst, 1);
+		const SKDLength first = skd_ir_names_type(skd_ir_opcode(inst));
+		const SKDIROperand a = skd_ir_operand(inst, first);
+		const SKDIROperand b = skd_ir_operand(inst, first + 1);
 		if (a.literal > b.literal || (a.literal == b.literal && a.word > b.word)) {
-			skd_ir_store_operand(inst, 0, b);
-			skd_ir_store_operand(inst, 1, a);
+			skd_ir_store_operand(inst, first, b);
+			skd_ir_store_operand(inst, first + 1, a);
 			common->pass.changed++;
 		}
 	}

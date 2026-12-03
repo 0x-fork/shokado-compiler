@@ -63,8 +63,8 @@ static SKDIROperand skd_lower_demote_flag(SKDLowerDemote* demote) {
 	}
 	SKDIREditor* const editor = &demote->pass.editor;
 	SKDIRBlock* const body = skd_ir_body(demote->pass.function);
-	const SKDIRValue local =
-		skd_ir_edit_insert(editor, body, 0, SKD_IR_ALLOCA, demote->flag_type, SKD_NULLPTR, 0);
+	const SKDLowerPlace start = { body, 0 };
+	const SKDIRValue local = skd_lower_alloca(&demote->pass, start, &SKD_TYPE_B32);
 	const SKDIROperand stored[2] = { skd_ir_value(local), skd_lower_demote_truth(false) };
 	const SKDLength at = skd_ir_count_allocas(body);
 	skd_ir_edit_build(editor, body, at, SKD_IR_STORE, SKD_NULLPTR, 0, stored, 2, SKD_NULLPTR);

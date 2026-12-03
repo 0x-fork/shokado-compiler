@@ -203,9 +203,7 @@ static SKDLowerPointer skd_lower_heaps_pointer(SKDLowerHeaps* heaps, SKDIRValue 
 	if (opcode == SKD_IR_GLOBAL) {
 		pointer.offset = skd_lower_insert(pass, after, SKD_IR_SLOT, &SKD_TYPE_U32, &base, 1);
 	} else if (opcode == SKD_IR_ALLOCA) {
-		const SKDType* const reference =
-			skd_lower_intern_reference(pass, &SKD_TYPE_U32, SKD_SPACE_THREAD);
-		pointer.variable = skd_lower_insert(pass, at, SKD_IR_ALLOCA, reference, SKD_NULLPTR, 0).word;
+		pointer.variable = skd_lower_alloca(pass, at, &SKD_TYPE_U32);
 	} else {
 		const SKDType* const type = skd_lower_heaps_type(heaps, skd_ir_index(inst, 0));
 		const SKDType* const aggregate = skd_type_nonref(type);

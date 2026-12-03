@@ -3,7 +3,6 @@
 #include "skd_system.h"
 #include "skd_arena.h"
 #include "skd_ir.h"
-#include "skd_ir_eval.h"
 #include "skd_opt_pass.h"
 
 typedef struct SKDOptLoop SKDOptLoop;
@@ -77,16 +76,8 @@ static SKDIROperand skd_opt_loop_clone(SKDOptLoop* lp, SKDLength edge, SKDVec(SK
 		const SKDUint32 n_results = skd_ir_pass_results(pass, inst);
 		const SKDUint32 n_operands = (SKDUint32)skd_slice_length(skd_ir_operands(inst));
 		const SKDIROpcode opcode = skd_ir_opcode(inst);
-		SKDIROperand folded;
 		for (SKDUint32 k = 0; k < n_operands; k++) {
 			operands[k] = skd_opt_loop_map(lp, skd_ir_operand(inst, k));
-		}
-		if (SKD_IR_OPCODES[opcode].typing == SKD_IR_TYPING_COMPARE
-		 && skd_ir_eval_compare(opcode, skd_ir_edit_operand_type(&pass->editor, inst, 0), operands,
-		                        &folded))
-		{
-			lp->map[result] = folded;
-			continue;
 		}
 		const SKDIRValue first = skd_ir_edit_reserve(&pass->editor, n_results);
 		const SKDUint32 flags = skd_ir_flags(inst);

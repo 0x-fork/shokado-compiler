@@ -3,7 +3,6 @@
 #include "skd_system.h"
 #include "skd_arena.h"
 #include "skd_ir.h"
-#include "skd_ir_eval.h"
 #include "skd_type.h"
 #include "skd_opt_pass.h"
 
@@ -122,26 +121,6 @@ static SKDIROperand skd_opt_inline_undef(SKDOptInline* in, const SKDType* type) 
 
 static SKDUint32 skd_opt_inline_block(SKDOptInline* in, const SKDIRBlock* from,
                                       SKDOptTarget* target, SKDBool head);
-
-// Fold a comparison whose operands map to literals at the type of its operands in the callee. Its
-// value is defined without an instruction and later reads take the literal.
-static SKDBool skd_opt_inline_fold(SKDOptInline* in, const SKDIRInst* inst) {
-	const SKDIROpcode opcode = skd_ir_opcode(inst);
-	const SKDIRValue result = skd_ir_result(inst);
-	SKDIROperand folded;
-	if (SKD_IR_OPCODES[opcode].typing != SKD_IR_TYPING_COMPARE) {
-		return false;
-	}
-	const SKDIROperand pair[2] = { skd_opt_inline_map(in, inst, 0), skd_opt_inline_map(in, inst, 1) };
-	const SKDType* const type = skd_ir_operand_type(in->pass.module, in->callee, inst, 0);
-	if (!skd_ir_eval_compare(opcode, type, pair, &folded)) {
-		return false;
-	}
-	const SKDType* const result_type = skd_slice_addr(in->callee->values, result)->type;
-	skd_ir_edit_define(&in->pass.editor, in->map[result].word, result_type, SKD_NULLPTR);
-	in->map[result] = folded;
-	return true;
-}
 
 static SKDIRSlot skd_opt_inline_clone(SKDOptInline* in, SKDIRSlot from, SKDOptTarget* target) {
 	const SKDIRFunction* const callee = in->callee;
@@ -273,7 +252,7 @@ static void skd_opt_inline_list(SKDOptInline* in, const SKDIRBlock* from, SKDLen
 			i += skd_ir_count_phis(from, i + 1);
 		} else if (opcode == SKD_IR_ALLOCA) {
 			skd_vec_push(ctx, in->allocas, skd_opt_inline_clone(in, slot, target));
-		} else if (!skd_opt_inline_fold(in, slot.inst)) {
+		} else {
 			skd_vec_push(ctx, *out, skd_opt_inline_clone(in, slot, target));
 		}
 	}

@@ -136,15 +136,31 @@ static void skd_opt_algebra_replace(SKDOptAlgebra* algebra, const SKDOptAlgebraS
 	skd_opt_algebra_add_uses(algebra, with, skd_opt_algebra_uses(algebra, result));
 }
 
+static SKDUint32 skd_opt_algebra_operands(SKDOptAlgebra* algebra, SKDIROpcode opcode,
+                                          const SKDOptTerm* terms, SKDUint32 n_terms,
+                                          SKDIROperand* operands)
+{
+	const SKDUint32 first = skd_ir_names_type(opcode);
+	SKDUint32 wide = 0;
+	SKDUint32 type_id = 0;
+	for (SKDUint32 i = 0; i < n_terms; i++) {
+		operands[first + i] = terms[i].operand;
+		wide = skd_type_lanes(terms[i].type) > skd_type_lanes(terms[wide].type) ? i : wide;
+	}
+	if (first) {
+		skd_ir_name_type(algebra->pass.module, algebra->pass.ctx, terms[wide].type, &type_id);
+		operands[0] = skd_ir_literal(type_id);
+	}
+	return first + n_terms;
+}
+
 static void skd_opt_algebra_rebuild(SKDOptAlgebra* algebra, const SKDOptAlgebraSite* site,
                                     SKDIROpcode opcode, const SKDOptTerm* with, SKDUint32 n_terms)
 {
-	SKDIROperand operands[4];
-	for (SKDUint32 i = 0; i < n_terms; i++) {
-		operands[i] = with[i].operand;
-	}
 	SKDIRPass* const pass = &algebra->pass;
-	skd_ir_rebuild(pass->module, pass->ctx, pass->function, site->slot, opcode, operands, n_terms);
+	SKDIROperand operands[SKD_IR_LIMIT];
+	const SKDUint32 count = skd_opt_algebra_operands(algebra, opcode, with, n_terms, operands);
+	skd_ir_rebuild(pass->module, pass->ctx, pass->function, site->slot, opcode, operands, count);
 	pass->changed++;
 }
 
@@ -157,10 +173,8 @@ static void skd_opt_algebra_build(SKDOptAlgebra* algebra, const SKDOptAlgebraSit
 	SKDIRBlock* const block = site->block;
 	SKDIROperand operands[SKD_IR_LIMIT];
 	SKDIRValue values[2] = { SKD_IR_VALUE_NONE, SKD_IR_VALUE_NONE };
-	for (SKDUint32 i = 0; i < n_terms; i++) {
-		operands[i] = terms[i].operand;
-	}
-	skd_ir_edit_build(editor, block, site->at, opcode, types, n_results, operands, n_terms, values);
+	const SKDUint32 count = skd_opt_algebra_operands(algebra, opcode, terms, n_terms, operands);
+	skd_ir_edit_build(editor, block, site->at, opcode, types, n_results, operands, count, values);
 	for (SKDUint32 i = 0; i < n_results; i++) {
 		results[i] = skd_opt_algebra_value(algebra, values[i]);
 	}
@@ -604,8 +618,9 @@ static SKDBool skd_rule_match_op(SKDRuleMatch* match, const SKDRuleNode* nodes, 
 		match->turn++;
 		swap = ((match->swaps >> (match->turns - match->turn)) & 1) != 0;
 	}
-	for (SKDLength i = skd_ir_names_type(node->code); i < n; i++) {
-		const SKDOptTerm operand = skd_opt_algebra_term(match->algebra, source, swap ? n - 1 - i : i);
+	for (SKDLength first = skd_ir_names_type(node->code), i = first; i < n; i++) {
+		const SKDOptTerm operand =
+			skd_opt_algebra_term(match->algebra, source, swap ? n - 1 - i + first : i);
 		if (nodes[*cursor].kind == SKD_RULE_END || !skd_rule_match(match, nodes, cursor, operand)) {
 			return false;
 		}
@@ -694,9 +709,6 @@ static SKDOptTerm skd_rule_build_value(SKDRuleMatch* match, const SKDRuleNode* n
 			: skd_opt_algebra_literal(site->type, imm);
 	}
 	skd_array_init(operands);
-	if (skd_ir_names_type(node->code)) {
-		skd_array_push(operands, skd_opt_algebra_term(algebra, site->inst, 0));
-	}
 	while (nodes[inner].kind != SKD_RULE_END) {
 		skd_array_push(operands, skd_rule_build_value(match, nodes, &inner));
 	}
@@ -877,7 +889,6 @@ static void skd_opt_algebra_collapse_chain(SKDOptAlgebra* algebra, const SKDOptA
 	const SKDIROpcode opcode = skd_ir_opcode(site->inst);
 	const SKDOptTerm middle = skd_opt_algebra_term(algebra, site->inst, 1);
 	const SKDIRInst* const source = skd_opt_algebra_def(algebra, middle);
-	SKDUint32 type_id = 0;
 	if (!source || skd_ir_opcode(source) != opcode) {
 		return;
 	}
@@ -890,10 +901,8 @@ static void skd_opt_algebra_collapse_chain(SKDOptAlgebra* algebra, const SKDOptA
 		return;
 	}
 	// B(A(x)) -> B(x) when A loses nothing
-	skd_ir_name_type(algebra->pass.module, algebra->pass.ctx, original.type, &type_id);
-	const SKDOptTerm terms[2] = { { skd_ir_literal(type_id), &SKD_TYPE_U32 }, original };
 	skd_opt_algebra_add_uses(algebra, original, 1);
-	skd_opt_algebra_rebuild(algebra, site, opcode, terms, 2);
+	skd_opt_algebra_rebuild(algebra, site, opcode, &original, 1);
 }
 
 static void skd_opt_algebra_compose_shuffle(SKDOptAlgebra* algebra, const SKDOptAlgebraSite* site) {

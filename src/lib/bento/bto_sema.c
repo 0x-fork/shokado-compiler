@@ -5509,8 +5509,6 @@ SKD_NOINLINE static const SKDType* bto_sema_find_field_position(BTOSema* sema,
 	return sema->types[BTO_SEMA_TYPE_VOID];
 }
 
-// Find where 'key' is in 'aggregate' as the positions 'first' to 'last'. Structures are keyed by field
-// name and other aggregates by a constant index, a table key, or a range of them.
 SKD_NOINLINE static const SKDType* bto_sema_find_positions(BTOSema* sema, const SKDType* aggregate,
                                                            BTOASTNode* key, SKDUint64* first,
                                                            SKDUint64* last)
@@ -6679,9 +6677,6 @@ static const SKDType* bto_sema_fold_builtin(BTOSema* sema, BTOASTNode* call, SKD
 	SKDConst* args = SKD_NULLPTR;
 	SKDLength n_args = 0;
 	const SKDType* result = bto_sema_fold_args(sema, call, signature, scratch, &args, &n_args);
-	if (bto_sema_ok(result) && skd_ir_names_type(opcode)) {
-		args[n_args++] = args[0];
-	}
 	if (bto_sema_ok(result)) {
 		SKDConst* const constant = bto_sema_alloc_constant(sema, call);
 		result = bto_sema_fold_opcode(sema, call, opcode, args, n_args, constant);

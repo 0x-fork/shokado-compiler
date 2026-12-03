@@ -499,20 +499,22 @@ static SKDStream* skd_gen_bto_print_target(const SKDGenBTO* gen, SKDIRValue valu
 	return stream;
 }
 
-static void skd_gen_bto_print_operands(const SKDGenBTO* gen, const SKDIRInst* inst, SKDBool comma) {
-	for skd_slice_enumerate(i, skd_ir_operands(inst)) {
-		skd_stream_print(gen->base.stream, comma || i != 0 ? SKD_STRING(", ") : SKD_STRING(" "));
+static void skd_gen_bto_print_operands(const SKDGenBTO* gen, const SKDIRInst* inst, SKDLength first,
+                                       SKDBool comma)
+{
+	for (SKDLength n = skd_slice_length(skd_ir_operands(inst)), i = first; i < n; i++) {
+		skd_stream_print(gen->base.stream, comma || i != first ? SKD_STRING(", ") : SKD_STRING(" "));
 		skd_gen_bto_print_operand(gen, inst, i);
 	}
 }
 
-static void skd_gen_bto_open_array(SKDGenBTO* gen, const SKDIRInst* inst) {
+static void skd_gen_bto_open_array(SKDGenBTO* gen, const SKDIRInst* inst, SKDLength first) {
 	skd_gen_bto_open(gen);
-	if (skd_slice_length(skd_ir_operands(inst)) == 0) {
+	if (skd_slice_length(skd_ir_operands(inst)) == first) {
 		return;
 	}
 	skd_gen_bto_line(gen, "const SKDIROperand o[] = {{");
-	skd_gen_bto_print_operands(gen, inst, false);
+	skd_gen_bto_print_operands(gen, inst, first, false);
 	skd_fmt(gen->base.stream, " }};\n");
 }
 
@@ -584,7 +586,7 @@ static void skd_gen_bto_write_terminator(SKDGenBTO* gen, const SKDIRInst* inst) 
 	} else if (opcode != SKD_IR_RETURN || count == 0) {
 		skd_gen_bto_line(gen, "skd_ir_build_terminator(b, {}, SKD_NULLPTR, 0);\n", name);
 	} else {
-		skd_gen_bto_open_array(gen, inst);
+		skd_gen_bto_open_array(gen, inst, 0);
 		skd_gen_bto_line(gen, "skd_ir_build_terminator(b, SKD_IR_RETURN, o, {});\n", count);
 		skd_gen_bto_close(gen);
 	}
@@ -606,18 +608,20 @@ static void skd_gen_bto_write_single(SKDGenBTO* gen, const SKDIRInst* inst) {
 	const SKDLength count = skd_slice_length(skd_ir_operands(inst));
 	const SKDUint32 type = skd_gen_bto_index(gen, skd_ir_value_type(gen->base.function, result));
 	if (skd_ir_names_type(opcode)) {
-		const SKDType* const from = skd_slice_load(gen->base.module->named, skd_ir_index(inst, 0));
+		const SKDType* const named = skd_slice_load(gen->base.module->named, skd_ir_index(inst, 0));
+		const SKDString list = skd_gen_bto_list_of(count - 1, "o");
+		skd_gen_bto_open_array(gen, inst, 1);
 		SKDStream* const stream = skd_gen_bto_print_target(gen, result);
-		skd_fmt(stream, "skd_ir_build_cast(b, {}, T[{}], ", name, type);
-		skd_gen_bto_print_operand(gen, inst, 1);
-		skd_fmt(stream, ", T[{}]);\n", skd_gen_bto_index(gen, from));
+		skd_fmt(stream, "skd_ir_build_typed(b, {}, T[{}], T[{}], {}, {});\n", name, type,
+			skd_gen_bto_index(gen, named), list, count - 1);
+		skd_gen_bto_close(gen);
 	} else if (count != 0 && count <= 3) {
 		SKDStream* const stream = skd_gen_bto_print_target(gen, result);
 		skd_fmt(stream, "{}(b, {}, T[{}]", SKD_GEN_BTO_HELPERS[count], name, type);
-		skd_gen_bto_print_operands(gen, inst, true);
+		skd_gen_bto_print_operands(gen, inst, 0, true);
 		skd_fmt(stream, ");\n");
 	} else {
-		skd_gen_bto_open_array(gen, inst);
+		skd_gen_bto_open_array(gen, inst, 0);
 		SKDStream* const stream = skd_gen_bto_print_target(gen, result);
 		const SKDString list = skd_gen_bto_list_of(count, "o");
 		skd_fmt(stream, "{}(b, {}, T[{}], {}, {});\n", SKD_GEN_BTO_HELPERS[0], name, type, list, count);
@@ -631,7 +635,7 @@ static void skd_gen_bto_write_general(SKDGenBTO* gen, const SKDIRInst* inst, SKD
 	SKDStream* const stream = gen->base.stream;
 	const SKDIRValue result = skd_ir_result(inst);
 	const SKDLength count = skd_slice_length(skd_ir_operands(inst));
-	skd_gen_bto_open_array(gen, inst);
+	skd_gen_bto_open_array(gen, inst, 0);
 	if (n_results != 0) {
 		skd_gen_bto_line(gen, "const SKDType* r[] = {{");
 		for (SKDLength i = 0; i < n_results; i++) {
