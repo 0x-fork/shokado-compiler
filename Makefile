@@ -27,6 +27,7 @@ endif
 
 TARGET := $(shell $(COMPILER) -dumpmachine)
 WINDOWS := $(filter %-mingw32 %-windows-gnu %-windows-msvc,$(TARGET))
+APPLE := $(findstring -apple-darwin,$(TARGET))
 ifneq ($(WINDOWS),)
 EXE := .exe
 ifneq ($(OS),Windows_NT)
@@ -39,11 +40,19 @@ BUILD := release
 OPTFLAGS := -O2 -DNDEBUG -U_FORTIFY_SOURCE -fno-ident
 OPTFLAGS += -fno-stack-protector -fcf-protection=none
 ifeq ($(WINDOWS),)
-OPTFLAGS += -fno-stack-clash-protection
 OPTFLAGS += -fno-asynchronous-unwind-tables -fno-unwind-tables
 endif
 OPTFLAGS += -ffunction-sections -fdata-sections
+# Apple's ld and strip take their own flags, and clang has no stack clash protection there.
+ifneq ($(APPLE),)
+LINKFLAGS := -Wl,-dead_strip
+else
 LINKFLAGS := -Wl,--gc-sections -Wl,--build-id=none
+STRIPFLAGS := -s -R .comment
+endif
+ifeq ($(WINDOWS)$(APPLE),)
+OPTFLAGS += -fno-stack-clash-protection
+endif
 else
 BUILD := debug
 OPTFLAGS := -O0 -g -DBENTO_DEBUG
@@ -159,7 +168,7 @@ $(BINDIR)/objs/bto_%.o: BIN_INCLUDES += -I$(BENTO_SRC)
 $(BINDIR)/skd-%$(EXE): $(BINDIR)/objs/skd_%.o $(SKD_HOST_OBJECT) $(SHOKADO_LIBRARY)
 	$(COMPILER) $(SANFLAGS) $(LINKFLAGS) $^ -o $@
 ifeq ($(RELEASE),1)
-	$(STRIP) -s -R .comment $@
+	$(STRIP) $(STRIPFLAGS) $@
 	$(PIN_GLIBC)
 endif
 
@@ -167,7 +176,7 @@ $(BINDIR)/bto-%$(EXE): $(BINDIR)/objs/bto_%.o $(BTO_HOST_OBJECT) $(SKD_HOST_OBJE
                        $(BENTO_LIBRARY) $(SHOKADO_LIBRARY)
 	$(COMPILER) $(SANFLAGS) $(LINKFLAGS) $^ -o $@
 ifeq ($(RELEASE),1)
-	$(STRIP) -s -R .comment $@
+	$(STRIP) $(STRIPFLAGS) $@
 	$(PIN_GLIBC)
 endif
 
