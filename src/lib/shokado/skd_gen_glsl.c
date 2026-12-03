@@ -120,9 +120,23 @@ static const SKDString SKD_GLSL_DEPTHS[] = {
 #include "tab/ir_depth.inl"
 };
 
-static const SKDString SKD_GLSL_INTERPOLATIONS[] = {
-#define SKD(name, text, glsl, ...) SKD_STRING_INIT(glsl),
+typedef struct SKDGLSLInterpolation SKDGLSLInterpolation;
+
+struct SKDGLSLInterpolation {
+	SKDString       qualifier;
+	SKDGenExtension extension;
+};
+
+static const SKDGLSLInterpolation SKD_GLSL_INTERPOLATIONS[] = {
+#define SKD(name, text, glsl, spirv, air, sampled, extension, ...) \
+	{ SKD_STRING_INIT(glsl), SKD_GEN_EXT_##extension },
 #include "tab/ir_interpolate.inl"
+};
+
+static const SKDGLSLInterpolation SKD_GLSL_SAMPLINGS[] = {
+#define SKD(name, text, glsl, spirv, air, extension) \
+	{ SKD_STRING_INIT(glsl), SKD_GEN_EXT_##extension },
+#include "tab/ir_sampling.inl"
 };
 
 static const struct {
@@ -1742,14 +1756,17 @@ static void skd_glsl_varying(SKDGLSL* glsl, SKDIRBinding binding, const SKDType*
 {
 	SKDStream* const stream = glsl->globals;
 	const SKDString direction = output ? SKD_STRING("out") : SKD_STRING("in");
-	const SKDIRInterpolate mode = binding.kind == SKD_IR_BIND_LOCATION
+	const SKDBool located = binding.kind == SKD_IR_BIND_LOCATION;
+	const SKDIRInterpolate mode = located
 		? (SKDIRInterpolate)binding.interpolate
 		: SKD_IR_INTERPOLATE_SMOOTH;
+	const SKDIRSampling sampling = located ? (SKDIRSampling)binding.sampling : SKD_IR_SAMPLING_CENTER;
 	const SKDString index = SKD_GLSL_INDICES[binding.index][0];
-	const SKDString qualifier = SKD_GLSL_INTERPOLATIONS[mode];
-	skd_glsl_require(glsl, SKD_GEN_EXT_NOPERSPECTIVE, mode == SKD_IR_INTERPOLATE_NO_PERSPECTIVE);
+	skd_glsl_require(glsl, SKD_GLSL_INTERPOLATIONS[mode].extension, true);
+	skd_glsl_require(glsl, SKD_GLSL_SAMPLINGS[sampling].extension, true);
 	skd_glsl_require(glsl, SKD_GEN_EXT_DUAL_SOURCE, binding.index != 0);
-	skd_fmt(stream, "layout(location = {}{}) {}{} ", binding.number, index, qualifier, direction);
+	skd_fmt(stream, "layout(location = {}{}) {}{}{} ", binding.number, index,
+		SKD_GLSL_INTERPOLATIONS[mode].qualifier, SKD_GLSL_SAMPLINGS[sampling].qualifier, direction);
 	skd_glsl_type(glsl, stream, type);
 	skd_fmt(stream, " {}_{}{};\n", direction, binding.number, SKD_GLSL_INDICES[binding.index][1]);
 }

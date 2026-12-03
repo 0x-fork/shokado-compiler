@@ -775,7 +775,7 @@ void skd_ir_spread_mark(SKDIRSpread* spread, SKDIRValue value) {
 	}
 }
 
-// Mark what 'inst' defines, or for a store the variable it writes.
+// Mark the results of 'inst', or for a store the variable stored to.
 static void skd_ir_spread_inst(SKDIRSpread* spread, const SKDIRInst* inst) {
 	const SKDIRValue result = skd_ir_result(inst);
 	if (skd_ir_opcode(inst) == SKD_IR_STORE) {
@@ -801,8 +801,8 @@ void skd_ir_spread_run(SKDIRSpread* spread) {
 	}
 }
 
-// Parameters of functions that aren't entry points are non-uniform, and so is what calls and nuri
-// define, whatever they read.
+// Parameters of functions other than entry points are non-uniform, and so are the results of calls
+// and nuri, whatever their operands.
 void skd_ir_find_nonuniform(const SKDIRModule* module, const SKDIRFunction* fn, SKDBitset* values,
                             SKDContext* ctx)
 {
@@ -2695,8 +2695,8 @@ SKD_IR_GUARDED(SKDIRInst*, skd_ir_build_template_call, (SKDIRInst*)builder->none
 	 const SKDIROperand* operands, SKDUint32 count, const SKDType* const* types, SKDUint32 results),
 	skd_ir_build_template_call_(builder, template_id, callee, operands, count, types, results))
 
-// Build 'opcode' with a new block for each block it nests, after the condition of an if, and return
-// the first of them.
+// Build 'opcode' and a new block for every block nested in it, after the condition of an if, and
+// return the first block.
 static SKDUint32 skd_ir_build_nested_(SKDIRBuilder* builder, SKDIROpcode opcode,
                                       SKDIROperand condition, SKDUint32 scope)
 {
@@ -2818,6 +2818,20 @@ const SKDString SKD_IR_INTERPOLATES[] = {
 #define SKD(name, text, ...) SKD_STRING_INIT(text),
 #include "tab/ir_interpolate.inl"
 };
+
+const SKDString SKD_IR_SAMPLINGS[] = {
+#define SKD(name, text, ...) SKD_STRING_INIT(text),
+#include "tab/ir_sampling.inl"
+};
+
+static const SKDBool SKD_IR_INTERPOLATE_SAMPLED[] = {
+#define SKD(name, text, glsl, spirv, air, sampled, ...) sampled,
+#include "tab/ir_interpolate.inl"
+};
+
+SKDBool skd_ir_is_sampled(SKDIRInterpolate interpolate) {
+	return SKD_IR_INTERPOLATE_SAMPLED[interpolate];
+}
 
 SKDString skd_ir_stage_name(SKDIRStage stage) {
 	return SKD_IR_STAGES[stage];
@@ -3158,6 +3172,9 @@ static void skd_ir_print_binding(SKDStream* stream, SKDIRBinding binding) {
 	}
 	if (binding.kind == SKD_IR_BIND_LOCATION && binding.interpolate != SKD_IR_INTERPOLATE_SMOOTH) {
 		skd_fmt(stream, " {}", SKD_IR_INTERPOLATES[binding.interpolate]);
+	}
+	if (binding.kind == SKD_IR_BIND_LOCATION && binding.sampling != SKD_IR_SAMPLING_CENTER) {
+		skd_fmt(stream, " {}", SKD_IR_SAMPLINGS[binding.sampling]);
 	}
 }
 

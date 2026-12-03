@@ -2446,10 +2446,32 @@ static const SKDUint32 SKD_SPIRV_DEPTHS[] = {
 #include "tab/ir_depth.inl"
 };
 
-static const SKDUint32 SKD_SPIRV_INTERPOLATIONS[] = {
-#define SKD(name, text, glsl, spirv, ...) spirv,
+typedef struct SKDSPIRVInterpolation SKDSPIRVInterpolation;
+
+struct SKDSPIRVInterpolation {
+	SKDUint32       decoration; // or 0 for none
+	SKDGenExtension extension;
+};
+
+static const SKDSPIRVInterpolation SKD_SPIRV_INTERPOLATIONS[] = {
+#define SKD(name, text, glsl, spirv, air, sampled, extension, ...) \
+	{ spirv, SKD_GEN_EXT_##extension },
 #include "tab/ir_interpolate.inl"
 };
+
+static const SKDSPIRVInterpolation SKD_SPIRV_SAMPLINGS[] = {
+#define SKD(name, text, glsl, spirv, air, extension) { spirv, SKD_GEN_EXT_##extension },
+#include "tab/ir_sampling.inl"
+};
+
+static void skd_spirv_decorate_interpolation(SKDSPIRV* spirv, SKDUint32 id,
+                                             SKDSPIRVInterpolation mode)
+{
+	if (mode.decoration != 0) {
+		skd_spirv_require(spirv, mode.extension);
+		skd_spirv_decorate(spirv, id, mode.decoration, 0, 0);
+	}
+}
 
 // SPIR-V builtins in OpenGL and Vulkan.
 static const struct {
@@ -2566,12 +2588,10 @@ static SKDUint32 skd_spirv_interface(SKDSPIRV* spirv, SKDUint32 space, const SKD
 		skd_spirv_decorate_builtin(spirv, id, binding.number);
 		return id;
 	}
-	const SKDUint32 interpolation = binding.kind != SKD_IR_BIND_LOCATION
-		? 0
-		: SKD_SPIRV_INTERPOLATIONS[binding.interpolate];
 	skd_spirv_decorate(spirv, id, SKD_SPV_LOCATION, binding.number, 1);
-	if (interpolation != 0) {
-		skd_spirv_decorate(spirv, id, interpolation, 0, 0);
+	if (binding.kind == SKD_IR_BIND_LOCATION) {
+		skd_spirv_decorate_interpolation(spirv, id, SKD_SPIRV_INTERPOLATIONS[binding.interpolate]);
+		skd_spirv_decorate_interpolation(spirv, id, SKD_SPIRV_SAMPLINGS[binding.sampling]);
 	}
 	if (binding.index != 0) {
 		skd_spirv_decorate(spirv, id, SKD_SPV_INDEX, binding.index, 1);

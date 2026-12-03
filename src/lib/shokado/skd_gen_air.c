@@ -250,9 +250,14 @@ static const SKDString SKD_AIR_DEPTHS[] = {
 #include "tab/ir_depth.inl"
 };
 
-static const SKDString SKD_AIR_INTERPOLATIONS[][2] = {
-#define SKD(name, text, glsl, spirv, at, air, ...) { SKD_STRING_INIT(at), SKD_STRING_INIT(air) },
+static const SKDString SKD_AIR_INTERPOLATIONS[] = {
+#define SKD(name, text, glsl, spirv, air, ...) SKD_STRING_INIT(air),
 #include "tab/ir_interpolate.inl"
+};
+
+static const SKDString SKD_AIR_SAMPLINGS[] = {
+#define SKD(name, text, glsl, spirv, air, ...) SKD_STRING_INIT(air),
+#include "tab/ir_sampling.inl"
 };
 
 static const struct {
@@ -761,11 +766,11 @@ static SKDUint64 skd_air_argument(SKDAIR* air, SKDLength index) {
 		skd_llvmbc_add_int(gen, 32, 1);
 	} else if (binding.kind == SKD_IR_BIND_LOCATION) {
 		skd_air_add_pair(gen, "air.fragment_input", skd_air_location(air, binding.number));
-		const SKDString* const mode = SKD_AIR_INTERPOLATIONS[binding.interpolate];
-		if (skd_string_length(mode[0]) != 0) {
-			skd_llvmbc_add(gen, skd_llvmbc_string_(gen, mode[0]));
+		const SKDIRInterpolate mode = (SKDIRInterpolate)binding.interpolate;
+		if (skd_ir_is_sampled(mode)) {
+			skd_llvmbc_add(gen, skd_llvmbc_string_(gen, SKD_AIR_SAMPLINGS[binding.sampling]));
 		}
-		skd_llvmbc_add(gen, skd_llvmbc_string_(gen, mode[1]));
+		skd_llvmbc_add(gen, skd_llvmbc_string_(gen, SKD_AIR_INTERPOLATIONS[mode]));
 	} else if (binding.kind == SKD_IR_BIND_SAMPLER || arg->sampler) {
 		skd_llvmbc_add_string(gen, "air.sampler");
 		skd_air_add_pair(gen, "air.location_index", skd_llvmbc_int_node(gen, 32, arg->slot));

@@ -1,7 +1,7 @@
-// Features read at compile time around everything a function can be given. A function given a
-// resource is cloned for each call, and constant ifs and fors reading features are left in the
-// clone until the features are given, as they are in any other function. A constant for is left
-// whole when anything decided in it reads a feature.
+// Features read at compile time around everything that can be passed to a function. A function
+// given a resource is cloned for each call. Constant ifs and fors on features are left in the clone
+// until the features are given, as they are in any other function. A constant for is left whole
+// when anything in it is decided by a feature.
 
 import std;
 

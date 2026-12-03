@@ -65,7 +65,8 @@ typedef enum BTOSemaState BTOSemaState;
 enum BTOSemaType {
 	BTO_SEMA_TYPE_NONE, BTO_SEMA_TYPE_U32, BTO_SEMA_TYPE_B32, BTO_SEMA_TYPE_I32, BTO_SEMA_TYPE_F32,
 	BTO_SEMA_TYPE_VOID, BTO_SEMA_TYPE_SAMPLER, BTO_SEMA_TYPE_STAGE, BTO_SEMA_TYPE_INTERPOLATE,
-	BTO_SEMA_TYPE_MATH, BTO_SEMA_TYPE_SIZE, BTO_SEMA_TYPE_OPCODE, BTO_SEMA_TYPE_INTRINSIC,
+	BTO_SEMA_TYPE_SAMPLING, BTO_SEMA_TYPE_MATH, BTO_SEMA_TYPE_SIZE, BTO_SEMA_TYPE_OPCODE,
+	BTO_SEMA_TYPE_INTRINSIC,
 	BTO_SEMA_TYPE_INDEX, BTO_SEMA_TYPE_OPERAND, BTO_SEMA_TYPE_LAYOUT, BTO_SEMA_TYPE_DEPTH,
 	BTO_SEMA_TYPE_COUNT
 };
@@ -8162,7 +8163,7 @@ static void bto_sema_check_binding(BTOSema* sema, SKDTable* slots, BTOASTNodes f
 	const BTOASTNode* from = SKD_NULLPTR;
 	SKDIRBind kind = SKD_IR_BIND_NONE;
 	SKDIRBuiltin builtin = SKD_IR_BUILTIN_POSITION;
-	SKDUint64 args[3] = { 0, 0, SKD_IR_INTERPOLATE_FLAT };
+	SKDUint64 args[4] = { 0, 0, SKD_IR_INTERPOLATE_FLAT, SKD_IR_SAMPLING_CENTER };
 	SKDUint32 other = 0;
 	SKDScalarType scalar;
 	for skd_slice_each(BTOASTNode* const, elem, bto_ast_attrs(field)) {
@@ -8223,6 +8224,11 @@ static void bto_sema_check_binding(BTOSema* sema, SKDTable* slots, BTOASTNodes f
 	        && args[2] != SKD_IR_INTERPOLATE_FLAT && component && (SKD_KINDS_INT >> scalar.kind & 1u))
 	{
 		bto_sema_error(sema, interpolate, "an integer can only be interpolated '.Flat'");
+	} else if (interpolate && bto_ast_find_arg_value(interpolate, 0, 1, &from, &args[3])
+	        && !skd_ir_is_sampled((SKDIRInterpolate)args[2]))
+	{
+		bto_sema_error(sema, from, "'.{}' cannot be used with '.{}'", SKD_IR_INTERPOLATES[args[2]],
+			SKD_IR_SAMPLINGS[args[3]]);
 	}
 	if (!heap && have->kind == SKD_TYPE_KIND_STRUCT && skd_type_is_runtime_sized(have)) {
 		bto_sema_error(sema, written, "'{}' ends in an unsized array and can only be bound as a heap",
@@ -9256,6 +9262,7 @@ static const struct {
 } BTO_SEMA_ARG_TYPES[] = {
 	{ SKD_STRING_INIT("Stage"), SKD_IR_STAGES, 1, SKD_IR_STAGE_COUNT, 0, 0 },
 	{ SKD_STRING_INIT("Interpolate"), SKD_IR_INTERPOLATES, 0, SKD_IR_INTERPOLATE_COUNT, 0, 0 },
+	{ SKD_STRING_INIT("Sampling"), SKD_IR_SAMPLINGS, 0, SKD_IR_SAMPLING_COUNT, 0, 0 },
 	{ SKD_STRING_INIT("Math"), BTO_SEMA_MATHS, 0, SKD_COUNTOF(BTO_SEMA_MATHS), 0, 0 },
 	{ SKD_STRING_INIT("WorkgroupSize"), SKD_NULLPTR, 0, 0, 1, 0xffffffffu },
 	{ SKD_STRING_INIT("Opcode"), SKD_NULLPTR, 0, 0, 1, SKD_IR_OPCODE_COUNT - 1 },

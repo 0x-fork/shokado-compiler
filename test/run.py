@@ -446,14 +446,15 @@ TEST_ENTRIES = entries('''
 	build-spaces:spaces.comp build-spaces:fixed.comp air-stage:project.vert air-stage:shade.frag
 	sampling:paint.frag sampling:level.comp sampling:stored.frag lower-queries:forms.comp
 	context-samples:shade.frag context-samples:fade.frag builtin-outputs:layered.vert
-	builtin-outputs:deeper.frag builtin-outputs:shallower.frag
+	builtin-outputs:deeper.frag builtin-outputs:shallower.frag interpolate-sampling:project.vert
+	interpolate-sampling:shade.frag
 ''')
 ES_ENTRIES = entries('''
 	test:project.vert test:tint.frag test:shade.frag glsl-names:shade.frag glsl-index:main.comp
 	glsl-shifts:main.comp glsl-sampled:simple.frag glsl-sampled:single.frag glsl-sampled:fetch.frag
 	context-builtin:shade.frag context-builtin:project.vert build-bools:bools.comp
 	context-samples:shade.frag context-samples:fade.frag builtin-outputs:deeper.frag
-	builtin-outputs:shallower.frag
+	builtin-outputs:shallower.frag interpolate-sampling:project.vert interpolate-sampling:shade.frag
 ''')
 AIR_ENTRIES = entries('''
 	air-kernel:twice air-kernel:late air-kernel:ops air-kernel:locals air-kernel:loops
@@ -476,7 +477,7 @@ AIR_ENTRIES = entries('''
 	air-matrices:project air-matrices:shade spirv-bindless:shade spirv-bindless:fetch
 	spirv-bindless:join spirv-bindless:bound spirv-bindless:stamp sampling:stored
 	context-samples:shade context-samples:fade builtin-outputs:layered builtin-outputs:deeper
-	builtin-outputs:shallower
+	builtin-outputs:shallower interpolate-sampling:project interpolate-sampling:shade
 ''')
 # Entry points using 8-bit buffers, tuples, struct values, references to structs, or math with no
 # translation to DXIL yet.
@@ -1261,6 +1262,36 @@ def helper_lanes():
 		spirv.count(r'Decorate.*Volatile', volatiles)
 
 
+# Values are interpolated at the center of a pixel, at the centroid, or at each sample. Each sample
+# is shaded apart when a value interpolated at each sample is read. SampleRateShading is required for
+# that in SPIR-V, an extension in GLSL ES, and SampleFrequency in the pipeline state of DXIL.
+@test
+def interpolate_sampling():
+	sbc = compile('interpolate-sampling', name='sampling')
+	expect(skd_llc('--target=glsl', '--entry=shade', sbc, '-o', '-')).has(
+		r'^layout\(location = 5\) noperspective sample in vec2')
+	for entry in ('project', 'shade'):
+		expect(skd_llc('--es', '--entry=' + entry, sbc, '-o', '-')).has(
+			r'^#extension GL_OES_shader_multisample_interpolation : require')
+	if found('spirv-dis'):
+		skd_llc('--target=spirv', '--entry=shade', sbc, '-o', work('sampling.spv'))
+		spirv = expect(spirv_dis(work('sampling.spv')))
+		spirv.has(r'OpCapability SampleRateShading')
+		spirv.count(r'OpDecorate %\w+ Sample$', 2)
+		spirv.count(r'OpDecorate %\w+ Centroid$', 2)
+	skd_llc('--target=dxil', '--entry=shade', sbc, '-o', work('sampling.dxil'))
+	dumped = dxc_dump(work('sampling.dxil'))
+	if dumped:
+		expect(dumped).has(r'^; SampleFrequency=1')
+		expect(dumped).has(r'^; TEXCOORD +5 +noperspective sample')
+	if llvm():
+		skd_llc('--target=air', '--entry=shade', sbc, '-o', work('sampling.metallib'))
+		metallib('extract', work('sampling.metallib'), work('sampling'))
+		air = expect(run(['llvm-dis', '-o', '-', work('sampling') / 'shade.bc']))
+		air.has(r'"user\(locn5\)", !"air.sample", !"air.no_perspective"')
+		air.has(r'"user\(locn6\)", !"air.flat", !"air.arg_type_name"')
+
+
 # Buffers use the layout of the struct type. OpenGL has std140 constant buffers and std140 or std430
 # storage buffers. Vulkan requires a device feature for other layouts. In DXIL, constant buffers are
 # read by 16-byte rows.
@@ -1676,8 +1707,8 @@ def linked_features():
 
 
 # Compile-time reads of features in functions given resources are left in the clones of those
-# functions until values are given to skd-llc. Each set of values gives the same optimized code as
-# the source with the values written in place of the reads.
+# functions until values are given to skd-llc. The same optimized code is expected for each set of
+# values as for the source with the values written in place of the reads.
 FEATURE_VALUES = (
 	({'Q.Fast': 'true', 'Q.Shade == .Toon': 'true', 'Q.Taps as u32': '(3 as u32)'},
 	 ('--feature=Q.Fast=true', '--feature=Q.Shade=.Toon', '--feature=Q.Taps=3')),

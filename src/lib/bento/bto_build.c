@@ -2058,6 +2058,7 @@ static SKDIRBinding bto_build_binding(const BTOASTNode* node) {
 	}
 	if (interpolate) {
 		binding.interpolate = (SKDUint8)bto_build_attribute_number(interpolate, 0);
+		binding.sampling = (SKDUint8)bto_build_attribute_number(interpolate, 1);
 	}
 	return binding;
 }

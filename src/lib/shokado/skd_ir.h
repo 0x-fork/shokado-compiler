@@ -185,6 +185,7 @@ struct SKDIROpcodeRow {
 SKD_API extern const SKDIROpcodeRow SKD_IR_OPCODES[];
 SKD_API extern const SKDString SKD_IR_STAGES[];
 SKD_API extern const SKDString SKD_IR_INTERPOLATES[];
+SKD_API extern const SKDString SKD_IR_SAMPLINGS[];
 
 enum SKDIRFastBit {
 #define SKD(name, ...) SKD_IR_FAST_BIT_##name,
@@ -289,6 +290,15 @@ enum SKDIRInterpolate {
 	SKD_IR_INTERPOLATE_COUNT
 };
 typedef enum SKDIRInterpolate SKDIRInterpolate;
+
+enum SKDIRSampling {
+#define SKD(name, ...) SKD_IR_SAMPLING_##name,
+#include "tab/ir_sampling.inl"
+	SKD_IR_SAMPLING_COUNT
+};
+typedef enum SKDIRSampling SKDIRSampling;
+
+SKD_API SKDBool skd_ir_is_sampled(SKDIRInterpolate interpolate);
 
 enum SKDIRSemantics {
 	SKD_IR_SEMANTICS_ACQUIRE         = 0x2,
@@ -454,6 +464,7 @@ struct SKDIRBinding {
 	SKDUint8  kind;
 	SKDUint8  interpolate;
 	SKDUint8  index;
+	SKDUint8  sampling;
 };
 
 struct SKDIRBindCounts {
@@ -890,14 +901,14 @@ SKD_INLINE const SKDIRUse* skd_ir_uses_next(const SKDIRUses* uses, const SKDIRUs
 
 typedef struct SKDIRSpread SKDIRSpread;
 
-// Values of a function marked as depending on others. Marks spread from a value to what the
-// instructions reading it define, and to the variable a store writes it to.
+// Values of a function marked as depending on others. A mark on a value is copied to the results of
+// every instruction with it as an operand, and to the variable it is stored to.
 struct SKDIRSpread {
 	const SKDIRModule*   module;
 	const SKDIRFunction* fn;
 	SKDBitset*           values;
 	SKDIRUses            uses;
-	SKDVec(SKDIRValue)   pending; // marked values whose readers are not marked yet, backed by a scratch arena of the context
+	SKDVec(SKDIRValue)   pending; // marked values with marks not copied yet, backed by a scratch arena of the context
 };
 
 void skd_ir_spread_init(SKDIRSpread* spread, const SKDIRModule* module, const SKDIRFunction* fn,

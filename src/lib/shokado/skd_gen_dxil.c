@@ -263,10 +263,17 @@ static const SKDDXILSemantic SKD_DXIL_DEPTHS[] = {
 #include "tab/ir_depth.inl"
 };
 
-static const SKDUint8 SKD_DXIL_INTERPOLATIONS[] = {
-#define SKD(name, text, glsl, spirv, at, air, dxil) dxil,
+static const SKDUint8 SKD_DXIL_INTERPOLATIONS[][SKD_IR_SAMPLING_COUNT] = {
+#define SKD(name, text, glsl, spirv, air, sampled, extension, center, centroid, sample) \
+	{ center, centroid, sample },
 #include "tab/ir_interpolate.inl"
 };
+
+static const SKDUint32 SKD_DXIL_SAMPLE_MODES = 0
+#define SKD(name, text, glsl, spirv, air, sampled, extension, center, centroid, sample) \
+	| (SKDUint32)sampled << sample
+#include "tab/ir_interpolate.inl"
+	;
 
 static const SKDUint8 SKD_DXIL_COMPONENTS[] = {
 #define SKD(name, text, kind, bits, ctype, glsl, vec, subgroup, msl, mtl, dxil) dxil,
@@ -697,7 +704,7 @@ static SKDUint64 skd_dxil_lower_argument(void* udata, SKDIRBinding binding, cons
 	SKDDXILSemantic semantic = SKD_DXIL_TEXCOORD;
 	semantic.interpolate = binding.kind == SKD_IR_BIND_ATTRIBUTE
 		? 0
-		: SKD_DXIL_INTERPOLATIONS[binding.interpolate];
+		: SKD_DXIL_INTERPOLATIONS[binding.interpolate][binding.sampling];
 	const SKDUint32 id = skd_dxil_element(dxil, false, &semantic, binding.number, type);
 	dxil->values[value].input = id + 1;
 	return skd_dxil_load_input(dxil, id, type);
@@ -1669,7 +1676,8 @@ static void skd_dxil_write_psv(SKDDXIL* dxil) {
 		indices += used >> i & 1u;
 	}
 	for (SKDLength i = 0; i < inputs; i++) {
-		info.stage_info[1] |= dxil->inputs[i].kind == SKD_DXIL_SAMPLE_INDEX;
+		info.stage_info[1] |= dxil->inputs[i].kind == SKD_DXIL_SAMPLE_INDEX
+		                   || (SKD_DXIL_SAMPLE_MODES >> dxil->inputs[i].interpolate & 1u) != 0;
 	}
 	for (SKDLength i = 0; i < outputs; i++) {
 		const SKDUint8 kind = dxil->outputs[i].kind;
@@ -2253,7 +2261,7 @@ static void skd_dxil_run(void* udata, SKDLLVMBCGen* gen, const SKDIRFunction* en
 		if (!vertex) {
 			semantic.interpolate = 0;
 		} else if (!builtin) {
-			semantic.interpolate = SKD_DXIL_INTERPOLATIONS[binding.interpolate];
+			semantic.interpolate = SKD_DXIL_INTERPOLATIONS[binding.interpolate][binding.sampling];
 		}
 		const SKDType* const field = skd_slice_load(result->parts, i);
 		const SKDBool array = builtin && field->kind == SKD_TYPE_KIND_ARRAY;

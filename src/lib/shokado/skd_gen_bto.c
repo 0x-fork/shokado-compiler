@@ -63,6 +63,11 @@ static const SKDString SKD_GEN_BTO_INTERPOLATES[] = {
 #include "tab/ir_interpolate.inl"
 };
 
+static const SKDString SKD_GEN_BTO_SAMPLINGS[] = {
+#define SKD(name, ...) SKD_STRING_INIT("SKD_IR_SAMPLING_" #name),
+#include "tab/ir_sampling.inl"
+};
+
 static const SKDString SKD_GEN_BTO_SCALARS[] = {
 #define SKD(name, ...) SKD_STRING_INIT("SKD_SCALAR_KIND_" #name),
 #include "tab/scalar_kind.inl"
@@ -757,7 +762,9 @@ static void skd_gen_bto_write_bindings_(SKDGenBTO* gen, SKDIRBindings bindings, 
 	for skd_slice_each(const SKDIRBinding, binding, bindings) {
 		const SKDString kind = SKD_GEN_BTO_BINDS[binding->kind];
 		const SKDString mode = SKD_GEN_BTO_INTERPOLATES[binding->interpolate];
-		skd_gen_bto_line(gen, "\t{{ {}, {}, {}, {} }},\n", binding->number, kind, mode, binding->index);
+		const SKDString sampling = SKD_GEN_BTO_SAMPLINGS[binding->sampling];
+		skd_gen_bto_line(gen, "\t{{ {}, {}, {}, {}, {} }},\n", binding->number, kind, mode,
+			binding->index, sampling);
 	}
 	skd_gen_bto_line(gen, "}};\n");
 	skd_gen_bto_line(gen,
