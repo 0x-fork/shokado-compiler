@@ -599,6 +599,21 @@ def ifconv_ternary():
 	expect(glsl('optifconv-ternary', 'main', '--opt')).count(r'^\s*if \(', 3)
 
 
+def domain_table(n):
+	values = ', '.join(str(2 * k) for k in range(n))
+	keys = ', '.join('%d..=%d = %d' % (2 * k, 2 * k, k) for k in range(n))
+	return ('domain D : u32 { %s }\nconst T = [table; D]u32 { %s };\n'
+		'struct Data { [[storage(0)]] v: [array; _]u32 }\n'
+		'[[stage(.Compute), workgroup_size(1)]]\n'
+		'fn main(d: Data) { d.v[0] = T[d.v[1] as D]; }\n' % (values, keys))
+
+
+# Range keys of a table over a domain cost the ranges they cover, not every range of the domain.
+@test
+def domain_keys():
+	scales('domain', domain_table, 2000)
+
+
 def siblings(n):
 	ifs = ['\tif d.v[%d] > %d { d.v[%d] = x * 3; }' % (i % 7, i, i % 11 + 20) for i in range(n)]
 	return ('struct Data { [[storage(0)]] v: [array; _]u32 }\n'

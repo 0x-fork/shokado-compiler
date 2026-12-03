@@ -5445,9 +5445,23 @@ static SKDBool bto_sema_find_domain_positions(const SKDType* domain, SKDUint64 l
                                               SKDUint64* first, SKDUint64* last)
 {
 	const SKDScalarType scalar = skd_type_scalar_of(domain);
+	const SKDRange* const ranges = skd_slice_data(domain->as.domain.ranges);
+	const SKDLength n_ranges = skd_slice_length(domain->as.domain.ranges);
+	SKDLength at = 0;
 	SKDBool found = false;
-	for (SKDLength n = skd_slice_length(domain->as.domain.ranges), i = 0; i < n; i++) {
-		const SKDRange range = skd_slice_load(domain->as.domain.ranges, i);
+	for (SKDLength end = n_ranges; at < end;) {
+		const SKDLength middle = at + (end - at) / 2;
+		if (skd_type_domain_compare(scalar, ranges[middle].high, low) < 0) {
+			at = middle + 1;
+		} else {
+			end = middle;
+		}
+	}
+	for (SKDLength i = at; i < n_ranges; i++) {
+		const SKDRange range = ranges[i];
+		if (skd_type_domain_compare(scalar, range.low, high) > 0) {
+			break;
+		}
 		const SKDUint64 from = skd_type_domain_compare(scalar, range.low, low) < 0 ? low : range.low;
 		const SKDUint64 to = skd_type_domain_compare(scalar, range.high, high) > 0 ? high : range.high;
 		if (skd_type_domain_compare(scalar, from, to) > 0) {
