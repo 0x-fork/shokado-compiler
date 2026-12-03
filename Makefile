@@ -49,6 +49,14 @@ BUILD := debug
 OPTFLAGS := -O0 -g -DBENTO_DEBUG
 endif
 
+# Windows tools are linked with the 8 MiB stack Linux uses by default. The Windows default of 1 MiB
+# is less than the 2 MiB SECURITY.md asks for.
+ifneq ($(filter %-mingw32 %-windows-gnu,$(TARGET)),)
+LINKFLAGS += -Wl,--stack,8388608
+else ifneq ($(filter %-windows-msvc,$(TARGET)),)
+LINKFLAGS += -Wl,/STACK:8388608
+endif
+
 BUILDDIR := .build/$(BUILD)
 LIBDIR := $(BUILDDIR)/lib
 BINDIR := $(BUILDDIR)/bin

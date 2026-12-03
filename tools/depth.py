@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # Checks of the nesting limits of bto-c. Every form is compiled at the limit, one past it, and far
 # past it. Forms at the limit must compile. Past it, compiling must fail with the error for that
-# limit alone.
+# limit alone. --stack=KIB sets the stack size of every run. With --lsp=PATH, the language server
+# opens every form and has to exit cleanly.
+import json
 import subprocess
 import sys
 
@@ -10,6 +12,8 @@ FUNCTION = 'fn f(x: f32) -> f32 {\n\treturn %s;\n}\n'
 
 STACK = 'stack overflow'
 DEEP = 'this type is nested more than 64 levels deep'
+NESTED = 'this is nested more than 1024 levels deep'
+BODY = 'fn f(x: f32, c: b32) -> f32 {\n\t%s\n\treturn x;\n}\n'
 
 
 def chain(n):
@@ -23,6 +27,11 @@ def program(*parts):
 def aliases(n):
 	return program('type A0 = u32;', *['type A%d = [array; 1]A%d;' % (i + 1, i) for i in range(n)],
 		'fn f() -> u32 { let x: A%d; return 0; }' % n)
+
+
+# Write a chain of definitions, each made from the next one, and a use of the first.
+def chained(line, last, use):
+	return lambda n: program(*[line % (i, i + 1) for i in range(n)], last % n, use)
 
 
 def instances(n, step):
@@ -45,24 +54,70 @@ FORMS = {
 		instances(n, lambda i: 'let y = g%d([array; 1]T { x });' % i)),
 	'fan': (11, 64, 'generic functions are instantiated too many times here', lambda n:
 		instances(n, lambda i: 'let a = g%d([array; 1]T { x }); let b = g%d([array; 2]T { x, x });' % (i, i))),
+	'block': (509, 30000, STACK, lambda n: BODY % ('{ ' * n + 'x += 1.0;' + ' }' * n)),
+	'if': (509, 30000, STACK, lambda n: BODY % ('if c { ' * n + 'x += 1.0;' + ' }' * n)),
+	'const-if': (509, 30000, STACK, lambda n: BODY % ('const if true { ' * n + 'x += 1.0;' + ' }' * n)),
+	'index': (203, 30000, STACK, lambda n:
+		'fn f(a: [array; 4]u32) -> u32 {\n\treturn %s;\n}\n' % ('a[' * n + '0' + ' & 3]' * n)),
+	'ternary': (1018, 30000, STACK, lambda n:
+		'fn f(c: b32, x: f32) -> f32 {\n\treturn %s;\n}\n' % ('c ? x : ' * n + 'x')),
+	'call': (254, 30000, STACK, lambda n:
+		'fn g(x: f32) -> f32 { return x; }\n' + FUNCTION % ('g(' * n + 'x' + ')' * n)),
+	'chained-const': (340, 30000, NESTED, chained('const C%d: u32 = C%d + 1;', 'const C%d: u32 = 1;',
+		'fn f() -> u32 { return C0; }')),
+	'chained-alias': (511, 30000, NESTED, chained('type T%d = T%d;', 'type T%d = u32;',
+		'fn f() -> T0 { return 0; }')),
+	'chained-struct': (61, 30000, (DEEP, NESTED), chained('struct S%d { a: S%d }',
+		'struct S%d { a: u32 }', 'fn f(s: S0) -> u32 { return 0; }')),
 }
 
 
+def limit(kib):
+	def set():
+		import resource
+		resource.setrlimit(resource.RLIMIT_STACK, (kib << 10, resource.RLIM_INFINITY))
+	return set if kib else None
+
+
+def opened(path):
+	uri = 'file://' + path
+	frames = b''
+	for message in (
+		{'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'capabilities': {}}},
+		{'jsonrpc': '2.0', 'method': 'initialized', 'params': {}},
+		{'jsonrpc': '2.0', 'method': 'textDocument/didOpen', 'params': {'textDocument':
+			{'uri': uri, 'languageId': 'bento', 'version': 1, 'text': open(path).read()}}},
+		{'jsonrpc': '2.0', 'id': 2, 'method': 'shutdown'},
+		{'jsonrpc': '2.0', 'method': 'exit'}):
+		body = json.dumps(message).encode()
+		frames += b'Content-Length: %d\r\n\r\n' % len(body) + body
+	return frames
+
+
 def main(argv):
+	options = dict(arg[2:].split('=', 1) for arg in argv[3:])
 	compiler, scratch = argv[1], argv[2]
+	stack = limit(int(options.get('stack', 0)))
+	server = options.get('lsp')
 	failed = False
 	for name, (cap, far, message, make) in FORMS.items():
+		messages = message if isinstance(message, tuple) else (message,)
 		for n, status in ((cap, 0), (cap + 1, 1), (far, 1)):
 			with open(scratch, 'w') as f:
 				f.write(make(n))
 			run = subprocess.run([compiler, '-o', '/dev/null', scratch],
-				capture_output=True, text=True)
+				capture_output=True, text=True, preexec_fn=stack)
 			lines = [line for line in run.stderr.split('\n') if line]
 			good = run.returncode == status and (status == 0) == (not lines) \
-				and all(line.endswith('error: ' + message) for line in lines)
+				and all(line.endswith(tuple('error: ' + m for m in messages)) for line in lines)
 			if not good:
 				print(f'{name} of {n}: status {run.returncode}', lines[:1],
 					file=sys.stderr)
+				failed = True
+			served = server and subprocess.run([server], input=opened(scratch),
+				capture_output=True, preexec_fn=stack)
+			if served and served.returncode != 0:
+				print(f'{name} of {n}: bto-lsp status {served.returncode}', file=sys.stderr)
 				failed = True
 	return 1 if failed else 0
 

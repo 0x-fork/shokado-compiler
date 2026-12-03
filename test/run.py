@@ -23,6 +23,7 @@ EXE = '.exe' if os.name == 'nt' else ''
 NULL = os.devnull
 
 OUT = BIN = STD = WORK = None
+RELEASE = False
 FUZZ_SECONDS = 60
 TESTS = {'test': [], 'gpu': [], 'gpu-vk': [], 'gpu-gl': [], 'gpu-dx': [], 'fuzz': []}
 # Commands run by the running test, each seconds and arguments.
@@ -1708,9 +1709,13 @@ def es_reals():
 	es.has(r'precise ')
 
 
+# Check every nesting limit in the compiler and the language server. Release builds run on the 2 MiB
+# of stack SECURITY.md asks for.
 @test
 def depth():
-	run([sys.executable, ROOT / 'tools' / 'depth.py', tool('bto-c'), work('depth.bento')])
+	stack = ['--stack=2048'] if RELEASE else []
+	run([sys.executable, ROOT / 'tools' / 'depth.py', tool('bto-c'), work('depth.bento'), *stack,
+		'--lsp=%s' % tool('bto-lsp')])
 
 
 # Running on the GPU. Values read back by each API are compared by bento-test.
@@ -2284,7 +2289,7 @@ def report(tested, widths, spaced):
 
 
 def main():
-	global OUT, BIN, STD, WORK, FUZZ_SECONDS
+	global OUT, BIN, STD, WORK, FUZZ_SECONDS, RELEASE
 	parser = argparse.ArgumentParser(description='Run the tests of a group.')
 	parser.add_argument('group', choices=TESTS)
 	parser.add_argument('names', nargs='*', help='tests to run, as names or patterns')
@@ -2301,6 +2306,7 @@ def main():
 	WORK = OUT / 'test'
 	WORK.mkdir(parents=True, exist_ok=True)
 	FUZZ_SECONDS = args.fuzz_seconds
+	RELEASE = args.release
 	tests = TESTS[args.group]
 	if args.names:
 		tests = [(name, fn) for name, fn in tests
