@@ -9,15 +9,16 @@ typedef struct Server   Server;
 typedef struct Check    Check;
 
 struct Document {
-	SKDString uri;
-	SKDString path;
-	SKDString text;
-	Check*    check;
+	SKDString         uri;
+	SKDString         path;
+	SKDString         text;
+	SKDVec(SKDLength) lines; // offset where each line of the text starts
+	Check*            check;
 };
 
 struct Server {
 	SKDAllocator     heap;
-	SKDVec(Document) documents; // backed by Server::heap, strings and check of each document included
+	SKDVec(Document) documents; // backed by Server::heap, strings, lines, and check of each document included
 	SKDString        paths[HOST_LIMIT];
 	SKDLength        n_paths;
 	SKDBool          shutdown;
@@ -254,30 +255,34 @@ static SKDString lsp_receive(SKDArena* arena) {
 	return skd_string_make(SKD_NULLPTR, 0);
 }
 
-static void lsp_print_position(SKDStream* out, SKDString text, SKDLength offset) {
-	SKDUint64 line = 0;
+static void lsp_print_position(SKDStream* out, const Document* document, SKDLength offset) {
+	const SKDString text = document->text;
+	const SKDLength* const starts = document->lines;
+	SKDLength line = 0;
 	SKDUint64 character = 0;
-	SKDLength start = 0;
 	offset = SKD_MIN(offset, skd_string_length(text));
-	for (SKDLength i = 0; i < offset; i++) {
-		const SKDUint8 c = skd_slice_load(text, i);
-		if (c == '\n' || (c == '\r' && skd_string_at(text, i + 1) != '\n')) {
-			line++;
-			start = i + 1;
+	for (SKDLength high = skd_vec_length(document->lines); high - line > 1;) {
+		const SKDLength middle = line + (high - line) / 2;
+		if (starts[middle] <= offset) {
+			line = middle;
+		} else {
+			high = middle;
 		}
 	}
-	for (SKDLength i = start; i < offset; i++) {
+	for (SKDLength i = starts[line]; i < offset; i++) {
 		const SKDUint8 c = skd_slice_load(text, i);
 		character += ((c & 0xc0) != 0x80) + (c >= 0xf0);
 	}
-	skd_fmt(out, "{{\"line\":{},\"character\":{}}}", line, character);
+	skd_fmt(out, "{{\"line\":{},\"character\":{}}}", (SKDUint64)line, character);
 }
 
-static void lsp_print_range(SKDStream* out, SKDString text, SKDLength start, SKDLength end) {
+static void lsp_print_range(SKDStream* out, const Document* document, SKDLength start,
+                            SKDLength end)
+{
 	skd_stream_print(out, SKD_STRING("{\"start\":"));
-	lsp_print_position(out, text, start);
+	lsp_print_position(out, document, start);
 	skd_stream_print(out, SKD_STRING(",\"end\":"));
-	lsp_print_position(out, text, end);
+	lsp_print_position(out, document, end);
 	skd_stream_print_char(out, '}');
 }
 
@@ -287,13 +292,15 @@ static SKDBool lsp_named(SKDString text, const BTOASTNode* node) {
 	    && skd_slice_end(name) <= skd_slice_end(text);
 }
 
-static void lsp_print_name_range(SKDStream* out, SKDString text, const BTOASTNode* node) {
+static void lsp_print_name_range(SKDStream* out, const Document* document, const BTOASTNode* node) {
+	const SKDString text = document->text;
 	const SKDString name = bto_ast_text(node);
 	const SKDBool named = lsp_named(text, node);
 	const SKDLength start = named
 		? (SKDLength)(skd_slice_data(name) - skd_slice_data(text))
 		: node->location[0];
-	lsp_print_range(out, text, start, named ? start + skd_string_length(name) : node->location[1]);
+	const SKDLength end = named ? start + skd_string_length(name) : node->location[1];
+	lsp_print_range(out, document, start, end);
 }
 
 static const SKDUint8 LSP_SEVERITIES[] = {
@@ -316,7 +323,7 @@ static void lsp_display(void* udata, const SKDDiagnostic* diagnostic) {
 	end += end == offset && end < skd_string_length(text) && !skd_char_is_break(c);
 	skd_stream_print(out, check->n_diagnostics++ ? SKD_STRING(",") : SKD_STRING(""));
 	skd_stream_print(out, SKD_STRING("{\"range\":"));
-	lsp_print_range(out, text, offset, here ? end : 0);
+	lsp_print_range(out, check->document, offset, here ? end : 0);
 	skd_fmt(out, ",\"severity\":{},\"source\":\"bento\",\"message\":",
 		LSP_SEVERITIES[diagnostic->kind]);
 	if (here || skd_string_length(diagnostic->file) == 0) {
@@ -449,7 +456,7 @@ static void lsp_print_hover(const Server* server, const Document* document, cons
 	}
 	skd_buffer_stream_fini(&text);
 	skd_stream_print(out, SKD_STRING("},\"range\":"));
-	lsp_print_range(out, document->text, node->location[0], node->location[1]);
+	lsp_print_range(out, document, node->location[0], node->location[1]);
 	skd_stream_print_char(out, '}');
 }
 
@@ -467,7 +474,9 @@ static SKDUint32 lsp_symbol_kind(const BTOASTNode* node) {
 	}
 }
 
-static void lsp_print_symbols(SKDStream* out, SKDString text, BTOASTNodes nodes, SKDUint32 depth) {
+static void lsp_print_symbols(SKDStream* out, const Document* document, BTOASTNodes nodes,
+                              SKDUint32 depth)
+{
 	SKDBool first = true;
 	skd_stream_print_char(out, '[');
 	for skd_slice_each(BTOASTNode* const, elem, nodes) {
@@ -481,12 +490,12 @@ static void lsp_print_symbols(SKDStream* out, SKDString text, BTOASTNodes nodes,
 		first = false;
 		json_print_string(out, bto_ast_ref(node)->name);
 		skd_fmt(out, ",\"kind\":{},\"range\":", kind);
-		lsp_print_range(out, text, node->location[0], node->location[1]);
+		lsp_print_range(out, document, node->location[0], node->location[1]);
 		skd_stream_print(out, SKD_STRING(",\"selectionRange\":"));
-		lsp_print_name_range(out, text, node);
+		lsp_print_name_range(out, document, node);
 		if (owns && depth == 0) {
 			skd_stream_print(out, SKD_STRING(",\"children\":"));
-			lsp_print_symbols(out, text, bto_ast_children(node), depth + 1);
+			lsp_print_symbols(out, document, bto_ast_children(node), depth + 1);
 		}
 		skd_stream_print_char(out, '}');
 	}
@@ -512,11 +521,29 @@ static void lsp_close(Server* server, Document* document) {
 	lsp_free(server, &document->uri);
 	lsp_free(server, &document->path);
 	lsp_free(server, &document->text);
+	skd_vec_delete(document->lines);
 	*document = skd_vec_pop(server->documents);
 }
 
 static SKDString lsp_uri(SKDString params, SKDArena* arena) {
 	return json_string(json_member(json_member(params, "textDocument"), "uri"), arena);
+}
+
+// Index where each line of the text starts. A line ends at '\n' or at a '\r' not followed by one.
+static SKDBool lsp_index_lines(Server* server, Document* document) {
+	const SKDString text = document->text;
+	if (!document->lines && !skd_vec_new(SKD_NULLPTR, document->lines, &server->heap, 64)) {
+		return false;
+	}
+	skd_vec_clear(document->lines);
+	SKDBool indexed = skd_vec_push(SKD_NULLPTR, document->lines, 0);
+	for (SKDLength n = skd_string_length(text), i = 0; indexed && i < n; i++) {
+		const SKDUint8 c = skd_slice_load(text, i);
+		if (c == '\n' || (c == '\r' && skd_string_at(text, i + 1) != '\n')) {
+			indexed = skd_vec_push(SKD_NULLPTR, document->lines, i + 1);
+		}
+	}
+	return indexed;
 }
 
 static Document* lsp_add(Server* server, SKDString uri, SKDString path) {
@@ -566,7 +593,9 @@ static void lsp_sync(Server* server, SKDString params, SKDString text, SKDArena*
 	}
 	lsp_check_delete(server, found);
 	lsp_free(server, &found->text);
-	if (skd_slice_clone(SKD_NULLPTR, &found->text, &server->heap, contents)) {
+	if (skd_slice_clone(SKD_NULLPTR, &found->text, &server->heap, contents)
+	 && lsp_index_lines(server, found))
+	{
 		lsp_publish(server, found->uri, found);
 	} else {
 		lsp_close(server, found);
@@ -592,11 +621,7 @@ static void lsp_answer_request(const Server* server, SKDString method, SKDString
 		const SKDLength character = json_number(json_member(position, "character"));
 		const SKDLength length = skd_string_length(text);
 		const BTOASTNode* const root = document->check ? document->check->ast.root : SKD_NULLPTR;
-		SKDLength at = 0;
-		for (SKDLength seen = 0; seen < line && at < length; at++) {
-			const SKDUint8 c = skd_slice_load(text, at);
-			seen += c == '\n' || (c == '\r' && skd_string_at(text, at + 1) != '\n');
-		}
+		SKDLength at = line < skd_vec_length(document->lines) ? document->lines[line] : length;
 		for (SKDLength units = 0; at < length && units < character; at++) {
 			const SKDUint8 c = skd_slice_load(text, at);
 			if (skd_char_is_break(c)) {
@@ -618,11 +643,11 @@ static void lsp_answer_request(const Server* server, SKDString method, SKDString
 				skd_stream_print(out, SKD_STRING("{\"uri\":"));
 				json_print_string(out, document->uri);
 				skd_stream_print(out, SKD_STRING(",\"range\":"));
-				lsp_print_name_range(out, text, target);
+				lsp_print_name_range(out, document, target);
 				skd_stream_print_char(out, '}');
 			}
 		} else if (root) {
-			lsp_print_symbols(out, text, bto_ast_children(root), 0);
+			lsp_print_symbols(out, document, bto_ast_children(root), 0);
 		} else {
 			skd_stream_print(out, SKD_STRING("[]"));
 		}

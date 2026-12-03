@@ -7,6 +7,7 @@
 import argparse
 import fnmatch
 import inspect
+import json
 import os
 import re
 import shutil
@@ -214,20 +215,56 @@ def write(name, data):
 	return path
 
 
-# Compile the program made for a size and for four times that size, and fail when the time grows by
-# more than twice the size does, as it would for work that grows with the square of the size.
-def scales(name, program, size, *flags, setup=None):
-	took = []
-	for n in (size, 4 * size):
+# Measure a size and four times that size, and fail when the time grows by more than twice the size
+# does, as it would for work that grows with the square of the size.
+def scales(name, size, measure):
+	small = measure(size)
+	large = measure(4 * size)
+	if large > 8 * small:
+		fail('%s took %d ms at %d and %d ms at %d' % (name, small * 1000, size, large * 1000, 4 * size))
+
+
+# The seconds to compile the program made for a size, after 'setup' for that size.
+def compiled(name, program, *flags, setup=None):
+	def measure(n):
 		path = write('%s.%d.bento' % (name, n), program(n))
 		if setup:
 			setup(n)
 		start = time.perf_counter()
 		bto_c(*flags, '-o', NULL, path)
-		took.append(time.perf_counter() - start)
-	if took[1] > 8 * took[0]:
-		fail('%s took %d ms at %d and %d ms at %d' % (name, took[0] * 1000, size, took[1] * 1000,
-			4 * size))
+		return time.perf_counter() - start
+	return measure
+
+
+def lsp_frames(*messages):
+	data = b''
+	for message in messages:
+		body = json.dumps(message).encode()
+		data += b'Content-Length: %d\r\n\r\n' % len(body) + body
+	return data
+
+
+# The symbols the language server gives for a document with 'text'.
+def lsp_symbols(text):
+	uri = 'file://' + str(work('symbols.bento'))
+	opened = {'uri': uri, 'languageId': 'bento', 'version': 1, 'text': text}
+	data = lsp_frames(
+		{'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'capabilities': {}}},
+		{'jsonrpc': '2.0', 'method': 'initialized', 'params': {}},
+		{'jsonrpc': '2.0', 'method': 'textDocument/didOpen', 'params': {'textDocument': opened}},
+		{'jsonrpc': '2.0', 'id': 2, 'method': 'textDocument/documentSymbol',
+			'params': {'textDocument': {'uri': uri}}},
+		{'jsonrpc': '2.0', 'id': 3, 'method': 'shutdown'},
+		{'jsonrpc': '2.0', 'method': 'exit'})
+	out = run([tool('bto-lsp')], stdin=data).out
+	while out:
+		header, _, out = out.partition(b'\r\n\r\n')
+		length = int(header.split(b':')[1])
+		reply = json.loads(out[:length])
+		out = out[length:]
+		if reply.get('id') == 2:
+			return reply['result']
+	fail('the language server gave no symbols')
 
 
 def entries(text):
@@ -601,6 +638,29 @@ def ifconv_ternary():
 	expect(glsl('optifconv-ternary', 'main', '--opt')).count(r'^\s*if \(', 3)
 
 
+# Lines end at '\n', '\r\n', or a lone '\r', and characters are counted from the start of the line.
+@test
+def lsp_positions():
+	text = 'const A: u32 = 1;\r\nconst B: u32 = 2;\rconst C: u32 = 3;\n\tconst D: u32 = 4;\n'
+	starts = [(symbol['name'], symbol['selectionRange']['start']) for symbol in lsp_symbols(text)]
+	want = [('A', 0, 6), ('B', 1, 6), ('C', 2, 6), ('D', 3, 7)]
+	expect.equal(starts, [(name, {'line': line, 'character': at}) for name, line, at in want],
+		'the symbol positions')
+
+
+def measure_symbols(n):
+	text = ''.join('const A%d: u32 = %d;\n' % (k, k) for k in range(n))
+	start = time.perf_counter()
+	lsp_symbols(text)
+	return time.perf_counter() - start
+
+
+# The symbols of a document cost the size of the document once, not once per position.
+@test
+def lsp_symbols_scale():
+	scales('symbols', 2000, measure_symbols)
+
+
 def exports(n):
 	text = 'module big;\n' + ''.join('export const B%d: u32 = %d;\n' % (i, i) for i in range(n))
 	bto_c('-o', work('using') / 'big.sbc', write('using/big.bento', text))
@@ -616,7 +676,7 @@ def usings(n):
 # Saying 'using module' again for a module already brought in costs nothing more.
 @test
 def using_modules():
-	scales('using', usings, 500, '-i', work('using'), setup=exports)
+	scales('using', 500, compiled('using', usings, '-i', work('using'), setup=exports))
 
 
 def copied_array(n):
@@ -628,7 +688,7 @@ def copied_array(n):
 # In DXIL, loading an array from a buffer grows with its length.
 @test
 def dxil_array_loads():
-	scales('dxil-loads', copied_array, 2500, '--gen=dxil', '--entry=main')
+	scales('dxil-loads', 2500, compiled('dxil-loads', copied_array, '--gen=dxil', '--entry=main'))
 
 
 def domain_table(n):
@@ -643,7 +703,7 @@ def domain_table(n):
 # Range keys of a table over a domain cost the ranges they cover, not every range of the domain.
 @test
 def domain_keys():
-	scales('domain', domain_table, 2000)
+	scales('domain', 2000, compiled('domain', domain_table))
 
 
 def siblings(n):
@@ -656,7 +716,7 @@ def siblings(n):
 # CSE over sibling blocks that compute the same value grows with the number of blocks.
 @test
 def cse_siblings():
-	scales('cse', siblings, 2000, '--opt')
+	scales('cse', 2000, compiled('cse', siblings, '--opt'))
 
 
 @test
