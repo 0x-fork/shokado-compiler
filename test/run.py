@@ -564,11 +564,7 @@ def native():
 # A constant array too long for one SPIR-V instruction is refused, not written as a corrupt module.
 @test
 def spirv_word_counts():
-	sbc = work('words.sbc')
-	bto_c('-o', sbc, write('words.bento', 'const T = [array; ?]u32 { ...0..=69999 };\n'
-		'struct Data { [[storage(0)]] v: [array; _]u32 }\n'
-		'[[stage(.Compute), workgroup_size(1)]]\n'
-		'fn main(d: Data) { d.v[0] = T[d.v[1]]; }\n'))
+	sbc = compile('spirv-words', name='words')
 	expect.fails(skd_llc, '--target=spirv', '--entry=main', sbc, '-o', NULL,
 		error=r'SPIR-V instructions cannot be longer than 65535 words')
 
