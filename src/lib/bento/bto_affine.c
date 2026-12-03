@@ -839,3 +839,107 @@ void bto_affine_explain(SKDStream* stream, const BTOAffineSpace* space, const BT
 		skd_fmt(stream, " when '{}' is {}", name, proof->witness);
 	}
 }
+
+BTOAffine bto_affine_type_interval(const SKDType* type) {
+	const BTOAffineSet set = bto_affine_type_set(type);
+	return bto_affine_interval(bto_affine_least(&set), bto_affine_most(&set));
+}
+
+static BTOAffine bto_affine_truth(const BTOAffineSpace* space, SKDOperator op, const BTOAffine* a,
+                                  const BTOAffine* b)
+{
+	const BTOAffine left = bto_affine_normalize(space, a);
+	const BTOAffine right = bto_affine_normalize(space, b);
+	const BTOAffine difference = bto_affine_sub(space, &left, &right);
+	const BTOAffineSet holds = bto_affine_relation(op, false);
+	const BTOAffineSet fails = bto_affine_relation(op, true);
+	BTOAffineProof proof;
+	bto_affine_prove(space, &difference, &holds, &proof);
+	if (proof.result == BTO_AFFINE_ALWAYS) {
+		return bto_affine_exact(1);
+	}
+	bto_affine_prove(space, &difference, &fails, &proof);
+	return proof.result == BTO_AFFINE_ALWAYS ? bto_affine_exact(0) : bto_affine_interval(0, 1);
+}
+
+static BTOAffine bto_affine_corners(BTOAffineSpan a, BTOAffineSpan b, SKDBool divide) {
+	SKDSint64 low = BTO_AFFINE_HUGE;
+	SKDSint64 high = -BTO_AFFINE_HUGE;
+	const SKDSint64 xs[2] = { a.low, a.high };
+	const SKDSint64 ys[2] = { b.low, b.high };
+	for (SKDUint32 i = 0; i < 4; i++) {
+		const SKDSint64 x = xs[i & 1];
+		const SKDSint64 y = ys[i >> 1];
+		const SKDSint64 value = divide ? x / y : bto_affine_mul_sat(x, y);
+		low = SKD_MIN(low, value);
+		high = SKD_MAX(high, value);
+	}
+	return bto_affine_interval(low, high);
+}
+
+static BTOAffine bto_affine_bits(BTOAffineSpan a, BTOAffineSpan b, SKDOperator op) {
+	if (op == SKD_OPERATOR_BAND && (a.low >= 0 || b.low >= 0)) {
+		const SKDSint64 x = a.low < 0 ? BTO_AFFINE_HUGE : a.high;
+		const SKDSint64 y = b.low < 0 ? BTO_AFFINE_HUGE : b.high;
+		return bto_affine_interval(0, SKD_MIN(x, y));
+	} else if (a.low < 0 || b.low < 0) {
+		return bto_affine_interval(-BTO_AFFINE_HUGE, BTO_AFFINE_HUGE);
+	}
+	const SKDUint64 most = (SKDUint64)SKD_MAX(a.high, b.high);
+	SKDUint64 mask = 0;
+	while (mask < most) {
+		mask = mask << 1 | 1u;
+	}
+	return bto_affine_interval(op == SKD_OPERATOR_BOR ? SKD_MAX(a.low, b.low) : 0, (SKDSint64)mask);
+}
+
+BTOAffine bto_affine_apply(const BTOAffineSpace* space, SKDOperator op, const BTOAffine* a,
+                           const BTOAffine* b)
+{
+	const SKDBool shift = bto_affine_is_exact(b) && b->low >= 0 && b->low <= 62;
+	const SKDBool compare = op >= SKD_OPERATOR_EQ && op <= SKD_OPERATOR_GEQ;
+	const BTOAffine any = bto_affine_interval(-BTO_AFFINE_HUGE, BTO_AFFINE_HUGE);
+	if (op == SKD_OPERATOR_ADD) {
+		return bto_affine_add(space, a, b);
+	} else if (op == SKD_OPERATOR_SUB) {
+		return bto_affine_sub(space, a, b);
+	} else if (op == SKD_OPERATOR_MUL && bto_affine_is_exact(a)) {
+		return bto_affine_scale(b, a->low);
+	} else if (op == SKD_OPERATOR_MUL && bto_affine_is_exact(b)) {
+		return bto_affine_scale(a, b->low);
+	} else if (op == SKD_OPERATOR_LSHIFT) {
+		return shift ? bto_affine_scale(a, 1ll << b->low) : any;
+	} else if (compare) {
+		return bto_affine_truth(space, op, a, b);
+	}
+	const BTOAffine left = bto_affine_normalize(space, a);
+	const BTOAffine right = bto_affine_normalize(space, b);
+	const BTOAffineSpan x = bto_affine_hull(space, &left);
+	const BTOAffineSpan y = bto_affine_hull(space, &right);
+	const SKDBool zero = y.low <= 0 && y.high >= 0;
+	const SKDSint64 most = SKD_MAX(SKD_MAX(y.low, -y.low), SKD_MAX(y.high, -y.high)) - 1;
+	switch (op) {
+	case SKD_OPERATOR_MUL: return bto_affine_corners(x, y, false);
+	case SKD_OPERATOR_RSHIFT:
+		return shift ? bto_affine_interval(x.low >> b->low, x.high >> b->low) : any;
+	case SKD_OPERATOR_DIV:
+		return zero ? any : bto_affine_corners(x, y, true);
+	case SKD_OPERATOR_MOD:
+		if (zero) {
+			return any;
+		}
+		return x.low >= 0
+			? bto_affine_interval(0, SKD_MIN(most, x.high))
+			: bto_affine_interval(-most, most);
+	case SKD_OPERATOR_BAND: case SKD_OPERATOR_BOR: case SKD_OPERATOR_BXOR:
+		return bto_affine_bits(x, y, op);
+	case SKD_OPERATOR_LAND: case SKD_OPERATOR_LOR: {
+		const SKDSint64 decides = op == SKD_OPERATOR_LAND ? 0 : 1;
+		if ((x.low == x.high && x.low == decides) || (y.low == y.high && y.low == decides)) {
+			return bto_affine_exact(decides);
+		}
+		return bto_affine_interval(0, 1);
+	}
+	default: return any;
+	}
+}

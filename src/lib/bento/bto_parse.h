@@ -33,6 +33,18 @@ enum BTOASTKind {
 };
 typedef enum BTOASTKind BTOASTKind;
 
+enum BTOBracket {
+	BTO_BRACKET_ARRAY,
+	BTO_BRACKET_TABLE,
+	BTO_BRACKET_LAYER,
+	BTO_BRACKET_VECTOR,
+	BTO_BRACKET_MATRIX,
+	BTO_BRACKET_IMAGE,
+	BTO_BRACKET_SAMPLED,
+	BTO_BRACKET_TEXTURE
+};
+typedef enum BTOBracket BTOBracket;
+
 enum BTOASTClass {
 	BTO_AST_CLASS_NODE,
 	BTO_AST_CLASS_LITERAL,
@@ -46,6 +58,7 @@ typedef enum BTOASTClass BTOASTClass;
 struct BTOASTNode {
 	SKDUint8       kind;
 	SKDUint8       op;
+	SKDUint8       constancy; // bits of BTOSemaConst, set by sema
 	SKDUint32      count;
 	SKDLocation    location[2];
 	const SKDType* resolved;
@@ -257,12 +270,17 @@ SKD_INLINE SKDConst bto_ast_part_const(const BTOASTPart* part) {
 #define bto_ast_each_arg(it, call) \
 	(BTOASTPart it = bto_ast_arg_first(call); it.item; bto_ast_part_next(call, &it))
 
+SKD_INLINE SKDBool bto_ast_written_as(const BTOASTNode* node, BTOTokenKind token) {
+	return node->kind == BTO_AST_LITERAL && node->op == token;
+}
+
 SKD_INLINE SKDBool bto_ast_is_placeholder(const BTOASTNode* binding) {
 	return skd_string_equal(bto_ast_ref(binding)->name, SKD_STRING("_"));
 }
 
 SKD_INLINE SKDLength bto_ast_count_pattern(const BTOASTNode* pattern) {
-	return pattern->count - (bto_ast_child(pattern, pattern->count - 1)->kind == BTO_AST_SPREAD);
+	const SKDLength count = pattern->count;
+	return count - (count != 0 && bto_ast_child(pattern, count - 1)->kind == BTO_AST_SPREAD);
 }
 
 SKD_INLINE SKDUint64 bto_ast_bit_width(const BTOASTNode* field) {

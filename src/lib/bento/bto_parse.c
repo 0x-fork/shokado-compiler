@@ -632,18 +632,11 @@ static void bto_parse_open(BTOParser* parser, BTOParseRule rule, BTOASTNode** no
 	bto_parse_end(parser, *node);
 }
 
-// Kinds of the bracket in [array; N]T, [table; E]T, [layer; K]I, [vector; N]T, [matrix; C]V,
-// [image; N]T, [sampled; N]T, and [texture; N]T.
-static const SKDString BTO_PARSE_KIND_NAMES[] = {
+// Bracket type words in the order of BTOBracket.
+static const SKDString BTO_PARSE_BRACKETS[] = {
 	SKD_STRING_INIT("array"), SKD_STRING_INIT("table"), SKD_STRING_INIT("layer"),
 	SKD_STRING_INIT("vector"), SKD_STRING_INIT("matrix"), SKD_STRING_INIT("image"),
 	SKD_STRING_INIT("sampled"), SKD_STRING_INIT("texture")
-};
-
-static const BTOASTKind BTO_PARSE_KINDS[] = {
-	BTO_AST_TYPE_ARRAY, BTO_AST_TYPE_TABLE, BTO_AST_TYPE_LAYER,
-	BTO_AST_TYPE_VECTOR, BTO_AST_TYPE_MATRIX, BTO_AST_TYPE_IMAGE,
-	BTO_AST_TYPE_SAMPLED, BTO_AST_TYPE_TEXTURE
 };
 
 static SKDLength bto_parse_peek_offset(const BTOParser* parser) {
@@ -704,9 +697,9 @@ static void bto_parse_type_rule(BTOParser* parser, BTOASTNode** type) {
 		bto_parse_poison(parser, POISON_TYPE, "a type", type);
 		return;
 	}
-	const SKDLength count = SKD_COUNTOF(BTO_PARSE_KIND_NAMES);
+	const SKDLength count = SKD_COUNTOF(BTO_PARSE_BRACKETS);
 	const SKDLength at = parser->token.kind == BTO_TOKEN_IDENT
-		? skd_string_search(BTO_PARSE_KIND_NAMES, count, sizeof(SKDString), parser->token.text)
+		? skd_string_search(BTO_PARSE_BRACKETS, count, sizeof(SKDString), parser->token.text)
 		: count;
 	if (at == count) {
 		bto_parse_report(parser, SKD_STRING("'array', 'table', 'layer', 'vector', 'matrix', 'image', "
@@ -720,21 +713,19 @@ static void bto_parse_type_rule(BTOParser* parser, BTOASTNode** type) {
 		*type = bto_parse_poison_at(parser, BTO_AST_POISON_TYPE, loc);
 		return;
 	}
-	BTOASTKind kind = BTO_PARSE_KINDS[at];
+	const BTOBracket word = (BTOBracket)at;
+	const SKDBool counted = word == BTO_BRACKET_ARRAY || word == BTO_BRACKET_LAYER;
 	bto_parse_advance(parser);
 	bto_parse_expect(parser, BTO_TOKEN_SEMI);
-	const SKDBool counted = kind == BTO_AST_TYPE_ARRAY || kind == BTO_AST_TYPE_LAYER;
-	if (kind == BTO_AST_TYPE_TABLE) {
+	if (word == BTO_BRACKET_TABLE) {
 		bto_parse_type(parser, &parts[0]);
-	} else if (counted && parser->token.kind == BTO_TOKEN_IDENT
-	        && skd_string_equal(parser->token.text, SKD_STRING("_")))
+	} else if ((counted && parser->token.kind == BTO_TOKEN_IDENT
+	         && skd_string_equal(parser->token.text, SKD_STRING("_")))
+	        || (word == BTO_BRACKET_ARRAY && parser->token.kind == BTO_TOKEN_QUESTION))
 	{
-		if (kind == BTO_AST_TYPE_ARRAY) {
-			kind = BTO_AST_TYPE_UNSIZED;
-		}
+		parts[0] = bto_parse_make_node(parser, BTO_AST_PLACEHOLDER);
+		parts[0]->op = parser->token.kind;
 		bto_parse_advance(parser);
-	} else if (kind == BTO_AST_TYPE_ARRAY && bto_parse_accept(parser, BTO_TOKEN_QUESTION)) {
-		kind = BTO_AST_TYPE_INFERRED;
 	} else if (bto_parse_accept(parser, BTO_TOKEN_CONST)) {
 		parts[0] = bto_parse_make_node(parser, BTO_AST_GENERIC);
 		bto_parse_name(parser, "a name for the count", &bto_ast_ref(parts[0])->name);
@@ -743,9 +734,8 @@ static void bto_parse_type_rule(BTOParser* parser, BTOASTNode** type) {
 	}
 	bto_parse_expect(parser, BTO_TOKEN_RBRACKET);
 	bto_parse_type(parser, &parts[1]);
-	*type = parts[0]
-		? bto_parse_node(parser, kind, loc, parts, 2, 0)
-		: bto_parse_wrap(parser, kind, loc, parts[1]);
+	*type = bto_parse_node(parser, BTO_AST_TYPE_BRACKET, loc, parts, 2, 0);
+	(*type)->op = (SKDUint8)word;
 }
 
 BTO_PARSE_GUARDED(type, bto_parse_type_rule(parser, node))
@@ -950,14 +940,10 @@ static void bto_parse_primary(BTOParser* parser, BTOASTNode** primary) {
 		*primary = bto_parse_keyword(parser, BTO_AST_SELECTOR);
 		bto_ast_ref(*primary)->at = parser->token.location;
 		bto_parse_any_name(parser, "an enumerator name", &bto_ast_ref(*primary)->name);
-	} else if (kind == BTO_TOKEN_TRUE || kind == BTO_TOKEN_FALSE) {
-		bto_parse_atom(parser, BTO_AST_LIT_BOOL, primary);
-	} else if (kind == BTO_TOKEN_LIT_INT) {
-		bto_parse_atom(parser, BTO_AST_LIT_INT, primary);
-	} else if (kind == BTO_TOKEN_LIT_FLOAT) {
-		bto_parse_atom(parser, BTO_AST_LIT_FLOAT, primary);
-	} else if (kind == BTO_TOKEN_LIT_STRING) {
-		bto_parse_atom(parser, BTO_AST_LIT_STRING, primary);
+	} else if (kind == BTO_TOKEN_TRUE || kind == BTO_TOKEN_FALSE || kind == BTO_TOKEN_LIT_INT
+	        || kind == BTO_TOKEN_LIT_FLOAT || kind == BTO_TOKEN_LIT_STRING)
+	{
+		bto_parse_atom(parser, BTO_AST_LITERAL, primary);
 	} else if (kind == BTO_TOKEN_LPAREN) {
 		bto_parse_advance(parser);
 		bto_parse_open(parser, bto_parse_expr, primary);

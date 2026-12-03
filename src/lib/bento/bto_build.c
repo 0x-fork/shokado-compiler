@@ -588,7 +588,7 @@ static SKDBool bto_build_find_input(BTOBuild* build, const BTOASTNode* node, SKD
 
 static SKDBool bto_build_dynamic(const BTOASTNode* index) {
 	const BTOASTNode* const target = bto_ast_named(index);
-	if (index->kind == BTO_AST_LIT_INT || index->kind == BTO_AST_SELECTOR) {
+	if (bto_ast_written_as(index, BTO_TOKEN_LIT_INT) || index->kind == BTO_AST_SELECTOR) {
 		return false;
 	}
 	return !target || target->kind != BTO_AST_CONST || bto_ast_per_instance(target);
@@ -1301,7 +1301,8 @@ static SKDIROperand bto_build_unary_expression(BTOBuild* build, BTOASTNode* node
 	const BTOTokenKind token = bto_ast_op(node);
 	// Fold sign into literal to handle INT_MIN and correct rounding of floats.
 	if (token == BTO_TOKEN_SUB
-	 && (operand->kind == BTO_AST_LIT_INT || operand->kind == BTO_AST_LIT_FLOAT))
+	 && (bto_ast_written_as(operand, BTO_TOKEN_LIT_INT)
+	  || bto_ast_written_as(operand, BTO_TOKEN_LIT_FLOAT)))
 	{
 		return bto_build_literal(build, operand, true);
 	}
@@ -1425,7 +1426,7 @@ static SKDIROperand bto_build_expression(BTOBuild* build, BTOASTNode* node) {
 		skd_vec_resize(build->ctx, build->values, start);
 		return value;
 	}
-	case BTO_AST_LIT_INT: case BTO_AST_LIT_FLOAT: case BTO_AST_LIT_BOOL:
+	case BTO_AST_LITERAL:
 		return bto_build_literal(build, node, false);
 	default:
 		if (bto_build_is_texel(node) || bto_build_is_sample(node)) {

@@ -105,6 +105,12 @@ BTOAffine bto_affine_sub(const BTOAffineSpace* space, const BTOAffine* a, const 
 BTOAffineSpan bto_affine_hull(const BTOAffineSpace* space, const BTOAffine* form);
 BTOAffine bto_affine_fit(const BTOAffine* form, const SKDType* type);
 BTOAffine bto_affine_normalize(const BTOAffineSpace* space, const BTOAffine* form);
+// Make the form of 'a op b'. Sums and scales by a constant are exact and other arithmetic is
+// widened to an interval. A comparison or logical operator is 0 or 1 when decided and the interval
+// [0, 1] otherwise.
+BTOAffine bto_affine_apply(const BTOAffineSpace* space, SKDOperator op, const BTOAffine* a,
+                           const BTOAffine* b);
+BTOAffine bto_affine_type_interval(const SKDType* type);
 
 void bto_affine_space_init(BTOAffineSpace* space, SKDContext* ctx);
 void bto_affine_space_fini(BTOAffineSpace* space);
