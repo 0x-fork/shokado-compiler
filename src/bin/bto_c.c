@@ -46,6 +46,25 @@ static void override_math_flags(SKDIRModule* module, SKDUint32 flags) {
 	}
 }
 
+// Generate into memory first. The targets that patch sizes and hashes go back over what they wrote,
+// and stdout can't.
+static SKDStatus generate(Host* host, SKDIRModule* module, SKDString target,
+                          const SKDGenOptions* options, SKDStream* out)
+{
+	SKDBufferStream code;
+	SKDString bytes;
+	skd_buffer_stream_init(&code, SKD_NULLPTR, &host->heap);
+	SKDStatus status = skd_gen(target, module, options, &code.stream, &host->context);
+	if (status == SKD_STATUS_OK) {
+		status = skd_buffer_stream_result(&code, &bytes);
+	}
+	if (status == SKD_STATUS_OK) {
+		skd_stream_write(out, skd_slice_data(bytes), skd_string_length(bytes));
+	}
+	skd_buffer_stream_fini(&code);
+	return status;
+}
+
 static int usage(void) {
 	return host_print_usage(SKD_STRING("usage: bto-c [options] file.bento\n"
 		"  -o PATH\n"
@@ -176,7 +195,7 @@ int main(int argc, char** argv) {
 			SKDGenOptions options = skd_gen_default_options();
 			options.entry = entry;
 			options.opt = optimize ? SKD_OPT_ALL : 0;
-			status = skd_gen(target, &module, &options, out, ctx);
+			status = generate(&host, &module, target, &options, out);
 		}
 		if (status == SKD_STATUS_OK) {
 			status = skd_stream_status(out);

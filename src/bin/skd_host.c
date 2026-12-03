@@ -98,11 +98,17 @@ static SKDStatus host_stdin_read(SKDStream* stream, SKDOffset offset, void* data
 	return *transferred == length || !ferror(stdin) ? SKD_STATUS_OK : SKD_STATUS_IO;
 }
 
+// Stdout can't go back, so a write anywhere but at the end of what was written fails.
+static SKDOffset host_stdout_end = 0;
+
 static SKDStatus host_stdout_write(SKDStream* stream, SKDOffset offset, const void* data,
                                    SKDUint64 length)
 {
 	(void)stream;
-	(void)offset;
+	if (offset != host_stdout_end) {
+		return SKD_STATUS_IO;
+	}
+	host_stdout_end += length;
 	return fwrite(data, 1, (size_t)length, stdout) == length ? SKD_STATUS_OK : SKD_STATUS_IO;
 }
 

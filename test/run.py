@@ -522,6 +522,17 @@ def native():
 	yield from bento_tests('--execute', ['bitset', 'eval', 'except', 'literals', 'vm', 'oom', 'verify'])
 
 
+# Code from 'bto-c --gen' is the same as from skd-llc for every target, including those that go back
+# to patch sizes and hashes.
+@test
+def generated_by_bto_c():
+	sbc = compile('air-kernel', name='gen')
+	for target in ('glsl', 'spirv', 'dxil', 'air', 'vm'):
+		direct = bto_c('-o', NULL, '--gen=' + target, '--entry=twice', source('air-kernel')).out
+		expect.same(direct, skd_llc('--target=' + target, '--entry=twice', sbc, '-o', '-').out,
+			'%s from bto-c and skd-llc' % target)
+
+
 # A write that fails when the output is closed is reported and the tool fails, for generated code
 # and for the profile.
 @test
