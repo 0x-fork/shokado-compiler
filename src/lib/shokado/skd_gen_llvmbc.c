@@ -1430,6 +1430,10 @@ static SKDUint64 skd_llvmbc_access(SKDLLVMBCGen* gen, const SKDIRInst* inst, con
 	return skd_llvmbc_inst(gen, SKD_LLVMBC_GEP, lowered, operands, n_operands);
 }
 
+SKDBool skd_llvmbc_declares(const SKDLLVMBCGen* gen, SKDUint32 global) {
+	return gen->variable_of[global] != 0;
+}
+
 const SKDIRFunction* skd_llvmbc_function(const SKDLLVMBCGen* gen) {
 	return gen->base.function;
 }

@@ -145,6 +145,7 @@ SKDUint32 skd_llvmbc_lower_struct(SKDLLVMBCGen* gen, const SKDType* type, SKDBoo
 SKDUint32 skd_llvmbc_void(SKDLLVMBCGen* gen);
 SKDUint32 skd_llvmbc_alignment(const SKDType* type);
 const SKDIRFunction* skd_llvmbc_function(const SKDLLVMBCGen* gen);
+SKDBool skd_llvmbc_declares(const SKDLLVMBCGen* gen, SKDUint32 global);
 const SKDLLVMBCAddress* skd_llvmbc_address(const SKDLLVMBCGen* gen, const SKDIRInst* inst,
                                            SKDLength index);
 SKDUint64 skd_llvmbc_index_add(SKDLLVMBCGen* gen, SKDUint64 dynamic, SKDUint64 constant);

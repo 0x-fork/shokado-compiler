@@ -48,7 +48,7 @@ static SKDBool skd_opt_same(const void* udata, SKDUint32 index, const void* key)
 	const SKDOptCommon* const common = (const SKDOptCommon*)udata;
 	const SKDIRInst* const right = (const SKDIRInst*)key;
 	// Merge convergent ops only within one block. Entries below the floor are from enclosing blocks.
-	const SKDUint8 effect = skd_ir_pass_effect_of(common->pass.effects, right);
+	const SKDUint16 effect = skd_ir_pass_effect_of(common->pass.effects, right);
 	const SKDBool convergent = (effect & SKD_IR_PASS_EFFECT_CONVERGENT) != 0;
 	const SKDIRInst* const left = common->entries[index];
 	if (!left || (index < common->floor && convergent)) {

@@ -498,19 +498,20 @@ struct SKDIRSymbolTable {
 struct SKDIRFunction {
 	SKDIRSymbol     symbol;
 	SKDIRValueInfos values;
-	SKDIRValues     args;   // values of the parameters
-	SKDIRBlocks     blocks; // the body first, or none for a declaration
+	SKDIRValues     args;            // values of the parameters
+	SKDIRBlocks     blocks;          // the body first, or none for a declaration
 	SKDIRBindings   inputs;
 	SKDIRBindings   outputs;
 	SKDIRCallees    callees;
 	const SKDType*  instance;
 	SKDUint32       template_id;
 	SKDUint32       workgroup[3];
-	SKDUint16       opcode; // instruction a body-less function is lowered to, or NOP for none
+	SKDUint32       workgroup_limit; // bytes of workgroup memory allowed for an entry point, or 0 for no limit
+	SKDUint16       opcode;          // instruction a body-less function is lowered to, or NOP for none
 	SKDUint8        intrinsic;
 	SKDUint8        stage;
-	SKDUint8        scope;  // least uniform region a call to it is allowed in
-	SKDUint8        stages; // bit per entry stage it can be called from
+	SKDUint8        scope;           // least uniform region a call to it is allowed in
+	SKDUint8        stages;          // bit per entry stage it can be called from
 	SKDUint8        modes;
 	SKDUint8        inlining;
 	SKDUint8        method;
@@ -927,8 +928,8 @@ SKD_API SKDUint64 skd_ir_literal_imm(const SKDType* type, SKDIROperand operand);
 SKD_API SKDBool skd_ir_is_canonical(const SKDType* type, SKDUint64 imm);
 SKD_API SKDBool skd_ir_name_type(SKDIRModule* module, SKDContext* ctx, const SKDType* type,
                                  SKDUint32* index);
-SKD_API SKDBool skd_ir_add_constants(SKDIRModule* module, SKDContext* ctx,
-                                     const SKDIRGlobal* constants, SKDLength count);
+SKD_API SKDBool skd_ir_add_globals(SKDIRModule* module, SKDContext* ctx, const SKDIRGlobal* added,
+                                   SKDLength count);
 
 SKD_API void skd_ir_builder_init(SKDIRBuilder* builder, SKDIRModule* module, SKDContext* ctx);
 SKD_API SKDStatus skd_ir_builder_finish(SKDIRBuilder* builder);

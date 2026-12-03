@@ -5,6 +5,7 @@
 
 BTO(STAGE,            "stage",            BTO_AST_ON_ENTRY,                                                      NONE,     1, 1,                 STAGE,       NONE)
 BTO(WORKGROUP_SIZE,   "workgroup_size",   BTO_AST_ON_ENTRY,                                                      COMPUTE,  1, 3,                 SIZE,        SIZE)
+BTO(WORKGROUP_LIMIT,  "workgroup_limit",  BTO_AST_ON_ENTRY,                                                      COMPUTE,  1, 1,                 SIZE,        NONE)
 BTO(EARLY_DEPTH_TEST, "early_depth_test", BTO_AST_ON_ENTRY,                                                      FRAGMENT, 0, 0,                 NONE,        NONE)
 BTO(EXPORT,           "export",           BTO_AST_ON_FN | BTO_AST_ON_ENTRY | BTO_AST_ON_TYPE | BTO_AST_ON_CONST, NONE,     0, 0,                 NONE,        NONE)
 BTO(OPCODE,           "opcode",           BTO_AST_ON_FN,                                                         NONE,     1, 1,                 OPCODE,      NONE)

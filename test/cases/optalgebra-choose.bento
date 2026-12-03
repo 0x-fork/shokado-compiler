@@ -1,7 +1,7 @@
-// Operations on literals fold to literals. The helpers below are inlined with literal arguments,
-// after which every 'yes_' function returns true and every 'no_' function returns false.
-// A comparison of a select between two literals with a literal becomes a select between two
-// folded comparisons, and every 'choose_' function returns its parameter.
+// Operations on literals are folded to literals. The helpers below are inlined with literal
+// arguments, then every 'yes_' function is folded to return true and every 'no_' function to
+// return false. Every 'choose_' function is folded to return 'c'. For 'k = c ? 3 : 7', the
+// comparison 'k == 3' is folded to 'c ? true : false' and then to 'c'.
 
 module literals;
 

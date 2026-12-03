@@ -63,7 +63,7 @@ static void skd_ir_pass_tidy(const SKDIRPass* pass, const SKDBitset* read, SKDIR
 }
 
 // Walk the function, then put in the edits of the walk and rewrite every instruction with the
-// replacements. The rewrite folds every instruction whose operands are all literals. A folded
+// replacements. Instructions whose operands are all literals are folded in the rewrite. A folded
 // value can be read by PHIs rewritten before it, which another rewrite catches. Everything after
 // the walk is skipped when no edits were counted during it.
 void skd_ir_pass_run_function(SKDIRPass* pass, SKDIRFunction* function, SKDIRPassWalk walk) {
@@ -240,7 +240,7 @@ typedef struct SKDIRPassEffects SKDIRPassEffects;
 struct SKDIRPassEffects {
 	SKDContext*          ctx;
 	const SKDIRFunction* function;
-	SKDUint8*            effect;
+	SKDUint16*           effect;
 	SKDVec(SKDUint32)    callees;
 };
 
@@ -258,7 +258,7 @@ static SKDBool skd_ir_pass_classify(void* udata, SKDIRInst* inst) {
 	} else if ((effect & SKD_IR_EFFECT_IMPURE) && (op < SKD_IR_IF || op == SKD_IR_KILL)) {
 		*fx->effect |= SKD_IR_PASS_EFFECT_IMPURE;
 	}
-	*fx->effect |= (SKDUint8)(effect & SKD_IR_EFFECT_CONVERGENT);
+	*fx->effect |= (SKDUint16)(effect & SKD_IR_EFFECT_CONVERGENT);
 	if (op == SKD_IR_DEMOTE) {
 		*fx->effect |= SKD_IR_PASS_EFFECT_DEMOTES;
 	} else if (op == SKD_IR_KILL) {
@@ -267,6 +267,10 @@ static SKDBool skd_ir_pass_classify(void* udata, SKDIRInst* inst) {
 		*fx->effect |= SKD_IR_PASS_EFFECT_HELPER;
 	} else if (op == SKD_IR_IMGSTORE || (op == SKD_IR_STORE && !skd_type_in(ref, SKD_SPACE_THREAD))) {
 		*fx->effect |= SKD_IR_PASS_EFFECT_WRITES;
+	} else if (op == SKD_IR_INPUT && skd_ir_index(inst, 0) == SKD_IR_CONTEXT_SIMDGROUPID) {
+		*fx->effect |= SKD_IR_PASS_EFFECT_GROUP_ID;
+	} else if (op == SKD_IR_INPUT && skd_ir_index(inst, 0) == SKD_IR_CONTEXT_SIMDGROUPCOUNT) {
+		*fx->effect |= SKD_IR_PASS_EFFECT_GROUP_COUNT;
 	}
 	return true;
 }
@@ -276,7 +280,7 @@ void skd_ir_pass_effects(SKDIRPass* pass) {
 	const SKDIRModule* const module = pass->module;
 	const SKDAllocator* const allocator = &pass->arena->allocator;
 	const SKDLength count = skd_slice_length(module->functions);
-	SKDUint8* const effects = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint8, count + 1, true);
+	SKDUint16* const effects = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint16, count + 1, true);
 	SKDLength* const starts = SKD_ALLOC_ARRAY(ctx, allocator, SKDLength, count + 1, false);
 	SKDLength* const next = SKD_ALLOC_ARRAY(ctx, allocator, SKDLength, count + 1, true);
 	SKDUint32* const stack = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, false);
@@ -321,9 +325,40 @@ void skd_ir_pass_effects(SKDIRPass* pass) {
 	skd_release_scratch_vec(ctx, fx.callees);
 }
 
-SKDUint8 skd_ir_pass_effect_of(const SKDUint8* effects, const SKDIRInst* inst) {
+SKDUint16 skd_ir_pass_effect_of(const SKDUint16* effects, const SKDIRInst* inst) {
 	const SKDUint32 effect = skd_ir_effect(inst) & (SKD_IR_EFFECT_IMPURE | SKD_IR_EFFECT_CONVERGENT);
-	return skd_ir_opcode(inst) == SKD_IR_CALL ? effects[skd_ir_index(inst, 0)] : (SKDUint8)effect;
+	return skd_ir_opcode(inst) == SKD_IR_CALL ? effects[skd_ir_index(inst, 0)] : (SKDUint16)effect;
+}
+
+SKDIRValue skd_ir_pass_add_params(SKDIRPass* pass, const SKDType* const* types, SKDLength count) {
+	SKDContext* const ctx = pass->ctx;
+	SKDIRFunction* const fn = pass->function;
+	const SKDType* const signature = fn->symbol.type;
+	const SKDLength n_parts = skd_slice_length(signature->parts);
+	const SKDLength last = 1 + signature->as.signature.arity;
+	const SKDLength n_args = skd_slice_length(fn->args);
+	const SKDType** const parts =
+		SKD_ALLOC_ARRAY(ctx, &pass->scratch->allocator, const SKDType*, n_parts + count, false);
+	SKDIRValue* const values =
+		SKD_ALLOC_ARRAY(ctx, &pass->module->arena.allocator, SKDIRValue, n_args + count, false);
+	const SKDIRValue first = skd_ir_edit_reserve(&pass->editor, count);
+	SKDType value = *signature;
+	for (SKDLength i = 0; i < n_parts; i++) {
+		parts[i + (i >= last) * count] = skd_slice_load(signature->parts, i);
+	}
+	for (SKDLength i = 0; i < n_args; i++) {
+		values[i] = skd_slice_load(fn->args, i);
+	}
+	for (SKDLength i = 0; i < count; i++) {
+		parts[last + i] = types[i];
+		values[n_args + i] = first + (SKDIRValue)i;
+		skd_ir_edit_define(&pass->editor, first + (SKDIRValue)i, types[i], SKD_NULLPTR);
+	}
+	value.parts = skd_agg(SKDTypes){ parts, n_parts + count };
+	value.as.signature.arity += count;
+	skd_type_intern(&pass->module->types, ctx, value, &fn->symbol.type);
+	fn->args = skd_agg(SKDIRValues){ values, n_args + count };
+	return first;
 }
 
 SKDBool skd_ir_pass_generic(const SKDIRPass* pass, const SKDIRInst* inst) {

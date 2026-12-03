@@ -839,6 +839,9 @@ static void skd_gen_bto_write_function(SKDGenBTO* gen, SKDLength function_id) {
 			skd_gen_bto_line(gen, "f->workgroup[{}] = {};\n", i, fn->workgroup[i]);
 		}
 	}
+	if (fn->workgroup_limit != 0) {
+		skd_gen_bto_line(gen, "f->workgroup_limit = {};\n", fn->workgroup_limit);
+	}
 	if (body->fast != 0) {
 		skd_gen_bto_line(gen, "skd_ir_builder_block(b, 0)->fast = {};\n", body->fast);
 	}

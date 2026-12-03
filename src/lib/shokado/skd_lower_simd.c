@@ -601,10 +601,142 @@ static void skd_lower_simd_function(SKDIRPass* pass) {
 	}
 }
 
+typedef struct SKDLowerGroups SKDLowerGroups;
+
+struct SKDLowerGroups {
+	SKDIRPass    pass;
+	SKDIROperand values[2]; // id and count of the simdgroup in the workgroup
+	SKDUint32    counter;   // global index of the workgroup counter
+	SKDLength    index;     // of the function being lowered
+};
+
+static const SKDUint16 SKD_LOWER_SIMD_GROUPS = SKD_IR_PASS_EFFECT_GROUP_ID
+                                             | SKD_IR_PASS_EFFECT_GROUP_COUNT;
+
+static void skd_lower_simd_barrier(SKDIRPass* pass, SKDLowerPlace at) {
+	const SKDUint32 semantics = SKD_IR_SEMANTICS_ACQUIRE_RELEASE | SKD_IR_SEMANTICS_WORKGROUP;
+	const SKDIROperand operands[3] = {
+		skd_ir_literal(SKD_IR_SCOPE_WORKGROUP), skd_ir_literal(SKD_IR_SCOPE_WORKGROUP),
+		skd_ir_literal(semantics)
+	};
+	skd_ir_edit_build(&pass->editor, at.block, at.index, SKD_IR_BARRIER, SKD_NULLPTR, 0, operands, 3,
+		SKD_NULLPTR);
+}
+
+// Native for: GLSL, SPIR-V, AIR, DXIL from 6.10. Lowered for: DXIL before 6.10
+// store counter, 0
+// barrier
+// id = simdbroadcastfirst (atomiciadd counter, lane == simdbroadcastfirst lane ? 1 : 0)
+// barrier, then count = load counter, when the count is read
+static void skd_lower_simd_id(SKDLowerGroups* groups, SKDUint16 effect) {
+	SKDIRPass* const pass = &groups->pass;
+	SKDIRBlock* const body = skd_ir_body(pass->function);
+	const SKDLowerPlace at = { body, skd_ir_count_allocas(body) };
+	const SKDType* const u32 = &SKD_TYPE_U32;
+	const SKDType* const ref = skd_lower_intern_reference(pass, u32, SKD_SPACE_WORKGROUP);
+	const SKDIROperand which = skd_ir_literal(groups->counter);
+	const SKDIROperand context = skd_ir_literal(SKD_IR_CONTEXT_LANEID);
+	const SKDIROperand counter = skd_lower_insert(pass, at, SKD_IR_GLOBAL, ref, &which, 1);
+	const SKDIROperand stored[2] = { counter, skd_ir_literal_of(u32, 0) };
+	skd_ir_edit_build(&pass->editor, body, at.index, SKD_IR_STORE, SKD_NULLPTR, 0, stored, 2,
+		SKD_NULLPTR);
+	skd_lower_simd_barrier(pass, at);
+	const SKDIROperand lane = skd_lower_insert(pass, at, SKD_IR_INPUT, u32, &context, 1);
+	const SKDIROperand first = skd_lower_insert(pass, at, SKD_IR_SIMDBROADCASTFIRST, u32, &lane, 1);
+	const SKDIROperand pair[3] = { skd_lower_named(pass, u32), lane, first };
+	const SKDIROperand leads = skd_lower_insert(pass, at, SKD_IR_IEQ, &SKD_TYPE_B32, pair, 3);
+	const SKDIROperand picks[3] = { leads, skd_ir_literal_of(u32, 1), skd_ir_literal_of(u32, 0) };
+	const SKDIROperand step = skd_lower_insert(pass, at, SKD_IR_SELECT, u32, picks, 3);
+	const SKDIROperand added[4] = {
+		counter, step, skd_ir_literal(SKD_IR_SCOPE_WORKGROUP), skd_ir_literal(0)
+	};
+	const SKDIROperand old = skd_lower_insert(pass, at, SKD_IR_ATOMICIADD, u32, added, 4);
+	groups->values[0] = skd_lower_insert(pass, at, SKD_IR_SIMDBROADCASTFIRST, u32, &old, 1);
+	if (effect & SKD_IR_PASS_EFFECT_GROUP_COUNT) {
+		skd_lower_simd_barrier(pass, at);
+		groups->values[1] = skd_lower_insert(pass, at, SKD_IR_LOAD, u32, &counter, 1);
+	} else {
+		groups->values[1] = skd_lower_insert(pass, at, SKD_IR_UNDEF, u32, SKD_NULLPTR, 0);
+	}
+}
+
+static void skd_lower_simd_groups_function(SKDIRPass* pass) {
+	static const SKDType* const TYPES[2] = { &SKD_TYPE_U32, &SKD_TYPE_U32 };
+	SKDLowerGroups* const groups = (SKDLowerGroups*)pass;
+	SKDIRFunction* const fn = pass->function;
+	const SKDUint16 effect = pass->effects[groups->index];
+	SKDIROperand operands[SKD_IR_LIMIT];
+	if (!(effect & SKD_LOWER_SIMD_GROUPS)) {
+		return;
+	} else if (fn->stage != SKD_IR_STAGE_NONE) {
+		skd_lower_simd_id(groups, effect);
+	} else {
+		const SKDIRValue first = skd_ir_pass_add_params(pass, TYPES, 2);
+		groups->values[0] = skd_ir_value(first);
+		groups->values[1] = skd_ir_value(first + 1);
+	}
+	for skd_slice_each(SKDIRBlock* const, block, fn->blocks) {
+		for skd_slice_each(SKDIRSlot, slot, (*block)->insts) {
+			SKDIRInst* const inst = slot->inst;
+			const SKDIROpcode opcode = skd_ir_opcode(inst);
+			const SKDUint32 index = opcode == SKD_IR_INPUT || opcode == SKD_IR_CALL
+				? skd_ir_index(inst, 0)
+				: 0;
+			const SKDUint32 n_operands = (SKDUint32)skd_slice_length(skd_ir_operands(inst));
+			if (opcode == SKD_IR_INPUT && index == SKD_IR_CONTEXT_SIMDGROUPID) {
+				skd_ir_pass_remove(pass, inst, groups->values[0]);
+			} else if (opcode == SKD_IR_INPUT && index == SKD_IR_CONTEXT_SIMDGROUPCOUNT) {
+				skd_ir_pass_remove(pass, inst, groups->values[1]);
+			} else if (opcode == SKD_IR_CALL && (pass->effects[index] & SKD_LOWER_SIMD_GROUPS)) {
+				for (SKDUint32 i = 0; i < n_operands; i++) {
+					operands[i] = skd_ir_operand(inst, i);
+				}
+				operands[n_operands] = groups->values[0];
+				operands[n_operands + 1] = groups->values[1];
+				skd_lower_rebuild(pass, slot, SKD_IR_CALL, operands, n_operands + 2);
+			}
+		}
+	}
+}
+
+// Number the simdgroups with a counter in workgroup memory in every entry point where their id or
+// count is read. Both are passed as parameters to the functions called from it.
+static void skd_lower_simd_groups(SKDIRModule* module, SKDContext* ctx) {
+	SKDLowerGroups groups;
+	SKDIRGlobal counter;
+	SKDUint16 effects = 0;
+	skd_memory_fill(&groups, 0, sizeof groups);
+	skd_memory_fill(&counter, 0, sizeof counter);
+	skd_ir_pass_init(&groups.pass, module, ctx);
+	groups.pass.concrete = true;
+	skd_ir_pass_effects(&groups.pass);
+	for skd_slice_enumerate(i, module->functions) {
+		effects |= groups.pass.effects[i];
+	}
+	if (effects & SKD_LOWER_SIMD_GROUPS) {
+		counter.symbol.name = SKD_STRING("simdgroups");
+		counter.symbol.type = &SKD_TYPE_U32;
+		counter.storage = SKD_IR_STORAGE_WORKGROUP;
+		groups.counter = (SKDUint32)skd_slice_length(module->globals);
+		skd_ir_add_globals(module, ctx, &counter, 1);
+		for skd_slice_enumerate(i, module->functions) {
+			SKDIRFunction* const fn = skd_slice_load(module->functions, i);
+			groups.index = i;
+			if (skd_ir_body(fn)) {
+				skd_ir_pass_run_function(&groups.pass, fn, skd_lower_simd_groups_function);
+			}
+		}
+	}
+	skd_ir_pass_fini(&groups.pass);
+}
+
 void skd_lower_simd(SKDIRModule* module, SKDLowerFlags flags, SKDContext* ctx) {
 	SKDLowerSimd simd;
 	skd_memory_fill(&simd, 0, sizeof simd);
 	simd.flags = flags;
+	if (skd_lower_has(flags, SKD_LOWER_BIT_SIMDGROUPS)) {
+		skd_lower_simd_groups(module, ctx);
+	}
 	skd_type_intern_vector(&module->types, ctx, SKD_TYPE_U32.as.scalar, 4, &simd.ballot);
 	skd_lower_run(&simd.pass, module, ctx, skd_lower_simd_function);
 }

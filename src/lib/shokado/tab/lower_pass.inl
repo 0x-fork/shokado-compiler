@@ -88,6 +88,7 @@ SKD(SIMDSCANS,    SIMD)    // Inclusive and exclusive minimums, maximums, ands, 
 SKD(SIMDWIDE,     SIMD)    // Sums, products, minimums, and maximums of 64-bit integers as a loop of shuffles over the lanes
 SKD(SIMDEQUAL,    SIMD)    // All-equal votes as an all vote of a comparison with the value of the first active lane
 SKD(SIMDMASKS,    SIMD)    // Lane masks as the bits below the lane, the lane after it, or the size
+SKD(SIMDGROUPS,   SIMD)    // Simdgroup ids and counts from a counter in workgroup memory
 SKD(SPILL,        SPILL)   // Arrays and matrices indexed at run time through a local
 SKD(COLUMNS,      COLUMNS) // Matrix arithmetic and conversions as one vector operation per column
 SKD(PRODUCTS,     COLUMNS) // Matrix products, transposes, and scalings as vector operations

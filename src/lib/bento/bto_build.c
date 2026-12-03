@@ -2170,11 +2170,13 @@ static void bto_build_function(BTOBuild* build, const BTOASTNode* fn) {
 		result->stage = stage;
 		const BTOASTNode* const early = bto_ast_attribute(fn, SKD_STRING("early_depth_test"));
 		result->modes = early ? SKD_IR_MODE_EARLY_DEPTH : 0;
+		const BTOASTNode* const limit = bto_ast_attribute(fn, SKD_STRING("workgroup_limit"));
 		for (SKDLength n = SKD_COUNTOF(result->workgroup), i = 0; i < n; i++) {
 			result->workgroup[i] = size && i < bto_ast_count_items(size, 0)
 				? bto_build_attribute_number(size, i)
 				: 1;
 		}
+		result->workgroup_limit = limit ? bto_build_attribute_number(limit, 0) : 0;
 		result->inputs = inputs;
 		const BTOASTNodes outputs = bto_build_fields(bto_ast_expr(fn)->type);
 		const SKDLength count = skd_slice_length(outputs);

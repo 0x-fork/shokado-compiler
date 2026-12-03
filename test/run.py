@@ -186,6 +186,16 @@ def dxv(path):
 		run([dxv_path(), path])
 
 
+@once
+def dxc_path():
+	local = ROOT / '.dxc' / 'bin' / ('dxc' + EXE)
+	return os.environ.get('DXC') or (local if local.exists() else shutil.which('dxc'))
+
+
+def dxc_dump(path):
+	return run([dxc_path(), '-dumpbin', path]).out if dxc_path() else None
+
+
 def llvm():
 	return found('llvm-dis') and found('llvm-as')
 
@@ -1051,6 +1061,46 @@ def atomics_dxil():
 		yield case + ':' + name, partial(check, case, name)
 
 
+# Simdgroup ids and counts are DXIL operations from Shader Model 6.10 and are computed with a
+# counter in workgroup memory before it.
+@test
+def dxil_simdgroup_ids():
+	sbc = compile('simdgroup-ids', name='ids')
+	for env, native in (('sm6.9', False), ('sm6.10', True)):
+		out = work('ids.%s.dxil' % env)
+		skd_llc('--target=dxil', '--env=' + env, '--entry=ids', sbc, '-o', out)
+		dxv(out)
+		dumped = dxc_dump(out)
+		if dumped:
+			text = expect(dumped)
+			(text.has if native else text.lacks)(r'dx\.op\.getGroupWaveIndex')
+	expect.says(skd_llc, '--target=dxil', '--env=sm7', '--entry=ids', sbc, '-o', NULL,
+		error=r'there is no DXIL environment by that name')
+	expect.fails(skd_llc, '--target=glsl', '--env=sm6.10', '--entry=ids', sbc, '-o', NULL,
+		error=r'--env is not an option for the glsl target')
+
+
+# A workgroup limit is written as entry property 24 of DXIL from Shader Model 6.10. More than the
+# default 32 KB of workgroup memory is then allowed. No limit is written before 6.10.
+@test
+def dxil_workgroup_limit():
+	sbc = compile('workgroup-limit', name='limit')
+	expect(skd_dis(sbc, '-o', '-')).has(r'^fn @large\(.* workgroup_limit 65536 ')
+	out = work('limit.large.dxil')
+	skd_llc('--target=dxil', '--env=sm6.10', '--entry=large', sbc, '-o', out)
+	dxv(out)
+	dumped = dxc_dump(out)
+	if dumped:
+		expect(dumped).has(r'i32 24, i32 65536\}')
+	out = work('limit.large.sm6.9.dxil')
+	skd_llc('--target=dxil', '--env=sm6.9', '--entry=large', sbc, '-o', out)
+	dumped = dxc_dump(out)
+	if dumped:
+		expect(dumped).lacks(r'i32 24, i32')
+	expect.says(skd_llc, '--target=dxil', '--env=sm6.10', '--entry=flags', sbc, '-o', NULL,
+		error=r'workgroup memory is 256 bytes in the DXIL layout and larger than the limit of 64')
+
+
 # AIR is checked the same way on Metal 3.2, the first release with fences to order atomics, and on
 # Metal 4.0, where texture atomics require an offset. Where llvm-dis and llvm-as are found, every
 # module is read back and verified with LLVM. Metal has atomics on floats only in device memory and
@@ -1760,6 +1810,7 @@ def float_atomic_value(lane):
 ATOMICS = [atomic_value(i % 64) for i in range(128)]
 FLOAT_ATOMICS = [float_atomic_value(i % 64) for i in range(128)]
 SIMDGROUP = repeat('1 1 1 4 1 7 1 1 255 1 1 1 30 20 1 1', 8)
+IDS = repeat('1', 64)
 ROTATE = repeat('1 1 1 7', 32)
 DATA = [3 * i + 1 for i in range(64)] + [3 * i for i in range(64)] + [3] * 64
 WIDE_ATOMICS = repeat('1 1 1 1', 16)
@@ -2162,6 +2213,7 @@ def vk_atomics():
 def vk_simdgroup():
 	compute('simdgroup', 'vk', expect=SIMDGROUP)
 	compute('simdgroup-rotate', 'vk', expect=ROTATE)
+	compute('simdgroup-ids', 'vk', expect=IDS)
 
 
 # The same in OpenGL for GLSL and SPIR-V. Simdgroup rotation is emulated with shuffles. Since SPIR-V
@@ -2178,6 +2230,7 @@ def gl_atomics():
 def gl_simdgroup():
 	compute('simdgroup', 'gl', expect=SIMDGROUP)
 	compute('simdgroup-rotate', 'gl', expect=ROTATE)
+	compute('simdgroup-ids', 'gl', expect=IDS)
 
 
 # The same in Direct3D 12 through vkd3d-proton. Atomics on floats are left out since DXIL has none.
@@ -2194,6 +2247,7 @@ def dx_simdgroup():
 	compute('simdgroup', 'dx', expect=SIMDGROUP)
 	compute('simdgroup-rotate', 'dx', expect=ROTATE)
 	compute('simdgroup-lowered', 'dx', expect=LOWERED)
+	compute('simdgroup-ids', 'dx', expect=IDS)
 
 
 # Fuzzing. The cases, std, and images of the compiling cases are the first corpora of every mode.

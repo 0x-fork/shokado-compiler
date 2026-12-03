@@ -79,7 +79,7 @@ static void skd_opt_dce_number(SKDOptLive* live, const SKDIRBlock* block, SKDUin
 			}
 			live->end[id] = (SKDUint32)live->n_insts;
 			const SKDBool stops = n_blocks != 0 && !skd_ir_falls_through(fn, inst);
-			const SKDUint8 effect = skd_ir_pass_effect_of(live->pass.effects, inst);
+			const SKDUint16 effect = skd_ir_pass_effect_of(live->pass.effects, inst);
 			if (op == SKD_IR_BREAK || op == SKD_IR_CONTINUE) {
 				skd_opt_dce_need(live, loop - 1, id);
 			} else if (stops && parent != 0) {

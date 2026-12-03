@@ -11,8 +11,8 @@ struct SKDLowerDemote {
 	const SKDType*    flag_type;
 	SKDIROperand      flag;
 	SKDLength         index;
-	SKDUint8          source;
-	SKDUint8          bits;
+	SKDUint16         source;
+	SKDUint16         bits;
 	SKDBool           kill;
 	SKDBool           guards;
 	SKDBool           root;
@@ -220,28 +220,7 @@ static void skd_lower_demote_function(SKDIRPass* pass) {
 	demote->root = demote->guards && entry;
 	demote->flag = SKD_IR_NONE;
 	if (demote->guards && !entry) {
-		const SKDType* const signature = fn->symbol.type;
-		const SKDLength n_parts = skd_slice_length(signature->parts);
-		const SKDLength last = 1 + signature->as.signature.arity;
-		const SKDLength n_args = skd_slice_length(fn->args);
-		const SKDType** const parts =
-			SKD_ALLOC_ARRAY(ctx, &pass->scratch->allocator, const SKDType*, n_parts + 1, false);
-		SKDIRValue* const values =
-			SKD_ALLOC_ARRAY(ctx, &pass->module->arena.allocator, SKDIRValue, n_args + 1, false);
-		const SKDIRValue flag = skd_ir_edit_reserve(&pass->editor, 1);
-		SKDType value = *signature;
-		for (SKDLength i = 0; i < n_parts; i++) {
-			parts[i + (i >= last)] = skd_slice_load(signature->parts, i);
-		}
-		parts[last] = demote->flag_type;
-		value.parts = skd_agg(SKDTypes){ parts, n_parts + 1 };
-		value.as.signature.arity++;
-		skd_type_intern(&pass->module->types, ctx, value, &fn->symbol.type);
-		skd_memory_copy(values, skd_slice_data(fn->args), sizeof(SKDIRValue) * n_args);
-		values[n_args] = flag;
-		fn->args = skd_agg(SKDIRValues){ values, n_args + 1 };
-		skd_ir_edit_define(&pass->editor, flag, demote->flag_type, SKD_NULLPTR);
-		demote->flag = skd_ir_value(flag);
+		demote->flag = skd_ir_value(skd_ir_pass_add_params(pass, &demote->flag_type, 1));
 	}
 	for skd_slice_each(SKDIRBlock* const, block, fn->blocks) {
 		const SKDLength before = pass->changed;

@@ -9,7 +9,8 @@ typedef struct FeatureField FeatureField;
 
 struct Target {
 	SKDString name;
-	SKDString extension; // of the default output, or empty for no output
+	SKDString extension;   // of the default output, or empty for no output
+	SKDBool   environment; // whether --env is accepted
 };
 
 struct FeatureField {
@@ -21,13 +22,13 @@ struct FeatureField {
 typedef SKDArray(FeatureField, HOST_LIMIT) FeatureFields;
 
 static const Target TARGETS[] = {
-	{ SKD_STRING_INIT("glsl"),  SKD_STRING_INIT(".glsl")     },
-	{ SKD_STRING_INIT("bto"),   SKD_STRING_INIT(".c")        },
-	{ SKD_STRING_INIT("spirv"), SKD_STRING_INIT(".spv")      },
-	{ SKD_STRING_INIT("air"),   SKD_STRING_INIT(".metallib") },
-	{ SKD_STRING_INIT("dxil"),  SKD_STRING_INIT(".dxil")     },
-	{ SKD_STRING_INIT("vm"),    SKD_STRING_INIT(".vm")       },
-	{ SKD_STRING_INIT("null"),  SKD_STRING_INIT("")          }
+	{ SKD_STRING_INIT("glsl"),  SKD_STRING_INIT(".glsl"),     false },
+	{ SKD_STRING_INIT("bto"),   SKD_STRING_INIT(".c"),        false },
+	{ SKD_STRING_INIT("spirv"), SKD_STRING_INIT(".spv"),      true  },
+	{ SKD_STRING_INIT("air"),   SKD_STRING_INIT(".metallib"), true  },
+	{ SKD_STRING_INIT("dxil"),  SKD_STRING_INIT(".dxil"),     true  },
+	{ SKD_STRING_INIT("vm"),    SKD_STRING_INIT(".vm"),       false },
+	{ SKD_STRING_INIT("null"),  SKD_STRING_INIT(""),          false }
 };
 
 static void option_print(SKDString name) {
@@ -337,15 +338,14 @@ int main(int argc, char** argv) {
 		}
 	}
 	const SKDBool spirv = skd_string_equal(target->name, SKD_STRING("spirv"));
-	const SKDBool air = skd_string_equal(target->name, SKD_STRING("air"));
 	const SKDBool glsl = skd_string_equal(target->name, SKD_STRING("glsl"));
 	if (!skd_slice_data(path)) {
 		return usage();
 	} else if (!spirv && options.version != 0) {
 		skd_stream_print(host_stderr(), SKD_STRING("--spirv is only for the spirv target\n"));
 		return 2;
-	} else if (!spirv && !air && skd_string_length(options.environment) != 0) {
-		skd_stream_print(host_stderr(), SKD_STRING("--env is only for the spirv and air targets\n"));
+	} else if (!target->environment && skd_string_length(options.environment) != 0) {
+		skd_fmt(host_stderr(), "--env is not an option for the {} target\n", target->name);
 		return 2;
 	} else if (options.es && !glsl) {
 		skd_stream_print(host_stderr(), SKD_STRING("--es is only for the glsl target\n"));

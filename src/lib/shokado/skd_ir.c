@@ -1981,8 +1981,8 @@ SKDBool skd_ir_name_type(SKDIRModule* module, SKDContext* ctx, const SKDType* ty
 	return skd_table_insert(ctx, &module->naming, skd_hash_key(type), *index);
 }
 
-SKDBool skd_ir_add_constants(SKDIRModule* module, SKDContext* ctx, const SKDIRGlobal* constants,
-                             SKDLength count)
+SKDBool skd_ir_add_globals(SKDIRModule* module, SKDContext* ctx, const SKDIRGlobal* added,
+                           SKDLength count)
 {
 	const SKDAllocator* const allocator = &module->arena.allocator;
 	const SKDLength first = skd_slice_length(module->globals);
@@ -1994,13 +1994,13 @@ SKDBool skd_ir_add_constants(SKDIRModule* module, SKDContext* ctx, const SKDIRGl
 	skd_memory_copy(grown, skd_slice_data(module->globals), sizeof(SKDIRGlobal*) * first);
 	for (SKDLength i = 0; i < count; i++) {
 		SKDIRGlobal* const global = &globals[i];
-		global->symbol.type = constants[i].symbol.type;
-		global->storage = SKD_IR_STORAGE_CONSTANT;
+		global->symbol.type = added[i].symbol.type;
+		global->storage = added[i].storage;
 		global->symbol.linkage = SKD_IR_LINKAGE_INTERNAL;
 		global->symbol.file = SKD_IR_FILE_NONE;
 		grown[first + i] = global;
-		if (!skd_slice_clone(ctx, &global->symbol.name, allocator, constants[i].symbol.name)
-		 || !skd_slice_clone(ctx, &global->data, allocator, constants[i].data))
+		if (!skd_slice_clone(ctx, &global->symbol.name, allocator, added[i].symbol.name)
+		 || !skd_slice_clone(ctx, &global->data, allocator, added[i].data))
 		{
 			return false;
 		}
@@ -3494,6 +3494,9 @@ static void skd_ir_print_function(SKDStream* stream, const SKDIRModule* module,
 	}
 	if (function->stage == SKD_IR_STAGE_COMPUTE) {
 		skd_fmt(stream, " {} {} {}", size[0], size[1], size[2]);
+	}
+	if (function->workgroup_limit != 0) {
+		skd_fmt(stream, " workgroup_limit {}", function->workgroup_limit);
 	}
 	if (function->modes & SKD_IR_MODE_EARLY_DEPTH) {
 		skd_stream_print(stream, SKD_STRING(" early_depth_test"));

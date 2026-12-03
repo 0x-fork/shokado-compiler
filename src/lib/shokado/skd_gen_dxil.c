@@ -18,6 +18,7 @@ typedef struct SKDDXILPSVBinding SKDDXILPSVBinding;
 typedef struct SKDDXILPSVElement SKDDXILPSVElement;
 typedef struct SKDDXILDeps       SKDDXILDeps;
 typedef struct SKDDXILValue      SKDDXILValue;
+typedef struct SKDDXILEnv        SKDDXILEnv;
 
 enum SKDDXILOp {
 #define SKD(name, ...) SKD_DXIL_OP_##name,
@@ -153,6 +154,8 @@ struct SKDDXILPSVInfo {
 	SKDUint8  output_vectors[4];
 	SKDUint32 threads[3];     // workgroup size of a compute shader
 	SKDUint32 entry;          // name of the entry point in the string table
+	SKDUint32 shared;         // bytes of workgroup memory used, from PSVRuntimeInfo4
+	SKDUint32 linalg;         // flags for LinAlg operations, from PSVRuntimeInfo4
 };
 
 // Resource binding of the pipeline state validation part, PSVResourceBindInfo1.
@@ -182,12 +185,23 @@ struct SKDDXILPSVElement {
 SKD_STATIC_ASSERT(sizeof(SKDDXILHeader) == 32, SKDDXILHeader);
 SKD_STATIC_ASSERT(sizeof(SKDDXILProgram) == 24, SKDDXILProgram);
 SKD_STATIC_ASSERT(sizeof(SKDDXILSigElement) == 32, SKDDXILSigElement);
-SKD_STATIC_ASSERT(sizeof(SKDDXILPSVInfo) == 52, SKDDXILPSVInfo);
+SKD_STATIC_ASSERT(sizeof(SKDDXILPSVInfo) == 60, SKDDXILPSVInfo);
 SKD_STATIC_ASSERT(sizeof(SKDDXILPSVBinding) == 24, SKDDXILPSVBinding);
 SKD_STATIC_ASSERT(sizeof(SKDDXILPSVElement) == 16, SKDDXILPSVElement);
 
+// The minor version is the same for Shader Model 6 and DXIL 1.
+struct SKDDXILEnv {
+	SKDString     name;
+	SKDUint32     minor;
+	SKDUint32     runtime; // bytes of SKDDXILPSVInfo written
+	SKDBool       limits;  // whether a workgroup limit is written to entry property 24
+	SKDLowerFlags missing;
+	SKDLowerFlags native;
+};
+
 struct SKDDXIL {
 	SKDGenerator            base;
+	const SKDDXILEnv*       env;
 	SKDLLVMBCGen*           llvm;
 	SKDVec(SKDDXILElement)  inputs;
 	SKDVec(SKDDXILElement)  outputs;
@@ -258,6 +272,35 @@ static const SKDUint8 SKD_DXIL_COMPONENTS[] = {
 #define SKD(name, text, kind, bits, ctype, glsl, vec, subgroup, msl, mtl, dxil) dxil,
 #include "tab/scalar.inl"
 };
+
+static const SKDDXILEnv SKD_DXIL_ENVS[] = {
+#define SKD(name, minor, runtime, limits, missing, native) \
+	{ \
+		SKD_STRING_INIT(name), minor, runtime, limits, SKD_LOWER_FLAGS(SKD_LOWERS_##missing), \
+		SKD_LOWER_FLAGS(SKD_LOWERS_##native) \
+	},
+#include "tab/dxil_environment.inl"
+};
+
+static SKDBool skd_dxil_find_env(const SKDGenOptions* options, const SKDDXILEnv** found) {
+	const SKDString name = skd_string_length(options->environment) != 0
+		? options->environment
+		: SKD_STRING("sm6.9");
+	for (SKDLength n = SKD_COUNTOF(SKD_DXIL_ENVS), i = 0; i < n; i++) {
+		if (skd_string_equal(SKD_DXIL_ENVS[i].name, name)) {
+			*found = &SKD_DXIL_ENVS[i];
+			return true;
+		}
+	}
+	return false;
+}
+
+void skd_gen_dxil_environment(const SKDGenOptions* options, SKDGenEnvironment* environment) {
+	const SKDDXILEnv* found = SKD_DXIL_ENVS;
+	skd_dxil_find_env(options, &found);
+	environment->missing = found->missing;
+	environment->native = found->native;
+}
 
 static const SKDUint8 SKD_DXIL_REGISTER_COMPONENT_TYPES[] = { 1, 2, 1, 3 };
 
@@ -632,14 +675,11 @@ static SKDUint64 skd_dxil_context(SKDDXIL* dxil, SKDIRContext context, const SKD
 	if (op != SKD_DXIL_OP_NONE) {
 		const SKDUint32 lanes = skd_type_lanes(type);
 		const SKDUint32 i32 = skd_llvmbc_int(gen, 32);
-		const SKDBool wave = op == SKD_DXIL_OP_WAVE_GET_LANE_INDEX
-		                  || op == SKD_DXIL_OP_WAVE_GET_LANE_COUNT;
-		const SKDString overload = wave ? SKD_STRING("") : SKD_STRING("i32");
 		SKDUint64 parts[3];
 		for (SKDUint32 c = 0; c < lanes; c++) {
 			const SKDUint64 lane = skd_dxil_i32(dxil, c);
 			const SKDLLVMBCValues values = { &lane, lanes > 1 };
-			parts[c] = skd_dxil_call(dxil, op, overload, i32, values);
+			parts[c] = skd_dxil_call(dxil, op, SKD_STRING(""), i32, values);
 		}
 		const SKDUint32 lowered = skd_llvmbc_lower(gen, type);
 		return skd_llvmbc_build_vector(gen, lowered, skd_agg(SKDLLVMBCValues){ parts, lanes });
@@ -1404,9 +1444,15 @@ static SKDBool skd_dxil_has_low_precision(SKDLLVMBCGen* gen) {
 	return skd_llvmbc_uses_int(gen, 16) && skd_llvmbc_uses_type(gen, skd_llvmbc_int(gen, 16));
 }
 
+static SKDUint32 skd_dxil_limit(const SKDDXIL* dxil) {
+	return dxil->env->limits ? dxil->base.entry->workgroup_limit : 0;
+}
+
 static void skd_dxil_metadata(SKDDXIL* dxil) {
 	SKDLLVMBCGen* const gen = dxil->llvm;
 	const SKDIRFunction* const entry = dxil->base.entry;
+	const SKDUint32 minor = dxil->env->minor;
+	const SKDUint32 limit = skd_dxil_limit(dxil);
 	const SKDBool compute = entry->stage == SKD_IR_STAGE_COMPUTE;
 	const SKDLength mark = skd_llvmbc_mark(gen);
 	const SKDLength inputs = skd_vec_length(dxil->inputs);
@@ -1431,14 +1477,14 @@ static void skd_dxil_metadata(SKDDXIL* dxil) {
 	skd_llvmbc_add_string(gen, "Shokado");
 	skd_llvmbc_named_from(gen, SKD_STRING("llvm.ident"), mark);
 	skd_llvmbc_add_int(gen, 32, 1);
-	skd_llvmbc_add_int(gen, 32, 9);
+	skd_llvmbc_add_int(gen, 32, minor);
 	skd_llvmbc_named_from(gen, SKD_STRING("dx.version"), mark);
 	skd_llvmbc_add_int(gen, 32, 1);
-	skd_llvmbc_add_int(gen, 32, 9);
+	skd_llvmbc_add_int(gen, 32, minor);
 	skd_llvmbc_named_from(gen, SKD_STRING("dx.valver"), mark);
 	skd_llvmbc_add(gen, skd_llvmbc_string_(gen, SKD_DXIL_STAGES[entry->stage].model));
 	skd_llvmbc_add_int(gen, 32, 6);
-	skd_llvmbc_add_int(gen, 32, 9);
+	skd_llvmbc_add_int(gen, 32, minor);
 	skd_llvmbc_named_from(gen, SKD_STRING("dx.shaderModel"), mark);
 	const SKDUint64 resources = skd_dxil_resources_node(dxil);
 	if (resources != SKD_LLVMBC_NULL_NODE) {
@@ -1467,6 +1513,10 @@ static void skd_dxil_metadata(SKDDXIL* dxil) {
 		if (compute) {
 			skd_llvmbc_add_int(gen, 32, 4);
 			skd_llvmbc_add(gen, skd_llvmbc_node(gen, threads, 3));
+		}
+		if (limit != 0) {
+			skd_llvmbc_add_int(gen, 32, 24);
+			skd_llvmbc_add_int(gen, 32, limit);
 		}
 		properties = skd_llvmbc_node_from(gen, list);
 	}
@@ -1546,6 +1596,51 @@ static SKDUint32 skd_dxil_psv_name_size(const SKDDXILElement* element) {
 
 // Pipeline state validation part: runtime information, resource bindings, a string table, a
 // table of semantic indices, the signature elements, and which outputs depend on which inputs.
+// Return the alloc size of 'type' under the DXIL data layout and write the alignment to 'align'.
+// Vectors in DXIL are aligned like a single lane.
+static SKDUint32 skd_dxil_footprint(const SKDDXIL* dxil, const SKDType* type, SKDUint32* align) {
+	const SKDType* const t = skd_type_underlying(type);
+	SKDUint32 inner = 0;
+	SKDUint32 size = 0;
+	if (t->kind == SKD_TYPE_KIND_SCALAR || t->kind == SKD_TYPE_KIND_VECTOR) {
+		const SKDScalarType scalar = skd_type_scalar_of(t);
+		const SKDUint32 bits = scalar.kind == SKD_SCALAR_KIND_BOOL ? 1 : scalar.bits;
+		const SKDUint32 bytes = (bits + 7) / 8;
+		const SKDBool narrow = dxil->native_low_precision && scalar.kind != SKD_SCALAR_KIND_BOOL;
+		*align = narrow ? bytes : SKD_MAX(bytes, 4);
+		return SKD_ALIGN(bytes, *align) * skd_type_lanes(t);
+	} else if (t->kind == SKD_TYPE_KIND_STRUCT) {
+		*align = 1;
+		for skd_slice_each(const SKDType* const, field, skd_type_params(t)) {
+			const SKDUint32 bytes = skd_dxil_footprint(dxil, *field, &inner);
+			size = SKD_ALIGN(size, inner) + bytes;
+			*align = SKD_MAX(*align, inner);
+		}
+		return SKD_ALIGN(size, *align);
+	}
+	const SKDType* const elem = t->kind == SKD_TYPE_KIND_MATRIX
+		? skd_type_member(t, 0)
+		: skd_type_elem(t);
+	const SKDUint32 count = t->kind == SKD_TYPE_KIND_MATRIX ? skd_type_cols(t) : skd_type_length(t);
+	size = skd_dxil_footprint(dxil, elem, align);
+	return size * count;
+}
+
+// Sum the sizes of the workgroup variables declared in the module the same way as the DXIL
+// validator.
+static SKDUint32 skd_dxil_shared(const SKDDXIL* dxil) {
+	SKDUint32 bytes = 0;
+	SKDUint32 align = 0;
+	for skd_slice_enumerate(i, dxil->base.module->globals) {
+		const SKDIRGlobal* const global = skd_slice_load(dxil->base.module->globals, i);
+		const SKDBool declared = skd_llvmbc_declares(dxil->llvm, (SKDUint32)i);
+		if (global->storage == SKD_IR_STORAGE_WORKGROUP && declared) {
+			bytes += skd_dxil_footprint(dxil, skd_type_nonref(global->symbol.type), &align);
+		}
+	}
+	return bytes;
+}
+
 static void skd_dxil_write_psv(SKDDXIL* dxil) {
 	static const SKDUint8 ORDER[] = { SKD_DXIL_CBV, SKD_DXIL_SAMPLER, SKD_DXIL_SRV, SKD_DXIL_UAV };
 	static const SKDUint8 TYPES[SKD_DXIL_CLASS_COUNT] = { 3, 6, 2, 1 };
@@ -1592,8 +1687,13 @@ static void skd_dxil_write_psv(SKDDXIL* dxil) {
 		skd_memory_copy(info.threads, entry->workgroup, sizeof info.threads);
 	}
 	info.entry = strings;
-	skd_stream_write_u32(stream, sizeof(SKDDXILPSVInfo));
-	skd_stream_write(stream, &info, sizeof info);
+	info.shared = skd_dxil_shared(dxil);
+	if (skd_dxil_limit(dxil) != 0 && info.shared > skd_dxil_limit(dxil)) {
+		skd_dxil_fail(dxil, "workgroup memory is {} bytes in the DXIL layout and larger than the "
+			"limit of {}", info.shared, skd_dxil_limit(dxil));
+	}
+	skd_stream_write_u32(stream, dxil->env->runtime);
+	skd_stream_write(stream, &info, dxil->env->runtime);
 	skd_stream_write_u32(stream, resources);
 	if (resources != 0) {
 		skd_stream_write_u32(stream, sizeof(SKDDXILPSVBinding));
@@ -1678,6 +1778,7 @@ static void skd_dxil_end_part(SKDStream* stream, SKDOffset at) {
 }
 
 static void skd_dxil_write_container(SKDDXIL* dxil) {
+	const SKDUint32 minor = dxil->env->minor;
 	SKDStream* const stream = dxil->base.stream;
 	const SKDIRFunction* const entry = dxil->base.entry;
 	const SKDOffset start = skd_stream_tell(stream);
@@ -1706,8 +1807,8 @@ static void skd_dxil_write_container(SKDDXIL* dxil) {
 	skd_dxil_end_part(stream, at);
 	at = skd_dxil_begin_part(stream, start, &offsets[5], "DXIL");
 	SKDDXILProgram program = {
-		(SKDUint32)SKD_DXIL_STAGES[entry->stage].kind << 16 | 6 << 4 | 9, 0, { 'D', 'X', 'I', 'L' },
-		0x109, 16, 0
+		(SKDUint32)SKD_DXIL_STAGES[entry->stage].kind << 16 | 6 << 4 | minor, 0,
+		{ 'D', 'X', 'I', 'L' }, 1 << 8 | minor, 16, 0
 	};
 	skd_stream_write(stream, &program, sizeof program);
 	const SKDOffset bitcode = skd_stream_tell(stream);
@@ -2205,6 +2306,10 @@ static void skd_dxil_execute(void* udata) {
 	dxil->nonuniform = skd_acquire_scratch_bitset(ctx, 0);
 	skd_vec_resize(ctx, dxil->resource_of, n_globals);
 	skd_vec_resize(ctx, dxil->sampler_of, n_globals);
+	dxil->env = SKD_DXIL_ENVS;
+	if (!skd_dxil_find_env(dxil->base.options, &dxil->env)) {
+		skd_dxil_fail(dxil, "there is no DXIL environment by that name");
+	}
 	skd_llvmbc_generate(dxil->base, &SKD_DXIL_TARGET, skd_dxil_run, dxil);
 	skd_release_scratch_bitset(ctx, &dxil->nonuniform);
 	skd_release_scratch_members(SKD_DXIL_SCRATCH, dxil)

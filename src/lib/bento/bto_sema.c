@@ -3699,6 +3699,8 @@ static SKDString bto_sema_site_name(const BTOSemaEdge* edge, BTOSemaBuffer* buff
 		return bto_sema_text(buffer);
 	} else if (site->kind == BTO_AST_KILL || site->kind == BTO_AST_DEMOTE) {
 		return BTO_AST_KINDS[(BTOASTKind)site->kind].text;
+	} else if (site->kind == BTO_AST_DECL) {
+		return bto_ast_ref(site)->name;
 	}
 	return bto_token_row(bto_ast_operator(site))->text;
 }
@@ -4003,6 +4005,46 @@ static void bto_sema_check_caller(BTOSemaSamplers* samplers, const BTOASTNode* f
 	}
 }
 
+// Check the workgroup memory declared in an entry point and in the functions called from it against
+// the workgroup limit of the entry point. Each declaration is counted once however many times the
+// function it is declared in is called.
+static void bto_sema_check_limit(BTOSema* sema, const BTOASTNode* entry) {
+	SKDContext* const ctx = sema->ctx;
+	const BTOASTNode* const attr = bto_ast_attribute(entry, SKD_STRING("workgroup_limit"));
+	const BTOSemaEdge* const end = sema->edges + skd_vec_length(sema->edges);
+	const BTOASTNode* arg = SKD_NULLPTR;
+	SKDUint64 limit = 0;
+	SKDUint64 bytes = 0;
+	if (!attr || !bto_ast_find_arg_value(attr, 0, 0, &arg, &limit)) {
+		return;
+	}
+	SKDBitset seen = skd_acquire_scratch_bitset(ctx, skd_vec_length(sema->walks.values));
+	SKDVec(SKDUint32) stack = skd_acquire_scratch_vec(ctx, SKDUint32, 16);
+	skd_vec_push(ctx, stack, bto_sema_intern_walk(sema, entry));
+	while (skd_vec_length(stack) != 0) {
+		const SKDUint32 walk = skd_vec_pop(stack);
+		const BTOASTNode* const fn = sema->walks.keys[walk];
+		const BTOSemaEdge* edge = &sema->edges[sema->walks.values[walk].first];
+		if (skd_bitset_test(&seen, walk)) {
+			continue;
+		}
+		skd_bitset_mark(&seen, walk);
+		for (; edge != end && edge->caller == fn; edge++) {
+			if (edge->callee) {
+				skd_vec_push(ctx, stack, bto_sema_intern_walk(sema, edge->callee));
+			} else if (edge->site->kind == BTO_AST_DECL) {
+				bytes += edge->site->resolved->size;
+			}
+		}
+	}
+	skd_release_scratch_vec(ctx, stack);
+	skd_release_scratch_bitset(ctx, &seen);
+	if (bytes > limit) {
+		bto_sema_error(sema, attr, "workgroup memory used by '{}' is {} bytes and larger than the "
+			"limit of {}", bto_ast_ref(entry)->name, bytes, limit);
+	}
+}
+
 // Check the calls of every function after the functions it calls. Uniformity, stages, and samplers
 // are only known once the call graph is acyclic.
 static void bto_sema_check_calls(BTOSema* sema) {
@@ -4032,6 +4074,7 @@ static void bto_sema_check_calls(BTOSema* sema) {
 	samplers.full = false;
 	for skd_vec_each(const SKDUint32, walk, sema->order) {
 		bto_sema_check_caller(&samplers, sema->walks.keys[*walk], sema->walks.values[*walk].first);
+		bto_sema_check_limit(sema, sema->walks.keys[*walk]);
 	}
 	skd_release_scratch_table(ctx, &samplers.paths);
 	skd_release_scratch_map(ctx, &samplers.summaries);
@@ -7005,6 +7048,7 @@ SKD_NOINLINE static const SKDType* bto_sema_let_binding(BTOSema* sema, BTOASTNod
 	}
 	if (annotated && workgroup) {
 		bto_sema_annotate(sema, written, annotated);
+		bto_sema_add_edge(sema, binding, SKD_NULLPTR, SKD_IR_SCOPE_THREAD, SKD_IR_STAGE_ALL);
 	}
 	if (!bto_sema_ok(type)) {
 		return type;

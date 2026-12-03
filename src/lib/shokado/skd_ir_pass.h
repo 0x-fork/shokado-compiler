@@ -8,13 +8,15 @@ SKD_EXTERN_C_BEGIN
 typedef struct SKDIRPass SKDIRPass;
 
 enum SKDIRPassEffect {
-	SKD_IR_PASS_EFFECT_CONVERGENT = SKD_IR_EFFECT_CONVERGENT,
-	SKD_IR_PASS_EFFECT_IMPURE     = SKD_IR_EFFECT_IMPURE,
-	SKD_IR_PASS_EFFECT_READS      = 1u << 2,
-	SKD_IR_PASS_EFFECT_DEMOTES    = 1u << 3,
-	SKD_IR_PASS_EFFECT_WRITES     = 1u << 4,
-	SKD_IR_PASS_EFFECT_KILLS      = 1u << 5,
-	SKD_IR_PASS_EFFECT_HELPER     = 1u << 6
+	SKD_IR_PASS_EFFECT_CONVERGENT  = SKD_IR_EFFECT_CONVERGENT,
+	SKD_IR_PASS_EFFECT_IMPURE      = SKD_IR_EFFECT_IMPURE,
+	SKD_IR_PASS_EFFECT_READS       = 1u << 2,
+	SKD_IR_PASS_EFFECT_DEMOTES     = 1u << 3,
+	SKD_IR_PASS_EFFECT_WRITES      = 1u << 4,
+	SKD_IR_PASS_EFFECT_KILLS       = 1u << 5,
+	SKD_IR_PASS_EFFECT_HELPER      = 1u << 6,
+	SKD_IR_PASS_EFFECT_GROUP_ID    = 1u << 7,
+	SKD_IR_PASS_EFFECT_GROUP_COUNT = 1u << 8
 };
 typedef enum SKDIRPassEffect SKDIRPassEffect;
 
@@ -40,7 +42,7 @@ struct SKDIRPass {
 	SKDIRInst*           loop;        // innermost loop around the walk
 	SKDIRInsts           exits;       // PHIs after that loop
 	SKDArena*            arena;
-	const SKDUint8*      effects;
+	const SKDUint16*     effects;
 	const SKDUint32*     order;
 };
 
@@ -68,8 +70,9 @@ void skd_ir_pass_store(SKDIRPass* pass, SKDIRBlock* block, SKDVec(SKDIRSlot) out
 void skd_ir_pass_prune_incoming(const SKDIRPass* pass, const SKDIRInst* branch, SKDIRSlot* phis,
                                 SKDLength count);
 void skd_ir_pass_effects(SKDIRPass* pass);
-SKDUint8 skd_ir_pass_effect_of(const SKDUint8* effects, const SKDIRInst* inst);
+SKDUint16 skd_ir_pass_effect_of(const SKDUint16* effects, const SKDIRInst* inst);
 SKDBool skd_ir_pass_generic(const SKDIRPass* pass, const SKDIRInst* inst);
+SKDIRValue skd_ir_pass_add_params(SKDIRPass* pass, const SKDType* const* types, SKDLength count);
 
 SKD_INLINE SKDUint32 skd_ir_pass_results(const SKDIRPass* pass, const SKDIRInst* inst) {
 	return skd_ir_result_count(pass->module, pass->function, inst);

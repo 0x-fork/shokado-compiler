@@ -8,6 +8,7 @@
 #include "tab/lower_group.inl"
 void skd_gen_spirv_environment(const SKDGenOptions* options, SKDGenEnvironment* environment);
 void skd_gen_air_environment(const SKDGenOptions* options, SKDGenEnvironment* environment);
+void skd_gen_dxil_environment(const SKDGenOptions* options, SKDGenEnvironment* environment);
 
 SKDStatus skd_gen_glsl(SKDGenerator base);
 SKDStatus skd_gen_spirv(SKDGenerator base);
@@ -89,8 +90,8 @@ struct SKDGenWalk {
 	 | SKD_LOWER(ATOMICSTORE, w) | SKD_LOWER(ATOMICSUB, w) | SKD_LOWER(SIMDROTATE, w) \
 	 | SKD_LOWER(SIMDSHUFFLES, w) | SKD_LOWER(SIMDBALLOTS, w) | SKD_LOWER(SIMDCOUNTS, w) \
 	 | SKD_LOWER(SIMDPREFIX, w) | SKD_LOWER(SIMDLOGICAL, w) | SKD_LOWER(SIMDCLUSTERS, w) \
-	 | SKD_LOWER(SIMDSCANS, w) | SKD_LOWER(SIMDMASKS, w) | SKD_LOWER(POINTCOORD, w) \
-	 | SKD_LOWERS_GEOMETRY(w) | SKD_LOWERS_NOT_AIR(w))
+	 | SKD_LOWER(SIMDSCANS, w) | SKD_LOWER(SIMDMASKS, w) | SKD_LOWER(SIMDGROUPS, w) \
+	 | SKD_LOWER(POINTCOORD, w) | SKD_LOWERS_GEOMETRY(w) | SKD_LOWERS_NOT_AIR(w))
 #define SKD_GEN_LOWER_VM(w) \
 	(SKD_LOWER(POWI, w) | SKD_LOWER(RANGES, w) | SKD_LOWER(LENGTH, w) | SKD_LOWER(NORMALIZE, w) \
 	 | SKD_LOWER(CROSS, w) | SKD_LOWER(SMOOTHSTEP, w) | SKD_LOWER(REFLECT, w) | SKD_LOWER(MIX, w) \
@@ -144,7 +145,10 @@ static const SKDGenTarget SKD_GEN_TARGETS[] = {
 		SKD_STRING_INIT("AIR"), skd_gen_air, SKD_LOWER_FLAGS(SKD_GEN_LOWER_AIR),
 		skd_gen_air_environment
 	},
-	{ SKD_STRING_INIT("DXIL"), skd_gen_dxil, SKD_LOWER_FLAGS(SKD_GEN_LOWER_DXIL), SKD_NULLPTR },
+	{
+		SKD_STRING_INIT("DXIL"), skd_gen_dxil, SKD_LOWER_FLAGS(SKD_GEN_LOWER_DXIL),
+		skd_gen_dxil_environment
+	},
 	{ SKD_STRING_INIT("VM"), skd_gen_vm, SKD_LOWER_FLAGS(SKD_GEN_LOWER_VM), SKD_NULLPTR }
 };
 

@@ -212,7 +212,7 @@ static void skd_opt_memory_block(SKDOptMemory* memory, SKDIRBlock* block) {
 			skd_ir_pass_rewrite(&memory->pass, elem);
 			SKDIRInst* const inst = elem->inst;
 			const SKDIROpcode opcode = skd_ir_opcode(inst);
-			const SKDUint8 effect = skd_ir_pass_effect_of(memory->pass.effects, inst);
+			const SKDUint16 effect = skd_ir_pass_effect_of(memory->pass.effects, inst);
 			if (opcode == SKD_IR_GLOBAL) {
 				const SKDUint64 key = SKD_OPT_MEMORY_GLOBAL | skd_ir_index(inst, 0);
 				memory->at[skd_ir_result(inst)] = skd_opt_memory_intern(memory, key, 0, true);
