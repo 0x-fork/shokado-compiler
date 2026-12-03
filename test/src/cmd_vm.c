@@ -77,6 +77,8 @@ static const VMCase VM_CASES[] = {
 	{ SKD_STRING_INIT("quantized"), { 0.1 }, { 0.0999755859375 } },
 	{ SKD_STRING_INIT("chopped"), { -7.9 }, { -7 } },
 	{ SKD_STRING_INIT("spaced"), { 16777217.0 }, { 16777216.0 } },
+	{ SKD_STRING_INIT("nested"), { 7 }, { 7, 3 } },
+	{ SKD_STRING_INIT("nested"), { -5 }, { -5, -5 } },
 	{ SKD_STRING_INIT("add"), { 2, 3, 0 }, { 0, 0, 0 }, SKD_STRING_INIT("out of memory"), false, 48 },
 	{ SKD_STRING_INIT("huge"), { 3 }, { 0 }, SKD_STRING_INIT("stack overflow") },
 	{ SKD_STRING_INIT("atomics"), { 3 }, { 3, 8, 100, 100 } },
@@ -188,14 +190,14 @@ static SKDBool vm_case(Suite* suite, const SKDIRModule* module, const VMCase* te
 	vm_kinds(type, kinds, &at);
 	SKDConst result = { type, { outs, at } };
 	SKDVMLoader loader;
-	suite_clear_diagnostics(suite);
+	const SKDLength mark = skd_vec_length(suite->diagnostics);
 	const SKDLength memory = test->memory != 0 ? test->memory : VM_MEMORY;
 	skd_vm_loader_init(&loader, memory, checked, vm_locate, SKD_NULLPTR, ctx);
 	const SKDStatus status = vm_run(suite, module, &loader, id, args, &result);
 	skd_vm_loader_fini(&loader);
 	if (skd_string_length(test->error) != 0) {
 		const SKDBool heard = status != SKD_STATUS_OK && suite_reported(suite, test->error);
-		suite_clear_diagnostics(suite);
+		skd_vec_resize(SKD_NULLPTR, suite->diagnostics, mark);
 		return heard || suite_fail(suite, "'{}' did not fail with '{}'", test->name, test->error);
 	} else if (status != SKD_STATUS_OK) {
 		return suite_fail(suite, "'{}' failed with {}", test->name, skd_status_string(status));

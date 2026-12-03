@@ -1062,6 +1062,26 @@ static void skd_vm_live_inst(SKDVMBuilder* b, const SKDIRBlock* block, SKDLength
 	}
 }
 
+// PHIs of one block are all written on each edge into it, so each stays live until the last of them
+// is defined, read or not.
+static void skd_vm_live_phis(SKDVMBuilder* b) {
+	for skd_slice_each(SKDIRBlock* const, block, b->fn->blocks) {
+		const SKDIRInsts insts = (*block)->insts;
+		for (SKDLength n = skd_slice_length(insts), i = 0; i < n; i++) {
+			const SKDLength count = skd_ir_count_phis(*block, i);
+			if (count == 0) {
+				continue;
+			}
+			const SKDIRValue last = skd_ir_result(skd_slice_addr(insts, i + count - 1)->inst);
+			for (SKDLength k = 0; k < count; k++) {
+				SKDVMLive* const live = &b->live[skd_ir_result(skd_slice_addr(insts, i + k)->inst)];
+				live->end = SKD_MAX(live->end, b->live[last].start);
+			}
+			i += count - 1;
+		}
+	}
+}
+
 static SKDBool skd_vm_has_slot(const SKDVMBuilder* b, SKDIRValue value) {
 	return skd_slice_addr(b->fn->values, value)->type
 	    && (b->live[value].start || b->slots[value] != SKD_VM_UNPLACED);
@@ -1150,6 +1170,7 @@ static void skd_vm_analyze(SKDVMBuilder* b) {
 	}
 	b->at = 0;
 	skd_vm_blocks(b, skd_ir_body(b->fn), skd_vm_live_inst);
+	skd_vm_live_phis(b);
 	for (SKDLength n = skd_vec_length(b->live), i = 1; i < n; i++) {
 		const SKDIRInst* const def = skd_ir_value_def(b->fn, (SKDIRValue)i);
 		if (!live[i].end && def && skd_ir_opcode(def) == SKD_IR_UNDEF) {

@@ -306,3 +306,7 @@ fn masks(x: u32) -> (u32, u32, u32, u32) {
 fn zeros(x: u32x2) -> u32x2 {
 	return std::leading_zeros(x);
 }
+
+fn nested(p: i32) -> i32x2 {
+	return (p < 0) ? ((p > 3) ? i32x2 { p, p } : i32x2 { p, p }) : i32x2 { p, 3 };
+}
