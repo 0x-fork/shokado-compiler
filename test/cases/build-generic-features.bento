@@ -12,7 +12,7 @@ struct Data {
 }
 
 fn pick[T: Any](a: T, c: T) -> T {
-	const if Q.Fast { // error: a constant if or for in a generic function cannot depend on a feature
+	const if Q.Fast { // error: a constant if or for in a generic function cannot depend on a feature yet
 		return a;
 	}
 	return c;
