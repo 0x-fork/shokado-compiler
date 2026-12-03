@@ -1,5 +1,5 @@
-// Constant ifs and fors in generic functions cannot depend on features. Only the arm an instance
-// chooses is valid for it, so the arms cannot be left until the features are given.
+// Constant ifs and fors in generic functions cannot depend on features yet. Each arm is checked
+// under its condition and is valid only in the instances where the condition can be true.
 
 import std;
 

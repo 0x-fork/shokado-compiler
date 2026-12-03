@@ -1675,6 +1675,47 @@ def linked_features():
 		error=r"'Quality' has no value until the IR is instantiated with it")
 
 
+# Compile-time reads of features in functions given resources are left in the clones of those
+# functions until values are given to skd-llc. Each set of values gives the same optimized code as
+# the source with the values written in place of the reads.
+FEATURE_VALUES = (
+	({'Q.Fast': 'true', 'Q.Shade == .Toon': 'true', 'Q.Taps as u32': '(3 as u32)'},
+	 ('--feature=Q.Fast=true', '--feature=Q.Shade=.Toon', '--feature=Q.Taps=3')),
+	({'Q.Fast': 'false', 'Q.Shade == .Toon': 'false', 'Q.Taps as u32': '(1 as u32)'},
+	 ('--feature=Q.Fast=false', '--feature=Q.Shade=.Lambert', '--feature=Q.Taps=1')),
+)
+
+
+def renumbered(text):
+	seen = {}
+	return re.sub(rb'\br\d+\b', lambda m: seen.setdefault(m.group(0), b'r%d' % len(seen)), text)
+
+
+@test
+def feature_resources():
+	sbc = compile('features-resources', name='resources')
+	expect(skd_dis(sbc, '-o', '-')).has(r'if\.const')
+	text = (HERE / source('features-resources')).read_text()
+	for n, (written, given) in enumerate(FEATURE_VALUES):
+		baked = text
+		for read in sorted(written, key=len, reverse=True):
+			baked = baked.replace(read, written[read])
+		baked_sbc = work('resources.%d.sbc' % n)
+		bto_c('-o', baked_sbc, write('resources.%d.bento' % n, baked))
+		for entry, target in (('main', 'glsl'), ('main', 'spirv'), ('filtered', 'spirv')):
+			flags = ('--target=' + target, '--opt', '--entry=' + entry)
+			have = skd_llc(*flags, *given, sbc, '-o', '-').out
+			want = skd_llc(*flags, baked_sbc, '-o', '-').out
+			expect.same(renumbered(have), renumbered(want), '%s of %s for set %d' % (target, entry, n))
+		for flags in RAW_AND_OPT:
+			for entry in ('main', 'filtered'):
+				for target in ('dxil', 'air', 'vm'):
+					out = work('resources.%d.%s.%s' % (n, entry, target))
+					skd_llc('--target=' + target, '--entry=' + entry, *flags, *given, sbc, '-o', out)
+					if target == 'dxil':
+						dxv(out)
+
+
 # Compile-time reads of features stay in the module until values are given to skd-llc with
 # --feature.
 @test
