@@ -1281,6 +1281,17 @@ def clip_distances():
 			error=r"Metal has no 'cull_distance'")
 
 
+# In DXIL, locations with gaps between them list only the indices used, raw and optimized.
+@test
+def dxil_gaps():
+	for opt in RAW_AND_OPT:
+		sbc = compile('dxil-gaps', *opt, name='gaps')
+		for name in ('spaced', 'colored', 'split'):
+			out = work('gaps.%s.dxil' % name)
+			skd_llc('--target=dxil', '--entry=' + name, sbc, '-o', out)
+			dxv(out)
+
+
 # In DXIL, bools in storage buffers are integers of the same width, raw and optimized.
 @test
 def dxil_bools():

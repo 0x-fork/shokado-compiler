@@ -1560,12 +1560,18 @@ static void skd_dxil_write_psv(SKDDXIL* dxil) {
 	const SKDUint32 resources = (SKDUint32)skd_vec_length(dxil->resources);
 	SKDDXILPSVInfo info;
 	SKDUint32 strings = 1;
+	SKDUint32 used = 0;
 	SKDUint32 indices = 0;
+	SKDUint8 positions[SKD_DXIL_SYSTEM_ROW];
 	skd_memory_fill(&info, 0, sizeof info);
 	for (SKDLength i = 0; i < n_elements; i++) {
 		const SKDDXILElement* const element = skd_dxil_sig_element(dxil, i);
 		strings += skd_dxil_psv_name_size(element);
-		indices = SKD_MAX(indices, element->index + 1);
+		used |= 1u << element->index;
+	}
+	for (SKDUint32 i = 0; i < SKD_DXIL_SYSTEM_ROW; i++) {
+		positions[i] = (SKDUint8)indices;
+		indices += used >> i & 1u;
 	}
 	for (SKDLength i = 0; i < inputs; i++) {
 		info.stage_info[1] |= dxil->inputs[i].kind == SKD_DXIL_SAMPLE_INDEX;
@@ -1620,8 +1626,10 @@ static void skd_dxil_write_psv(SKDDXIL* dxil) {
 	skd_stream_write_u8(stream, 0);
 	skd_stream_align(stream, names, 4);
 	skd_stream_write_u32(stream, indices);
-	for (SKDUint32 i = 0; i < indices; i++) {
-		skd_stream_write_u32(stream, i);
+	for (SKDUint32 i = 0; i < SKD_DXIL_SYSTEM_ROW; i++) {
+		if (used >> i & 1u) {
+			skd_stream_write_u32(stream, i);
+		}
 	}
 	if (n_elements == 0) {
 		return;
@@ -1632,7 +1640,7 @@ static void skd_dxil_write_psv(SKDDXIL* dxil) {
 		const SKDBool placed = element->row != 0xffffffffu;
 		const SKDDXILPSVElement signature = {
 			element->kind == SKD_DXIL_ARBITRARY ? offset : 0,
-			element->index, 1,
+			positions[element->index], 1,
 			(SKDUint8)(placed ? element->row : 0),
 			(SKDUint8)(element->columns | (placed ? 0x40 : 0)),
 			element->kind,
