@@ -1559,14 +1559,21 @@ static SKDUint64 skd_llvmbc_buffer(SKDLLVMBCGen* gen, const SKDLLVMBCAddress* ad
 		}
 		return SKD_LLVMBC_NOTHING;
 	}
-	SKDUint64 aggregate = skd_llvmbc_constant_undef(gen, skd_llvmbc_lower(gen, type));
+	const SKDUint32 lowered = skd_llvmbc_lower(gen, type);
+	const SKDBool split = skd_llvmbc_count_parts(gen, lowered) != 0;
+	const SKDLength mark = skd_vec_length(gen->scratch);
+	SKDUint64 aggregate = split ? 0 : skd_llvmbc_constant_undef(gen, lowered);
 	for (SKDLength i = 0; i < n_members; i++) {
 		const SKDType* const member = skd_type_member(type, i);
 		const SKDUint64 at = offset + skd_layout_offset(type, i);
 		const SKDUint64 value = skd_llvmbc_buffer(gen, address, at, member, 0);
-		aggregate = skd_llvmbc_insert_value(gen, aggregate, value, i);
+		if (split) {
+			skd_llvmbc_add(gen, value);
+		} else {
+			aggregate = skd_llvmbc_insert_value(gen, aggregate, value, i);
+		}
 	}
-	return aggregate;
+	return split ? skd_llvmbc_parts_from(gen, lowered, mark) : aggregate;
 }
 
 static SKDUint64 skd_llvmbc_part_pointer(SKDLLVMBCGen* gen, SKDUint64 pointer, SKDUint32 type,

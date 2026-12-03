@@ -619,6 +619,18 @@ def using_modules():
 	scales('using', usings, 500, '-i', work('using'), setup=exports)
 
 
+def copied_array(n):
+	return ('struct Data { [[storage(0)]] v: [array; _][array; %d]u32 }\n'
+		'[[stage(.Compute), workgroup_size(1)]]\n'
+		'fn main(d: Data) { d.v[1] = d.v[0]; }\n' % n)
+
+
+# In DXIL, loading an array from a buffer grows with its length.
+@test
+def dxil_array_loads():
+	scales('dxil-loads', copied_array, 2500, '--gen=dxil', '--entry=main')
+
+
 def domain_table(n):
 	values = ', '.join(str(2 * k) for k in range(n))
 	keys = ', '.join('%d..=%d = %d' % (2 * k, 2 * k, k) for k in range(n))
