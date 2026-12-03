@@ -154,6 +154,13 @@ cleanup:
 	return status;
 }
 
+// Lowered for DXIL, a vector leading_zeros selects between the scalar literal 32 and a vector. Each
+// lane takes its own lane of the vector.
+static const VMCase VM_LOWERED_CASES[] = {
+	{ SKD_STRING_INIT("zeros"), { 1073741824.0, 65536.0 }, { 1, 15 } },
+	{ SKD_STRING_INIT("zeros"), { 0, 1 }, { 32, 31 } },
+};
+
 static SKDBool vm_case(Suite* suite, const SKDIRModule* module, const VMCase* test, SKDBool checked)
 {
 	SKDContext* const ctx = &suite->host.context;
@@ -215,6 +222,19 @@ static SKDBool vm_test(Suite* suite) {
 		ok = ((test->checked_only && !checked) || vm_case(suite, module, test, checked)
 		  || suite_fail(suite, "case {} went wrong with checking {}", i / 2, checked)) && ok;
 	}
+	SKDIRModule lowered;
+	const SKDGenOptions options = skd_gen_default_options();
+	skd_ir_module_init(&lowered, ctx);
+	const SKDBool made = built && skd_ir_module_clone(&lowered, module, ctx) == SKD_STATUS_OK
+		&& skd_gen_lower(SKD_STRING("dxil"), &lowered, &options, ctx) == SKD_STATUS_OK;
+	ok = (!built || made || suite_fail(suite, "cases/vm.bento could not be lowered for DXIL")) && ok;
+	for (SKDLength n = 2 * SKD_COUNTOF(VM_LOWERED_CASES), i = 0; made && i < n; i++) {
+		const VMCase* const test = &VM_LOWERED_CASES[i / 2];
+		const SKDBool checked = (i & 1) != 0;
+		ok = (vm_case(suite, &lowered, test, checked)
+		  || suite_fail(suite, "lowered case {} went wrong with checking {}", i / 2, checked)) && ok;
+	}
+	skd_ir_module_fini(&lowered);
 	suite_modules_fini(&modules);
 	return ok;
 }

@@ -614,15 +614,17 @@ static void skd_vm_emit_select(SKDVMBuilder* b, const SKDIRInst* inst) {
 		skd_vm_patch(b, jump + 1, skd_vm_here(b) - jump);
 		return;
 	}
-	const SKDBool splat = skd_vm_operand_type(b, inst, 1)->kind == SKD_TYPE_KIND_SCALAR;
+	const SKDType* const yes_type = skd_vm_operand_type(b, inst, 1);
+	const SKDType* const no_type = skd_vm_operand_type(b, inst, 2);
+	const SKDUint32 yes_stride = yes_type->kind == SKD_TYPE_KIND_SCALAR ? 0 : bytes;
+	const SKDUint32 no_stride = no_type->kind == SKD_TYPE_KIND_SCALAR ? 0 : bytes;
 	const SKDUint32 yes = skd_vm_slot(b, inst, 1);
 	const SKDUint32 no = skd_vm_slot(b, inst, 2);
 	const SKDUint32 op = SKD_VM_OP_SELECT + skd_ctz(bytes);
 	const SKDUint32 test = b->slots[skd_ir_index(inst, 0)];
 	for (SKDUint32 n = skd_type_lanes(type), i = 0; i < n; i++) {
-		const SKDUint32 lane = splat ? 0 : i * bytes;
-		skd_vm_emit3(b, op, out + i * bytes, test + i * 4, yes + lane);
-		skd_vm_word(b, no + lane);
+		skd_vm_emit3(b, op, out + i * bytes, test + i * 4, yes + i * yes_stride);
+		skd_vm_word(b, no + i * no_stride);
 	}
 }
 
