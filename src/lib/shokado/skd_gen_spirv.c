@@ -273,7 +273,7 @@ struct SKDSPIRV {
 	SKDVec(SKDSPIRVIndex)             indexes;                           // backed by a scratch arena of the context
 	SKDVec(SKDUint32)                 functions;                         // ID of each function once called, backed by a scratch arena of the context
 	SKDVec(SKDUint32)                 callees;                           // functions in the order they are written, backed by a scratch arena of the context
-	SKDVec(SKDUint32)                 interface;                         // Input and Output variables of the entry, backed by a scratch arena of the context
+	SKDVec(SKDUint32)                 interfaces;                        // Input and Output variables of the entry, backed by a scratch arena of the context
 	SKDVec(SKDUint32)                 globals;                           // every other global variable, backed by a scratch arena of the context
 	SKDVec(SKDSPIRVSelection)         selections;                        // ifs around the code being written, backed by a scratch arena of the context
 	SKDVec(SKDSPIRVLoop)              loops;                             // loops around that code, backed by a scratch arena of the context
@@ -596,7 +596,7 @@ static void skd_spirv_require_bit_storage(SKDSPIRV* spirv, const SKDType* type, 
 		return;
 	}
 	const SKDBool wide = scalar.bits == 16;
-	const SKDBool interface = space == SKD_SPV_INPUT || space == SKD_SPV_OUTPUT;
+	const SKDBool io = space == SKD_SPV_INPUT || space == SKD_SPV_OUTPUT;
 	SKDGenExtension extension = SKD_GEN_EXT_STORAGE16;
 	if (space == SKD_SPV_UNIFORM) {
 		extension = wide ? SKD_GEN_EXT_UNIFORM16 : SKD_GEN_EXT_UNIFORM8;
@@ -604,7 +604,7 @@ static void skd_spirv_require_bit_storage(SKDSPIRV* spirv, const SKDType* type, 
 		extension = wide ? SKD_GEN_EXT_PUSH_CONSTANT16 : SKD_GEN_EXT_PUSH_CONSTANT8;
 	} else if (!wide) {
 		extension = SKD_GEN_EXT_STORAGE8;
-	} else if (interface) {
+	} else if (io) {
 		extension = SKD_GEN_EXT_INPUT_OUTPUT16;
 	}
 	skd_spirv_require(spirv, extension);
@@ -2504,7 +2504,7 @@ static SKDUint32 skd_spirv_interface_variable(SKDSPIRV* spirv, SKDUint32 space, 
 {
 	const SKDUint32 pointee = skd_spirv_type(spirv, type, SKD_SPV_NO_LAYOUT);
 	const SKDUint32 id = skd_spirv_variable(spirv, space, pointee, 0);
-	skd_vec_push(spirv->base.ctx, spirv->interface, id);
+	skd_vec_push(spirv->base.ctx, spirv->interfaces, id);
 	skd_spirv_require_bit_storage(spirv, type, space, SKD_SPV_NO_LAYOUT);
 	return id;
 }
@@ -2515,7 +2515,7 @@ static SKDUint32 skd_spirv_words(SKDSPIRV* spirv, SKDUint32 space) {
 	const SKDUint32 parts[2] = { word, one };
 	const SKDUint32 array = skd_spirv_intern_type(spirv, SKD_SPV_OP_TYPE_ARRAY, parts, 2);
 	const SKDUint32 id = skd_spirv_variable(spirv, space, array, 0);
-	skd_vec_push(spirv->base.ctx, spirv->interface, id);
+	skd_vec_push(spirv->base.ctx, spirv->interfaces, id);
 	return id;
 }
 
@@ -2635,7 +2635,7 @@ static void skd_spirv_vertex_block(SKDSPIRV* spirv, const SKDType* result) {
 	skd_spirv_emit(spirv, SKD_SPIRV_GLOBALS, SKD_SPV_OP_TYPE_STRUCT, members, count + 1);
 	skd_spirv_decorate(spirv, members[0], SKD_SPV_BLOCK, 0, 0);
 	const SKDUint32 block = skd_spirv_variable(spirv, SKD_SPV_OUTPUT, members[0], 0);
-	skd_vec_push(spirv->base.ctx, spirv->interface, block);
+	skd_vec_push(spirv->base.ctx, spirv->interfaces, block);
 	for (SKDLength k = 0; k < count; k++) {
 		const SKDUint32 pointer = skd_spirv_pointer(spirv, SKD_SPV_OUTPUT, members[k + 1]);
 		const SKDUint32 member = skd_spirv_constant_u32(spirv, k);
@@ -2993,13 +2993,13 @@ static void skd_spirv_write(SKDSPIRV* spirv, SKDStream* stream) {
 	}
 	// List the inputs and outputs of the entry point, and from SPIR-V 1.4 every global variable it
 	// uses.
-	const SKDLength n_interface = skd_vec_length(spirv->interface);
+	const SKDLength n_interface = skd_vec_length(spirv->interfaces);
 	const SKDLength n_globals = spirv->version >= 140 ? skd_vec_length(spirv->globals) : 0;
 	const SKDLength n = n_interface + n_globals;
-	skd_vec_resize(spirv->base.ctx, spirv->interface, n);
-	skd_memory_copy(spirv->interface + n_interface, spirv->globals, sizeof(SKDUint32) * n_globals);
+	skd_vec_resize(spirv->base.ctx, spirv->interfaces, n);
+	skd_memory_copy(spirv->interfaces + n_interface, spirv->globals, sizeof(SKDUint32) * n_globals);
 	const SKDString name = entry->symbol.name;
-	const SKDUint32* const tail = spirv->interface;
+	const SKDUint32* const tail = spirv->interfaces;
 	skd_spirv_emit_string(spirv, SKD_SPIRV_ENTRIES, SKD_SPV_OP_ENTRY_POINT, head, 2, name, tail, n);
 	const SKDUint32 header[5] = {
 		0x07230203u, (spirv->version / 100) << 16 | (spirv->version / 10 % 10) << 8, 0, spirv->bound, 0
@@ -3014,7 +3014,7 @@ static void skd_spirv_write(SKDSPIRV* spirv, SKDStream* stream) {
 #define SKD_SPIRV_SCRATCH(o, V, H, M, S) \
 	H(o, key_ids) H(o, global_of) M(o, structs, 64) V(o, key_words, SKDUint32, 1024) \
 	V(o, keys, SKDSPIRVKey, 256) V(o, values, SKDSPIRVValue, 256) V(o, indexes, SKDSPIRVIndex, 64) \
-	V(o, functions, SKDUint32, 16) V(o, callees, SKDUint32, 16) V(o, interface, SKDUint32, 16) \
+	V(o, functions, SKDUint32, 16) V(o, callees, SKDUint32, 16) V(o, interfaces, SKDUint32, 16) \
 	V(o, globals, SKDUint32, 16) V(o, selections, SKDSPIRVSelection, 16) \
 	V(o, loops, SKDSPIRVLoop, 8) V(o, labels, SKDUint32, 32) V(o, variable_of, SKDUint32, 16) \
 	V(o, blocks, SKDUint32, 16) V(o, access, SKDUint8, 16) V(o, samples, SKDUint8, 16) \

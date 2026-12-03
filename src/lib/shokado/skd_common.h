@@ -75,8 +75,7 @@
 #define SKD_BOOLEAN _Bool
 #define SKD_STATIC_ASSERT(condition, name) _Static_assert(condition, #name)
 #define SKD_RESTRICT restrict
-#define false 0
-#define true 1
+#include <stdbool.h>
 #endif
 
 #if defined(__SIZE_TYPE__)

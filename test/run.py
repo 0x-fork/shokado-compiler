@@ -1329,6 +1329,39 @@ def immediate_block():
 		air.has(r'"air.location_index", i32 1, i32 1, .*!"air.arg_name", !"constant0"')
 
 
+# bento.h shares a translation unit with whatever was included before it. It compiles after every
+# standard header, and the Windows headers when MinGW is found, and every macro they define is still
+# defined after it. macOS and the Windows CRT define the old SVID names in <math.h>, which glibc no
+# longer does, so they are defined first as well.
+STANDARD_HEADERS = '''
+	assert complex ctype errno fenv float inttypes iso646 limits locale math setjmp signal stdalign
+	stdarg stdatomic stdbool stddef stdint stdio stdlib stdnoreturn string tgmath threads time uchar
+	wchar wctype dirent dlfcn fcntl pthread sched semaphore strings sys/mman sys/stat sys/time
+	sys/types unistd
+'''.split()
+SVID_NAMES = ('DOMAIN', 'SING', 'OVERFLOW', 'UNDERFLOW', 'TLOSS', 'PLOSS')
+
+
+@test
+def host_headers():
+	unified = work('unified') / 'bento.h'
+	unified.parent.mkdir(parents=True, exist_ok=True)
+	run([sys.executable, ROOT / 'tools' / 'unified.py', ROOT / 'src' / 'lib' / 'shokado',
+		ROOT / 'src' / 'lib' / 'bento', unified])
+	for compiler, extra in (('cc', []), ('x86_64-w64-mingw32-gcc', ['windows'])):
+		if not found(compiler):
+			continue
+		line = '#if __has_include(<{0}.h>)\n#include <{0}.h>\n#endif\n'
+		headers = ''.join(line.format(header) for header in STANDARD_HEADERS + extra)
+		headers += ''.join('#ifndef %s\n#define %s 1\n#endif\n' % (name, name) for name in SVID_NAMES)
+		flags = [compiler, '-std=gnu11', '-D_GNU_SOURCE', '-I', unified.parent, '-x', 'c', '-']
+		listed = run(flags[:-3] + ['-dM', '-E', '-x', 'c', '-'], stdin=headers.encode()).text
+		names = [entry.split()[1].split('(')[0] for entry in listed.splitlines()]
+		checks = ''.join('#ifndef %s\n#error %s\n#endif\n' % (name, name) for name in names)
+		source = headers + '#define BENTO_IMPLEMENTATION\n#include "bento.h"\n' + checks
+		run(flags[:-3] + ['-fsyntax-only', '-Werror'] + flags[-3:], stdin=source.encode())
+
+
 # Buffers use the layout of the struct type. OpenGL has std140 constant buffers and std140 or std430
 # storage buffers. Vulkan requires a device feature for other layouts. In DXIL, constant buffers are
 # read by 16-byte rows.

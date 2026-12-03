@@ -391,10 +391,10 @@ static SKDUint64 skd_vm_alu_mulhi(SKDUint64 a, SKDUint64 b, SKDUint32 bits, SKDB
                             result, arity, ...) \
 	SKD_VM_FN(skd_vm_alu_##lower##_##suffix##_##N) { \
 		typedef C U; \
-		typedef TI I; \
+		typedef TI S; \
 		const SKDUint32 W = (SKDUint32)sizeof(M) * 8; \
 		(void)sizeof(U); \
-		(void)sizeof(I); \
+		(void)sizeof(S); \
 		(void)W; \
 		SKD_VM_BODY_##slots(slots, N, M, F, C, LOAD, SKD_VM_##result##_TYPE(M), \
 			SKD_VM_##result##_FIELD(F), SKD_VM_##result##_MADE(C), \

@@ -38,12 +38,11 @@ enum SKDIRFixed {
 };
 typedef enum SKDIRFixed SKDIRFixed;
 
-#define PURE       SKD_IR_EFFECT_PURE
 #define CONVERGENT SKD_IR_EFFECT_CONVERGENT
 #define IMPURE     SKD_IR_EFFECT_IMPURE
 #define DERIVATIVE SKD_IR_EFFECT_DERIVATIVE
 
-#define I(bit) SKD_IR_IMAGE_##bit
+#define O(bit) SKD_IR_IMAGE_##bit
 
 const SKDIROpcodeRow SKD_IR_OPCODES[] = {
 #define SKD(name, text, commutes, effect, results, least, most, typing, kinds, op, bools, sints, \
@@ -56,12 +55,11 @@ const SKDIROpcodeRow SKD_IR_OPCODES[] = {
 #include "tab/ir_opcode.inl"
 };
 
-#undef I
+#undef O
 
 #undef DERIVATIVE
 #undef IMPURE
 #undef CONVERGENT
-#undef PURE
 
 const SKDIROperand SKD_IR_NONE = { SKD_IR_VALUE_NONE, 0, false, false };
 
@@ -1581,7 +1579,7 @@ static SKDBool skd_ir_check_atomic(const SKDIRTypingView* view) {
 #define NUMERIC(k)     { SKD_IR_RULE_NUMERIC, 0, SKD_KINDS_##k, 0, 0 }
 #define VECTOR(k)      { SKD_IR_RULE_VECTOR, 0, SKD_KINDS_##k, 0, 0 }
 #define SQUARE         { SKD_IR_RULE_SQUARE, 0, 0, 0, 0 }
-#define DOMAIN         { SKD_IR_RULE_DOMAIN, 0, 0, 0, 0 }
+#define RANGED         { SKD_IR_RULE_DOMAIN, 0, 0, 0, 0 }
 #define SAME(x)        { SKD_IR_RULE_SAME, SKD_IR_COLUMN_##x, 0, 0, 0 }
 #define SPLAT(x)       { SKD_IR_RULE_SPLAT, SKD_IR_COLUMN_##x, 0, 0, 0 }
 #define LANE(x)        { SKD_IR_RULE_LANE, SKD_IR_COLUMN_##x, 0, 0, 0 }
@@ -1608,7 +1606,7 @@ static const SKDIRTypingRow SKD_IR_TYPINGS[] = {
 #undef LANE
 #undef SPLAT
 #undef SAME
-#undef DOMAIN
+#undef RANGED
 #undef SQUARE
 #undef VECTOR
 #undef NUMERIC
