@@ -234,6 +234,9 @@ struct SKDSPIRVEnvironment {
 #define SKD_SPIRV_CAPABILITY_LIMIT 8192
 #define SKD_SPIRV_EXTENSION_LIMIT  16
 
+// The word count of an instruction, its own first word included, is a 16-bit field.
+#define SKD_SPIRV_WORD_LIMIT 0xffffu
+
 struct SKDSPIRV {
 	SKDGenerator                      base;
 	const SKDSPIRVEnvironment*        environment;
@@ -357,6 +360,11 @@ static void skd_spirv_push_words(SKDSPIRV* spirv, SKDSPIRVSection section, const
 static void skd_spirv_emit(SKDSPIRV* spirv, SKDSPIRVSection section, SKDUint32 opcode,
                            const SKDUint32* words, SKDLength count)
 {
+	if (count >= SKD_SPIRV_WORD_LIMIT) {
+		skd_spirv_fail(spirv, "SPIR-V instructions cannot be longer than {} words",
+			(SKDUint64)SKD_SPIRV_WORD_LIMIT);
+		return;
+	}
 	skd_spirv_push_word(spirv, section, (SKDUint32)((count + 1) << 16) | opcode);
 	skd_spirv_push_words(spirv, section, words, count);
 }
