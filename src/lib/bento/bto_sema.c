@@ -1733,24 +1733,19 @@ static BTOAffine bto_sema_corners(BTOAffineSpan a, BTOAffineSpan b, SKDBool divi
 }
 
 static BTOAffine bto_sema_bits(BTOAffineSpan a, BTOAffineSpan b, BTOTokenKind op) {
-	if (a.low < 0 || b.low < 0) {
+	if (op == BTO_TOKEN_BAND && (a.low >= 0 || b.low >= 0)) {
+		const SKDSint64 x = a.low < 0 ? BTO_AFFINE_HUGE : a.high;
+		const SKDSint64 y = b.low < 0 ? BTO_AFFINE_HUGE : b.high;
+		return bto_affine_interval(0, SKD_MIN(x, y));
+	} else if (a.low < 0 || b.low < 0) {
 		return bto_affine_interval(-BTO_AFFINE_HUGE, BTO_AFFINE_HUGE);
-	} else if (a.low == a.high && b.low == b.high) {
-		const SKDUint64 x = (SKDUint64)a.low;
-		const SKDUint64 y = (SKDUint64)b.low;
-		const SKDUint64 value = op == BTO_TOKEN_BAND
-			? x & y
-			: (op == BTO_TOKEN_BOR ? x | y : x ^ y);
-		return bto_affine_exact((SKDSint64)value);
-	} else if (op == BTO_TOKEN_BAND) {
-		return bto_affine_interval(0, SKD_MIN(a.high, b.high));
 	}
 	const SKDUint64 most = (SKDUint64)SKD_MAX(a.high, b.high);
 	SKDUint64 mask = 0;
 	while (mask < most) {
 		mask = mask << 1 | 1u;
 	}
-	return bto_affine_interval(0, (SKDSint64)mask);
+	return bto_affine_interval(op == BTO_TOKEN_BOR ? SKD_MAX(a.low, b.low) : 0, (SKDSint64)mask);
 }
 
 static BTOAffine bto_sema_combine(const BTOSema* sema, BTOTokenKind op, const BTOAffine* a,
@@ -1758,7 +1753,6 @@ static BTOAffine bto_sema_combine(const BTOSema* sema, BTOTokenKind op, const BT
 {
 	const BTOAffineSpace* const space = &sema->affine;
 	const SKDBool shift = bto_affine_is_exact(b) && b->low >= 0 && b->low <= 62;
-	const SKDBool both = bto_affine_is_exact(a) && bto_affine_is_exact(b);
 	const BTOAffine any = bto_affine_interval(-BTO_AFFINE_HUGE, BTO_AFFINE_HUGE);
 	if (op == BTO_TOKEN_ADD) {
 		return bto_affine_add(space, a, b);
@@ -1788,8 +1782,6 @@ static BTOAffine bto_sema_combine(const BTOSema* sema, BTOTokenKind op, const BT
 	case BTO_TOKEN_MOD:
 		if (zero) {
 			return any;
-		} else if (both) {
-			return bto_affine_exact(a->low % b->low);
 		}
 		return x.low >= 0
 			? bto_affine_interval(0, SKD_MIN(most, x.high))
@@ -1800,13 +1792,54 @@ static BTOAffine bto_sema_combine(const BTOSema* sema, BTOTokenKind op, const BT
 		if ((x.low == x.high && x.low == decides) || (y.low == y.high && y.low == decides)) {
 			return bto_affine_exact(decides);
 		}
-		return both ? bto_affine_exact(1 - decides) : bto_affine_interval(0, 1);
+		return bto_affine_interval(0, 1);
 	}
 	default: return any;
 	}
 }
 
 static SKDBool bto_sema_form(BTOSema* sema, const BTOASTNode* node, BTOAffine* form);
+static SKDIROpcode bto_sema_opcode(SKDOperator op, const SKDType* left, const SKDType* right);
+
+static SKDBool bto_sema_exact_form(const BTOSema* sema, const BTOASTNode* node, const BTOAffine* a,
+                                   const BTOAffine* b, BTOAffine* form)
+{
+	const BTOAffine left = bto_affine_normalize(&sema->affine, a);
+	const BTOAffine right = bto_affine_normalize(&sema->affine, b);
+	const SKDType wide = skd_type_scalar(SKD_SCALAR_KIND_SINT, 64);
+	const SKDType* x = bto_ast_child(node, 0)->resolved;
+	const SKDType* y = bto_ast_child(node, 1)->resolved;
+	const SKDType* const type = skd_type_is_generic(node->resolved) ? &wide : node->resolved;
+	const SKDIREval eval = bto_sema_eval(sema);
+	SKDString reason = skd_string_make(SKD_NULLPTR, 0);
+	SKDUint64 lanes[2];
+	SKDUint64 out = 0;
+	if (!bto_affine_is_exact(&left) || !bto_affine_is_exact(&right)
+	 || SKD_MAX(left.low, -left.low) == BTO_AFFINE_HUGE
+	 || SKD_MAX(right.low, -right.low) == BTO_AFFINE_HUGE)
+	{
+		return false;
+	}
+	if (skd_type_is_generic(x)) {
+		x = skd_type_is_generic(y) ? &wide : y;
+	}
+	if (skd_type_is_generic(y)) {
+		y = x;
+	}
+	const SKDIROpcode opcode = bto_sema_opcode(bto_token_row(bto_ast_op(node))->op, x, y);
+	lanes[0] = skd_const_normalize(x, (SKDUint64)left.low);
+	lanes[1] = skd_const_normalize(y, (SKDUint64)right.low);
+	const SKDConst operands[2] = {
+		skd_agg(SKDConst){ x, { &lanes[0], 1 } }, skd_agg(SKDConst){ y, { &lanes[1], 1 } }
+	};
+	if (!skd_ir_evaluates(opcode)
+	 || skd_ir_eval_opcode(&eval, opcode, type, operands, 2, &out, &reason) != SKD_IR_EVAL_OK)
+	{
+		return false;
+	}
+	*form = bto_affine_exact(bto_affine_value(type, out));
+	return true;
+}
 
 static SKDBool bto_sema_name_form(BTOSema* sema, const BTOASTNode* target, BTOAffine* form) {
 	const SKDConst* const constant = target->constant;
@@ -1867,8 +1900,9 @@ static SKDBool bto_sema_compute_form(BTOSema* sema, const BTOASTNode* node, BTOA
 	case BTO_AST_BINARY:
 		if (!bto_sema_form(sema, first, &a) || !bto_sema_form(sema, bto_ast_child(node, 1), &b)) {
 			return false;
+		} else if (!bto_sema_exact_form(sema, node, &a, &b, form)) {
+			*form = bto_sema_combine(sema, (BTOTokenKind)node->op, &a, &b);
 		}
-		*form = bto_sema_combine(sema, (BTOTokenKind)node->op, &a, &b);
 		*form = bto_affine_fit(form, type);
 		return true;
 	case BTO_AST_CAST:
