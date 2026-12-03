@@ -185,7 +185,8 @@ int main(int argc, char** argv) {
 
 	skd_ir_module_fini(&module);
 	host_imports_fini(&imports);
+	const SKDStatus profiled = host_write_profile(&host);
 	host_fini(&host);
 	host_free_output_name(derived);
-	return status == SKD_STATUS_OK ? 0 : 1;
+	return status == SKD_STATUS_OK && profiled == SKD_STATUS_OK ? 0 : 1;
 }

@@ -522,6 +522,18 @@ def native():
 	yield from bento_tests('--execute', ['bitset', 'eval', 'except', 'literals', 'vm', 'oom', 'verify'])
 
 
+# A write that fails when the output is closed is reported and the tool fails, for generated code
+# and for the profile.
+@test
+def full_disk():
+	if not os.path.exists('/dev/full'):
+		return
+	sbc = compile('test', '--opt')
+	expect.fails(skd_llc, '--entry=shade', sbc, '-o', '/dev/full', error=r'input or output error')
+	expect.fails(bto_c, '--profile=/dev/full', '-o', NULL, source('test'),
+		error=r'input or output error')
+
+
 @test
 def piped_ir():
 	ir = skd_dis('-', '-o', '-', stdin=piped('test')).out

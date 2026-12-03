@@ -50,6 +50,7 @@ int main(int argc, char** argv) {
 		print_stat(SKD_STRING("total"), total);
 	}
 	skd_ir_module_fini(&module);
+	const SKDStatus profiled = host_write_profile(&host);
 	host_fini(&host);
-	return status == SKD_STATUS_OK ? 0 : 1;
+	return status == SKD_STATUS_OK && profiled == SKD_STATUS_OK ? 0 : 1;
 }

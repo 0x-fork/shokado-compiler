@@ -41,8 +41,7 @@ static SKDStatus host_find(Host* host, const HostImports* imports, SKDString nam
 			skd_raise(&host->context, SKD_STATUS_OOM);
 			return SKD_STATUS_OOM;
 		} else if (skd_file_open(filesystem, *path, SKD_FILE_MODE_READ, &file) == SKD_STATUS_OK) {
-			skd_file_close(filesystem, file);
-			return SKD_STATUS_OK;
+			return skd_file_close(filesystem, file);
 		}
 	}
 	return SKD_STATUS_NOT_FOUND;

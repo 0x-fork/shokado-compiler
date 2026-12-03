@@ -300,12 +300,13 @@ static SKDStatus host_file_open(void* udata, SKDString path, SKDFileMode mode, S
 	return SKD_STATUS_OK;
 }
 
-static void host_file_close(void* udata, SKDFile* file) {
+static SKDStatus host_file_close(void* udata, SKDFile* file) {
 	const SKDAllocator heap = host_heap();
 	HostFile* const closed = (HostFile*)file;
 	(void)udata;
-	fclose(closed->handle);
+	const SKDBool flushed = fclose(closed->handle) == 0;
 	skd_free(&heap, closed, sizeof *closed, SKD_ALIGNOF(HostFile));
+	return flushed ? SKD_STATUS_OK : SKD_STATUS_IO;
 }
 
 static SKDBool host_file_query(void* udata, SKDFile* file, SKDUint64* length) {
@@ -467,12 +468,20 @@ void host_init(Host* host) {
 }
 
 void host_fini(Host* host) {
-	HostOutput out;
-	if (skd_slice_data(host->profile) && host_open(host, host->profile, &out) == SKD_STATUS_OK) {
-		skd_profile_write(&host->context, out.stream);
-		host_close(host, host->profile, &out);
-	}
 	skd_context_fini(&host->context);
+}
+
+SKDStatus host_write_profile(Host* host) {
+	HostOutput out;
+	if (!skd_slice_data(host->profile)) {
+		return SKD_STATUS_OK;
+	}
+	const SKDStatus status = host_open(host, host->profile, &out);
+	if (status != SKD_STATUS_OK) {
+		return status;
+	}
+	skd_profile_write(&host->context, out.stream);
+	return host_close(host, host->profile, &out);
 }
 
 static SKDStatus host_print_failure(SKDString path, SKDStatus status) {
@@ -546,7 +555,8 @@ SKDStatus host_open(Host* host, SKDString path, HostOutput* output) {
 SKDStatus host_close(const Host* host, SKDString path, HostOutput* output) {
 	SKDStatus status = skd_stream_status(output->stream);
 	if (output->handle) {
-		skd_file_close(&host->filesystem, output->handle);
+		const SKDStatus closed = skd_file_close(&host->filesystem, output->handle);
+		status = status == SKD_STATUS_OK ? closed : status;
 	} else if (!host_flush() && status == SKD_STATUS_OK) {
 		status = SKD_STATUS_IO;
 	}

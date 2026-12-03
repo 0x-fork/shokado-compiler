@@ -26,6 +26,7 @@ int main(int argc, char** argv) {
 		status = bytecode_write(&host, &module, skd_slice_data(output) ? output : path);
 	}
 	skd_ir_module_fini(&module);
+	const SKDStatus profiled = host_write_profile(&host);
 	host_fini(&host);
-	return status == SKD_STATUS_OK ? 0 : 1;
+	return status == SKD_STATUS_OK && profiled == SKD_STATUS_OK ? 0 : 1;
 }

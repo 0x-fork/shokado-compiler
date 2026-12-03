@@ -59,6 +59,7 @@ void host_free_program_directory(SKDString directory);
 
 void host_init(Host* host);
 void host_fini(Host* host);
+SKDStatus host_write_profile(Host* host);
 void host_display(void* udata, const SKDDiagnostic* diagnostic);
 SKDStatus host_report(Host* host, SKDString path, SKDStatus status);
 SKDStatus host_load(const SKDSystem* system, SKDString path, const SKDAllocator* heap,
