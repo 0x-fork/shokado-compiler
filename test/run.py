@@ -370,7 +370,7 @@ CASTS = ('return $0 return $255 return $3000000000 return $1 return $16777216.0 
 TEST_ENTRIES = entries('''
 	test:gather.comp test:project.vert build-bools:bools.comp build-logic:logic.comp
 	dxil-bools:bools.comp test:tint.frag test:shade.frag raymarch:march.comp raymarch:cover.vert
-	raymarch:paint.frag sweep:calls.frag glsl-names:shade.frag glsl-index:main.comp
+	raymarch:paint.frag sweep:calls.frag glsl-names:shade.frag glsl-index:main.comp glsl-shifts:main.comp
 	spirv-fragment:main.frag ir-constant:paint.frag ir-constant:fill.comp ir-indices:shade.frag
 	ir-indices:inlined.frag ir-indices:fill.comp ir-indices:layered.frag ir-indices:samples.frag
 	ir-indices:inferred.frag optmem-pure:main.comp optmem-pure:paint.frag optmem-paths:apart.comp
@@ -400,7 +400,7 @@ TEST_ENTRIES = entries('''
 ''')
 ES_ENTRIES = entries('''
 	test:project.vert test:tint.frag test:shade.frag glsl-names:shade.frag glsl-index:main.comp
-	glsl-sampled:simple.frag glsl-sampled:single.frag glsl-sampled:fetch.frag
+	glsl-shifts:main.comp glsl-sampled:simple.frag glsl-sampled:single.frag glsl-sampled:fetch.frag
 	context-builtin:shade.frag context-builtin:project.vert build-bools:bools.comp
 	context-samples:shade.frag context-samples:fade.frag builtin-outputs:deeper.frag
 	builtin-outputs:shallower.frag

@@ -750,6 +750,11 @@ static void skd_glsl_operator(SKDGLSL* glsl, SKDStream* stream, const SKDIRInst*
 		skd_glsl_operand(glsl, stream, inst, 0);
 	} else if (unary) {
 		skd_glsl_print_call_(glsl, stream, inst, vector);
+	} else if (!has_function && (op == SKD_OPERATOR_LSHIFT || op == SKD_OPERATOR_RSHIFT)) {
+		// GLSL shifts a vector by a scalar but not a scalar by a vector.
+		skd_glsl_splat(glsl, stream, inst, 0, wide);
+		skd_fmt(stream, " {} ", symbol);
+		skd_glsl_operand(glsl, stream, inst, 1);
 	} else if (!has_function) {
 		skd_glsl_infix(glsl, stream, inst, symbol);
 	} else if (op == SKD_OPERATOR_LAND || op == SKD_OPERATOR_LOR) {
