@@ -248,9 +248,9 @@ static SKDBool skd_ir_pass_classify(void* udata, SKDIRInst* inst) {
 	SKDIRPassEffects* const fx = (SKDIRPassEffects*)udata;
 	const SKDIROpcode op = skd_ir_opcode(inst);
 	const SKDUint32 effect = skd_ir_effect(inst);
-	const SKDType* const ref = op == SKD_IR_LOAD || op == SKD_IR_STORE
-		? skd_ir_value_type(fx->function, *skd_slice_data(skd_ir_operands(inst)))
-		: SKD_NULLPTR;
+	const SKDBool memory = op == SKD_IR_LOAD || op == SKD_IR_STORE;
+	const SKDType* const ref =
+		skd_ir_value_type(fx->function, memory ? skd_ir_index(inst, 0) : SKD_IR_VALUE_NONE);
 	if (op == SKD_IR_CALL) {
 		skd_vec_push(fx->ctx, fx->callees, skd_ir_index(inst, 0));
 	} else if (op == SKD_IR_IMGLOAD || (op == SKD_IR_LOAD && !skd_type_in(ref, SKD_SPACE_CONSTANT))) {
@@ -339,10 +339,8 @@ SKDBool skd_ir_pass_generic(const SKDIRPass* pass, const SKDIRInst* inst) {
 		}
 	}
 	for skd_slice_enumerate(i, operands) {
-		const SKDType* const type = skd_ir_is_literal_at(inst, i)
-			? SKD_NULLPTR
-			: skd_ir_edit_type(editor, skd_slice_load(operands, i));
-		if (type && skd_type_is_generic(type)) {
+		const SKDBool value = !skd_ir_is_literal_at(inst, i);
+		if (value && skd_type_is_generic(skd_ir_edit_type(editor, skd_slice_load(operands, i)))) {
 			return true;
 		}
 	}

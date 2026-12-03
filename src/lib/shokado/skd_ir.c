@@ -1128,6 +1128,9 @@ static SKDBool skd_ir_check_rule(const SKDIRRule* rule, const SKDType* type,
 	const SKDUint32 lanes = of ? skd_type_lanes(of) : 0;
 	const SKDUint32 bits = of ? skd_type_scalar_of(of).bits : 0;
 	SKDScalarType scalar;
+	if (type->kind == SKD_TYPE_KIND_POISON) {
+		return true;
+	}
 	switch ((SKDIRRuleKind)rule->kind) {
 	case SKD_IR_RULE_NONE: return true;
 	case SKD_IR_RULE_SAME: return type == of;
@@ -1808,16 +1811,13 @@ static const SKDType* skd_ir_position_want(const SKDIRModule* module, const SKDI
 	case SKD_IR_LITERAL_INSERT:
 		return operand == 2
 			? &SKD_TYPE_I32
-			: (r ? skd_ir_element(r, skd_ir_inst_operand(type_of, udata, inst, 2)) : SKD_NULLPTR);
+			: skd_ir_element(r, skd_ir_inst_operand(type_of, udata, inst, 2));
 	case SKD_IR_LITERAL_TARGET: {
 		const SKDType* const target = skd_ir_inst_operand(type_of, udata, inst, 0).type;
 		return operand != 0 && target ? skd_type_nonref(target) : SKD_NULLPTR;
 	}
 	case SKD_IR_LITERAL_CONSTRUCT: {
 		const SKDIROperandType member = { SKD_NULLPTR, operand, true };
-		if (!r) {
-			return SKD_NULLPTR;
-		}
 		return r->kind == SKD_TYPE_KIND_VECTOR ? skd_ir_lane(r) : skd_ir_element(r, member);
 	}
 	case SKD_IR_LITERAL_SAMPLE: {
@@ -3683,7 +3683,7 @@ const SKDIRValueInfo* skd_ir_edit_info(const SKDIREditor* editor, SKDIRValue val
 }
 
 const SKDType* skd_ir_edit_type(const SKDIREditor* editor, SKDIRValue value) {
-	return value == SKD_IR_VALUE_NONE ? SKD_NULLPTR : skd_ir_edit_info(editor, value)->type;
+	return value == SKD_IR_VALUE_NONE ? &SKD_TYPE_POISON : skd_ir_edit_info(editor, value)->type;
 }
 
 static const SKDType* skd_ir_edit_type_of(const void* editor, SKDIRValue value) {

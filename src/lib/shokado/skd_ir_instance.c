@@ -406,7 +406,7 @@ static void skd_ir_instance_note(SKDIRInstancer* instancer, const SKDIRFunction*
 	const SKDType* const type = skd_ir_value_type(source, result);
 	const SKDIROperand built = instancer->built_values[result];
 	SKDConst* const constant = &instancer->constants[result];
-	if (!instancer->eval.function || !type || skd_type_is_generic(type) || !built.literal
+	if (!instancer->eval.function || skd_type_is_generic(type) || !built.literal
 	 || skd_type_underlying(type)->kind != SKD_TYPE_KIND_SCALAR)
 	{
 		return;

@@ -432,12 +432,6 @@ static SKDBool skd_ir_verify_typing(SKDIRVerifier* verifier, const SKDIRInst* in
 	const SKDUint32 opcode = skd_ir_opcode(inst);
 	const SKDUint32 results = (SKDUint32)skd_vec_length(verifier->results);
 	const SKDLength count = skd_vec_length(verifier->operands);
-	// Out of range results are reported later, once results are defined.
-	for (SKDUint32 i = 0; i < results; i++) {
-		if (!verifier->results[i]) {
-			return true;
-		}
-	}
 	const SKDType* const named = skd_ir_names_type(opcode)
 		? skd_slice_load(verifier->module->named, skd_ir_index(inst, 0))
 		: SKD_NULLPTR;
@@ -452,7 +446,7 @@ static SKDBool skd_ir_verify_has_generic_type(const SKDIRVerifier* verifier, con
 {
 	const SKDType* const returns = skd_type_result(verifier->function->symbol.type);
 	for (SKDLength n = skd_vec_length(verifier->results), i = 0; i < n; i++) {
-		if (verifier->results[i] && skd_type_is_generic(verifier->results[i])) {
+		if (skd_type_is_generic(verifier->results[i])) {
 			return true;
 		}
 	}

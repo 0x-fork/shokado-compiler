@@ -738,7 +738,7 @@ SKD_INLINE SKDBool skd_ir_block_yields(const SKDIRFunction* fn, const SKDIRBlock
 
 SKD_INLINE const SKDType* skd_ir_value_type(const SKDIRFunction* fn, SKDIRValue value) {
 	return value == SKD_IR_VALUE_NONE || value >= skd_slice_length(fn->values)
-		? SKD_NULLPTR
+		? &SKD_TYPE_POISON
 		: skd_slice_addr(fn->values, value)->type;
 }
 
