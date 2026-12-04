@@ -6,6 +6,8 @@
 
 SKD_EXTERN_C_BEGIN
 
+// VM images are loaded and run without checks. They must come from Shokado in the same process, not
+// from outside input.
 typedef struct SKDVMLoader SKDVMLoader;
 
 struct SKDVMLoader {
@@ -25,14 +27,14 @@ SKD_INLINE SKDUint64 skd_vm_loader_origin(const SKDVMLoader* loader) {
 	return loader->image_end;
 }
 
-SKD_API void skd_vm_loader_init(SKDVMLoader* loader, SKDLength memory, SKDBool checked,
-                                SKDIRLocate locate, const void* udata, SKDContext* ctx);
-SKD_API void skd_vm_loader_fini(SKDVMLoader* loader);
-SKD_API SKDStatus skd_vm_loader_load(SKDVMLoader* loader, SKDString image, SKDWords* entries,
-                                     SKDLocation from);
-SKD_API SKDStatus skd_vm_loader_call(SKDVMLoader* loader, SKDUint32 entry, const SKDType* type,
-                                     const SKDConst* args, SKDConst* result, SKDUint64 steps,
-                                     SKDLocation from);
+void skd_vm_loader_init(SKDVMLoader* loader, SKDLength memory, SKDBool checked, SKDIRLocate locate,
+                        const void* udata, SKDContext* ctx);
+void skd_vm_loader_fini(SKDVMLoader* loader);
+SKDStatus skd_vm_loader_load(SKDVMLoader* loader, SKDString image, SKDWords* entries,
+                             SKDLocation from);
+SKDStatus skd_vm_loader_call(SKDVMLoader* loader, SKDUint32 entry, const SKDType* type,
+                             const SKDConst* args, SKDConst* result, SKDUint64 steps,
+                             SKDLocation from);
 
 SKD_EXTERN_C_END
 

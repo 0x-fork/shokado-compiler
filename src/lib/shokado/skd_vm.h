@@ -81,8 +81,8 @@ typedef SKDVMFaults (*SKDVMKernel)(SKDUint32 fast, void* out, const void* a, con
 extern const SKDVMKernel SKD_VM_KERNELS[SKD_VM_OP_COUNT];
 extern const SKDVMProduct SKD_VM_PRODUCTS[2];
 
-SKD_API void skd_vm_init(SKDVM* vm, SKDBytes memory, SKDBitset initialized, SKDUint64 steps);
-SKD_API SKDStatus skd_vm_run(SKDVM* vm, SKDUint64 entry);
+void skd_vm_init(SKDVM* vm, SKDBytes memory, SKDBitset initialized, SKDUint64 steps);
+SKDStatus skd_vm_run(SKDVM* vm, SKDUint64 entry);
 SKDString skd_vm_fault_text(SKDVMFaults faults);
 SKDUint32 skd_vm_kernel(SKDIROpcode opcode);
 
