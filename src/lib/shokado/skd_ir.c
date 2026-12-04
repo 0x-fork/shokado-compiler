@@ -187,18 +187,24 @@ typedef struct SKDIRFixedRow SKDIRFixedRow;
 struct SKDIRFixedRow {
 	SKDUint8 words[SKD_IR_FIXED_LIMIT];
 	SKDUint8 blocks;
+	SKDUint8 image; // operand of the image operand mask, or SKD_IR_FIXED_LIMIT for none
 };
 
 #define SKD_IR_IS_BLOCK(word) (SKD_IR_WORD_##word == SKD_IR_WORD_BLOCK)
+#define SKD_IR_IS_IMAGE(word) (SKD_IR_WORD_##word == SKD_IR_WORD_IMAGE)
 
 static const SKDIRFixedRow SKD_IR_FIXED_ROWS[] = {
 #define SKD(name, a, b, c, d, e) \
 	{ { SKD_IR_WORD_##a, SKD_IR_WORD_##b, SKD_IR_WORD_##c, SKD_IR_WORD_##d, SKD_IR_WORD_##e }, \
 	  SKD_IR_IS_BLOCK(a) + SKD_IR_IS_BLOCK(b) + SKD_IR_IS_BLOCK(c) + SKD_IR_IS_BLOCK(d) \
-	    + SKD_IR_IS_BLOCK(e) },
+	    + SKD_IR_IS_BLOCK(e), \
+	  SKD_IR_IS_IMAGE(b) + 2 * SKD_IR_IS_IMAGE(c) + 3 * SKD_IR_IS_IMAGE(d) + 4 * SKD_IR_IS_IMAGE(e) \
+	    + SKD_IR_FIXED_LIMIT * !(SKD_IR_IS_IMAGE(a) || SKD_IR_IS_IMAGE(b) || SKD_IR_IS_IMAGE(c) \
+	                            || SKD_IR_IS_IMAGE(d) || SKD_IR_IS_IMAGE(e)) },
 #include "tab/ir_fixed.inl"
 };
 
+#undef SKD_IR_IS_IMAGE
 #undef SKD_IR_IS_BLOCK
 
 
@@ -350,11 +356,7 @@ SKDUint64 skd_ir_identity(SKDUint32 opcode, SKDScalarType scalar) {
 }
 
 SKDLength skd_ir_image_mask(SKDUint32 opcode) {
-	SKDLength operand = 0;
-	while (operand < SKD_IR_FIXED_LIMIT && skd_ir_word(opcode, operand) != SKD_IR_WORD_IMAGE) {
-		operand++;
-	}
-	return operand;
+	return SKD_IR_FIXED_ROWS[skd_ir_fixed(opcode)].image;
 }
 
 #define ALL 0xffffffffu
@@ -371,20 +373,31 @@ const SKDIRImageOperandRow SKD_IR_IMAGE_OPERANDS[] = {
 #undef D
 #undef ALL
 
-static SKDLength skd_ir_image_position(SKDUint32 opcode, SKDUint32 bits, SKDUint32 until) {
-	SKDLength operand = skd_ir_image_mask(opcode) + 1;
-	for (SKDLength i = 0; i < SKD_IR_IMAGE_OPERAND_COUNT; i++) {
-		const SKDIRImageOperandRow* const row = &SKD_IR_IMAGE_OPERANDS[i];
-		operand += row->bit < until && (bits & row->bit) != 0 ? row->operands : 0;
-	}
-	return operand;
+// Bits of the image operands with more than i words, for each i.
+static const SKDUint32 SKD_IR_IMAGE_WIDER[] = {
+	0
+#define SKD(name, bit, operands, ...) | ((operands) > 0 ? (SKDUint32)(bit) : 0u)
+#include "tab/ir_image_operand.inl"
+	, 0
+#define SKD(name, bit, operands, ...) | ((operands) > 1 ? (SKDUint32)(bit) : 0u)
+#include "tab/ir_image_operand.inl"
+};
+
+#define SKD(name, bit, operands, ...) SKD_STATIC_ASSERT((operands) <= 2, SKD_IR_IMAGE_##name);
+#include "tab/ir_image_operand.inl"
+
+// Find the operand after the image operand mask and the image operands in 'bits'.
+static SKDLength skd_ir_image_position(SKDUint32 opcode, SKDUint32 bits) {
+	return skd_ir_image_mask(opcode) + 1 + skd_popcount(bits & SKD_IR_IMAGE_WIDER[0])
+	     + skd_popcount(bits & SKD_IR_IMAGE_WIDER[1]);
 }
 
 SKDLength skd_ir_image_operand(const SKDIRInst* inst, SKDIRImageOperand bit) {
 	const SKDUint32 opcode = skd_ir_opcode(inst);
 	const SKDUint32 bits = skd_ir_index(inst, skd_ir_image_mask(opcode));
 	const SKDLength count = skd_slice_length(skd_ir_operands(inst));
-	return (bits & (SKDUint32)bit) != 0 ? skd_ir_image_position(opcode, bits, (SKDUint32)bit) : count;
+	const SKDUint32 below = bits & ((SKDUint32)bit - 1);
+	return (bits & (SKDUint32)bit) != 0 ? skd_ir_image_position(opcode, below) : count;
 }
 
 
@@ -1509,7 +1522,7 @@ static SKDBool skd_ir_check_sample(const SKDIRTypingView* view) {
 	if (!texel || (sparse && (!sparse_allowed || !skd_ir_has_bits(s, SKD_KINDS_BOOL, 1, 32)))
 	 || (bits & ~(SKDUint32)SKD_IR_OPCODES[opcode].image) != 0
 	 || (shifts & (shifts - 1)) != 0
-	 || skd_ir_image_position(opcode, bits, 0xffffffffu) != view->types->count
+	 || skd_ir_image_position(opcode, bits) != view->types->count
 	 || (explicit_lod && (lod == 0 || (lod & (lod - 1)) != 0))
 	 || (explicit_lod && (bits & SKD_IR_IMAGE_CLAMP) != 0 && lod != SKD_IR_IMAGE_GRAD))
 	{

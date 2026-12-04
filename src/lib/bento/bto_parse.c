@@ -3,6 +3,7 @@
 #include "skd_context.h"
 #include "skd_fmt.h"
 #include "skd_ir.h"
+#include "skd_math.h"
 #include "skd_system.h"
 #include "skd_stream.h"
 
@@ -31,10 +32,88 @@ SKDBool bto_parse_is(BTOTokenKind kind, BTOTokenFlag flag) {
 	return (bto_token_row(kind)->flags & flag) != 0;
 }
 
-const BTOASTNode* bto_ast_attribute(const BTOASTNode* node, SKDString name) {
-	const BTOASTNodes attrs = bto_ast_attrs(node);
-	for skd_slice_each(BTOASTNode* const, elem, attrs) {
-		if (skd_string_equal(bto_ast_text(*elem), name)) {
+static const SKDString BTO_AST_ATTR_NAMES[] = {
+#define BTO(name, text, ...) SKD_STRING_INIT(text),
+#include "tab/attribute.inl"
+};
+
+SKD_STATIC_ASSERT(BTO_ATTR_BUILTINS + SKD_IR_BUILTIN_COUNT <= BTO_ATTR_UNKNOWN, BTOAttr);
+
+static BTOAttr bto_ast_attr_id(SKDString name) {
+	SKDIRBind kind = SKD_IR_BIND_NONE;
+	SKDIRBuiltin builtin = SKD_IR_BUILTIN_POSITION;
+	for (SKDLength i = 0; i < BTO_ATTR_BUILTINS; i++) {
+		if (skd_string_equal(BTO_AST_ATTR_NAMES[i], name)) {
+			return (BTOAttr)i;
+		}
+	}
+	return skd_ir_bind_find(name, &kind, &builtin)
+		? (BTOAttr)(BTO_ATTR_BUILTINS + builtin)
+		: BTO_ATTR_UNKNOWN;
+}
+
+static SKDUint8 bto_ast_stage_of(const BTOASTNode* fn) {
+	const BTOASTNode* const attr = bto_ast_attr(fn, BTO_ATTR_STAGE);
+	const BTOASTNode* const name = attr && attr->count == 1 ? bto_ast_child(attr, 0) : SKD_NULLPTR;
+	SKDIRStage stage = SKD_IR_STAGE_NONE;
+	if (!attr) {
+		return SKD_IR_STAGE_NONE;
+	} else if (!name || name->kind != BTO_AST_SELECTOR) {
+		return SKD_IR_STAGE_COUNT;
+	}
+	return skd_ir_stage_find(bto_ast_ref(name)->name, &stage) ? stage : SKD_IR_STAGE_COUNT;
+}
+
+SKDUint64 bto_ast_literal_value(const BTOASTNode* node, const SKDType* type, SKDBool negate) {
+	const BTOASTLiteral* const literal = bto_ast_literal(node);
+	const SKDScalarType scalar = skd_type_scalar_of(type);
+	const SKDUint64 sign = (SKDUint64)negate << SKD_F32_SIGN;
+	const SKDUint64 integer = node->op == BTO_TOKEN_LIT_FLOAT ? literal->truncated : literal->integer;
+	if (node->op != BTO_TOKEN_LIT_FLOAT && node->op != BTO_TOKEN_LIT_INT) {
+		return node->op == BTO_TOKEN_TRUE;
+	} else if (type->kind == SKD_TYPE_KIND_PARAM && skd_const_floating(type)) {
+		return skd_const_pack(literal->single ^ sign, literal->half ^ sign);
+	} else if (type->kind == SKD_TYPE_KIND_PARAM) {
+		return negate ? 0 - literal->integer : literal->integer;
+	} else if (scalar.kind == SKD_SCALAR_KIND_FLOAT) {
+		return (scalar.bits == 16 ? literal->half : literal->single) ^ sign;
+	}
+	return skd_const_normalize(type, negate ? 0 - integer : integer);
+}
+
+void bto_ast_mark_attrs(BTOASTNode* node) {
+	const SKDBool decl = BTO_AST_KINDS[node->kind].cls == BTO_AST_CLASS_DECL;
+	SKDUint64 attributes = 0;
+	for skd_slice_each(BTOASTNode* const, elem, bto_ast_attrs(node)) {
+		SKDIRBind kind = SKD_IR_BIND_NONE;
+		SKDIRBuiltin builtin = SKD_IR_BUILTIN_POSITION;
+		if ((*elem)->kind != BTO_AST_ATTR) {
+			continue;
+		}
+		const BTOAttr id = bto_ast_attr_id(bto_ast_text(*elem));
+		bto_ast_ref(*elem)->index = id;
+		attributes |= (SKDUint64)1 << id;
+		if (!decl || !skd_ir_bind_find(bto_ast_text(*elem), &kind, &builtin)) {
+			continue;
+		} else if (bto_ast_decl(node)->bindings == 0) {
+			bto_ast_decl(node)->bind = (SKDUint8)kind;
+			bto_ast_decl(node)->binding = (SKDUint8)id;
+		}
+		bto_ast_decl(node)->bindings += bto_ast_decl(node)->bindings != 0xff;
+	}
+	if (decl) {
+		bto_ast_decl(node)->attributes = attributes;
+		bto_ast_decl(node)->stage = bto_ast_stage_of(node);
+	}
+}
+
+const BTOASTNode* bto_ast_attr(const BTOASTNode* node, BTOAttr id) {
+	const SKDBool decl = BTO_AST_KINDS[node->kind].cls == BTO_AST_CLASS_DECL;
+	if (decl && (bto_ast_decl(node)->attributes >> id & 1u) == 0) {
+		return SKD_NULLPTR;
+	}
+	for skd_slice_each(BTOASTNode* const, elem, bto_ast_attrs(node)) {
+		if ((*elem)->kind == BTO_AST_ATTR && bto_ast_ref(*elem)->index == (SKDUint32)id) {
 			return *elem;
 		}
 	}
@@ -109,20 +188,8 @@ SKDBool bto_ast_find_arg_value(const BTOASTNode* list, SKDLength first, SKDLengt
 	return values;
 }
 
-SKDUint8 bto_ast_stage(const BTOASTNode* fn) {
-	const BTOASTNode* const attr = bto_ast_attribute(fn, SKD_STRING("stage"));
-	const BTOASTNode* const name = attr && attr->count == 1 ? bto_ast_child(attr, 0) : SKD_NULLPTR;
-	SKDIRStage stage = SKD_IR_STAGE_NONE;
-	if (!attr) {
-		return SKD_IR_STAGE_NONE;
-	} else if (!name || name->kind != BTO_AST_SELECTOR) {
-		return SKD_IR_STAGE_COUNT;
-	}
-	return skd_ir_stage_find(bto_ast_ref(name)->name, &stage) ? stage : SKD_IR_STAGE_COUNT;
-}
-
 SKDUint8 bto_ast_math(const BTOASTNode* node, SKDUint8 otherwise) {
-	const BTOASTNode* const attr = bto_ast_attribute(node, SKD_STRING("math"));
+	const BTOASTNode* const attr = bto_ast_attr(node, BTO_ATTR_MATH);
 	SKDUint8 fast = 0;
 	if (!attr) {
 		return otherwise;
@@ -134,41 +201,53 @@ SKDUint8 bto_ast_math(const BTOASTNode* node, SKDUint8 otherwise) {
 	return fast;
 }
 
-static BTOASTNode* bto_ast_last_child(const BTOASTNode* fn, SKDLength n, BTOASTKind kind) {
-	BTOASTNode* const last = n != 0 ? bto_ast_child(fn, n - 1) : SKD_NULLPTR;
-	return last && last->kind == kind ? last : SKD_NULLPTR;
+// Trailing children of a function, function type, struct, or field, from the last, each present
+// at most once.
+static const BTOASTKind BTO_AST_TRAILERS[] = {
+	BTO_AST_BLOCK, BTO_AST_REQUIRES, BTO_AST_WITH, BTO_AST_GENERICS, BTO_AST_PARAMS
+};
+
+// Find the trailing children of 'node' in one pass from its last child, a bit per trailer.
+static SKDUint32 bto_ast_trailers(const BTOASTNode* node) {
+	SKDUint32 trailers = 0;
+	SKDLength at = node->count;
+	for (SKDLength i = 0; i < SKD_COUNTOF(BTO_AST_TRAILERS) && at != 0; i++) {
+		if (bto_ast_child(node, at - 1)->kind == BTO_AST_TRAILERS[i]) {
+			trailers |= 1u << i;
+			at--;
+		}
+	}
+	return trailers;
+}
+
+static BTOASTNode* bto_ast_trailer(const BTOASTNode* node, SKDUint32 i) {
+	const SKDUint32 trailers = bto_ast_trailers(node);
+	const SKDLength after = skd_popcount(trailers & ((1u << i) - 1));
+	return (trailers >> i & 1u) != 0 ? bto_ast_child(node, node->count - 1 - after) : SKD_NULLPTR;
 }
 
 BTOASTNode* bto_ast_body(const BTOASTNode* fn) {
-	return bto_ast_last_child(fn, fn->count, BTO_AST_BLOCK);
+	return bto_ast_trailer(fn, 0);
 }
 
 BTOASTNode* bto_ast_requires(const BTOASTNode* fn) {
-	const SKDLength n = fn->count - (bto_ast_body(fn) ? 1 : 0);
-	return bto_ast_last_child(fn, n, BTO_AST_REQUIRES);
+	return bto_ast_trailer(fn, 1);
 }
 
 BTOASTNode* bto_ast_with(const BTOASTNode* fn) {
-	const SKDLength n = fn->count - (bto_ast_body(fn) ? 1 : 0) - (bto_ast_requires(fn) ? 1 : 0);
-	return bto_ast_last_child(fn, n, BTO_AST_WITH);
+	return bto_ast_trailer(fn, 2);
 }
 
 BTOASTNode* bto_ast_generics(const BTOASTNode* fn) {
-	const SKDLength n = fn->count - (bto_ast_body(fn) ? 1 : 0) - (bto_ast_requires(fn) ? 1 : 0)
-	                  - (bto_ast_with(fn) ? 1 : 0);
-	return bto_ast_last_child(fn, n, BTO_AST_GENERICS);
-}
-
-SKDLength bto_ast_param_count(const BTOASTNode* fn) {
-	const SKDLength n = fn->count - (bto_ast_body(fn) ? 1 : 0) - (bto_ast_requires(fn) ? 1 : 0)
-	                  - (bto_ast_with(fn) ? 1 : 0) - (bto_ast_generics(fn) ? 1 : 0);
-	return n - (bto_ast_last_child(fn, n, BTO_AST_PARAMS) ? 1 : 0);
+	return bto_ast_trailer(fn, 3);
 }
 
 BTOASTNode* bto_ast_params(const BTOASTNode* structure) {
-	const SKDLength n = bto_ast_param_count(structure);
-	BTOASTNode* const next = n < structure->count ? bto_ast_child(structure, n) : SKD_NULLPTR;
-	return next && next->kind == BTO_AST_PARAMS ? next : SKD_NULLPTR;
+	return bto_ast_trailer(structure, 4);
+}
+
+SKDLength bto_ast_param_count(const BTOASTNode* fn) {
+	return fn->count - skd_popcount(bto_ast_trailers(fn));
 }
 
 SKDBool bto_ast_is_type(const BTOASTNode* node) {
@@ -190,12 +269,11 @@ const BTOASTNode* bto_ast_struct_of(const BTOASTNode* type) {
 	return SKD_NULLPTR;
 }
 
-SKDBool bto_ast_declared(const BTOASTNode* node, SKDString space) {
+SKDBool bto_ast_declared(const BTOASTNode* node, SKDSpace space) {
 	const BTOASTNode* const type = node && node->kind == BTO_AST_DECL
 		? bto_ast_expr(node)->type
 		: SKD_NULLPTR;
-	return type && type->kind == BTO_AST_TYPE_SPACE
-	    && skd_string_equal(bto_ast_ref(type)->name, space);
+	return type && type->kind == BTO_AST_TYPE_SPACE && bto_ast_ref(type)->index == space + 1u;
 }
 
 SKDUint8 bto_ast_scope(const BTOASTNode* node) {
@@ -740,10 +818,30 @@ static void bto_parse_type_rule(BTOParser* parser, BTOASTNode** type) {
 
 BTO_PARSE_GUARDED(type, bto_parse_type_rule(parser, node))
 
+static void bto_parse_number(BTOASTLiteral* literal) {
+	const SKDString text = literal->text;
+	SKDUint64 bits = 0;
+	if (skd_const_parse_integer(text, SKD_CONST_RADIX_ANY, &literal->integer)) {
+		literal->parsed |= BTO_LITERAL_INTEGER;
+	}
+	if (skd_const_truncate(text, false, &literal->truncated)) {
+		literal->parsed |= BTO_LITERAL_TRUNCATED;
+	}
+	skd_const_parse(text, SKD_CONST_RADIX_ANY, &SKD_TYPE_F32, &bits);
+	literal->single = (SKDUint32)bits;
+	skd_const_parse(text, SKD_CONST_RADIX_ANY, &SKD_TYPE_F16, &bits);
+	literal->half = (SKDUint32)bits;
+}
+
 static void bto_parse_atom(BTOParser* parser, BTOASTKind kind, BTOASTNode** atom) {
 	*atom = bto_parse_make_node(parser, kind);
 	(*atom)->op = parser->token.kind;
 	bto_ast_literal(*atom)->text = parser->token.text;
+	if (kind == BTO_AST_LITERAL
+	 && (parser->token.kind == BTO_TOKEN_LIT_INT || parser->token.kind == BTO_TOKEN_LIT_FLOAT))
+	{
+		bto_parse_number(bto_ast_literal(*atom));
+	}
 	bto_parse_advance(parser);
 }
 
@@ -1177,6 +1275,7 @@ static BTOASTNode* bto_parse_attrs(BTOParser* parser) {
 static void bto_parse_attach_attrs(BTOASTNode* node, BTOASTNode* attrs, SKDString doc) {
 	if (BTO_AST_KINDS[node->kind].cls != BTO_AST_CLASS_DECL) {
 		bto_ast_stmt(node)->attrs = attrs;
+		bto_ast_mark_attrs(node);
 		return;
 	}
 	BTOASTDecl* const decl = bto_ast_decl(node);
@@ -1187,6 +1286,7 @@ static void bto_parse_attach_attrs(BTOASTNode* node, BTOASTNode* attrs, SKDStrin
 		bto_parse_append(attrs, bto_ast_child(decl->attrs, 0));
 	}
 	decl->attrs = attrs;
+	bto_ast_mark_attrs(node);
 }
 
 static void bto_parse_space_type(BTOParser* parser, SKDBool has_space, BTOASTNode** type) {
@@ -1198,8 +1298,10 @@ static void bto_parse_space_type(BTOParser* parser, SKDBool has_space, BTOASTNod
 	const BTOToken space = parser->token;
 	bto_parse_advance(parser);
 	bto_parse_type(parser, &target);
+	SKDSpace found = SKD_SPACE_THREAD;
 	*type = bto_parse_wrap(parser, BTO_AST_TYPE_SPACE, space.location, target);
 	bto_ast_ref(*type)->name = space.text;
+	bto_ast_ref(*type)->index = skd_type_space_find(space.text, &found) ? (SKDUint32)found + 1 : 0;
 	bto_parse_end(parser, *type);
 }
 
@@ -1485,6 +1587,7 @@ static void bto_parse_compile_time(BTOParser* parser, SKDBool inside, BTOASTNode
 		bto_ast_ref(constant)->name = SKD_STRING("const");
 		bto_parse_function(parser, stmt);
 		bto_ast_decl(*stmt)->attrs = bto_parse_wrap(parser, BTO_AST_ATTRS, loc, constant);
+		bto_ast_mark_attrs(*stmt);
 	} else if (kind != BTO_TOKEN_IF && kind != BTO_TOKEN_FOR) {
 		bto_parse_const_rest(parser, loc, stmt);
 	} else if (!inside) {

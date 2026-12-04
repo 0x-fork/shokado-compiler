@@ -338,8 +338,7 @@ static SKDIROperand bto_build_enumerator(BTOBuild* build, const BTOASTNode* node
 }
 
 static SKDIROperand bto_build_literal(BTOBuild* build, const BTOASTNode* node, SKDBool negate) {
-	const SKDString text = bto_ast_literal(node)->text;
-	const SKDUint64 value = bto_lex_literal(bto_ast_op(node), text, node->resolved, negate);
+	const SKDUint64 value = bto_ast_literal_value(node, node->resolved, negate);
 	return skd_ir_build_literal(&build->builder, node->resolved, value);
 }
 
@@ -1588,7 +1587,7 @@ static void bto_build_destructure(BTOBuild* build, const BTOASTNode* binding, SK
 
 static void bto_build_let(BTOBuild* build, BTOASTNode* node) {
 	BTOASTNode* const binding = bto_ast_child(node, 0);
-	if (node->count == 1 && bto_ast_declared(binding, SKD_STRING("workgroup"))) {
+	if (node->count == 1 && bto_ast_declared(binding, SKD_SPACE_WORKGROUP)) {
 		const SKDIROperand pointer = bto_build_address(build, binding, SKD_SPACE_WORKGROUP);
 		bto_build_declare(build, binding, pointer, BTO_BUILD_LOCAL_MEMORY);
 		return;
@@ -2027,23 +2026,20 @@ static void bto_build_statement(BTOBuild* build, BTOASTNode* node) {
 }
 
 static SKDIRBinding bto_build_binding(const BTOASTNode* node) {
-	const BTOASTNode* const interpolate = bto_ast_attribute(node, SKD_STRING("interpolate"));
+	const BTOASTNode* const interpolate = bto_ast_attr(node, BTO_ATTR_INTERPOLATE);
 	const SKDType* const type = node->resolved;
+	const BTOASTDecl* const decl = bto_ast_decl(node);
 	SKDIRBinding binding;
 	skd_memory_fill(&binding, 0, sizeof binding);
-	for skd_slice_each(BTOASTNode* const, elem, bto_ast_attrs(node)) {
-		const BTOASTNode* const attr = *elem;
-		SKDIRBind kind = SKD_IR_BIND_NONE;
-		SKDIRBuiltin builtin = SKD_IR_BUILTIN_POSITION;
-		if (skd_ir_bind_find(bto_ast_ref(attr)->name, &kind, &builtin)) {
-			binding.kind = (SKDUint8)kind;
-			binding.number = kind == SKD_IR_BIND_BUILTIN
-				? (SKDUint32)builtin
-				: bto_build_attribute_number(attr, 0);
-			binding.index = (SKDUint8)bto_build_attribute_number(attr, 1);
-		}
+	if (decl->bindings != 0) {
+		const BTOASTNode* const attr = bto_ast_attr(node, (BTOAttr)decl->binding);
+		binding.kind = decl->bind;
+		binding.number = decl->bind == SKD_IR_BIND_BUILTIN
+			? (SKDUint32)(decl->binding - BTO_ATTR_BUILTINS)
+			: bto_build_attribute_number(attr, 0);
+		binding.index = (SKDUint8)bto_build_attribute_number(attr, 1);
 	}
-	if (binding.kind == SKD_IR_BIND_CONSTANT && bto_ast_attribute(node, SKD_STRING("heap"))) {
+	if (binding.kind == SKD_IR_BIND_CONSTANT && bto_ast_attr(node, BTO_ATTR_HEAP)) {
 		binding.kind = SKD_IR_BIND_HEAP;
 	}
 	// Non-float inputs and outputs are flat unless an interpolate attribute is given.
@@ -2135,7 +2131,7 @@ static void bto_build_function(BTOBuild* build, const BTOASTNode* fn) {
 	const BTOASTNode* const body = bto_ast_body(fn);
 	const SKDUint8 stage = bto_ast_stage(fn);
 	const SKDBool entry = stage != SKD_IR_STAGE_NONE;
-	const SKDBool exported = entry || bto_ast_attribute(fn, SKD_STRING("export"));
+	const SKDBool exported = entry || bto_ast_attr(fn, BTO_ATTR_EXPORT);
 	const SKDIRLinkage linkage = exported ? SKD_IR_LINKAGE_EXPORT : SKD_IR_LINKAGE_INTERNAL;
 	SKDIRBuilder* const builder = &build->builder;
 	SKDIRBindings inputs = { SKD_NULLPTR, 0 };
@@ -2149,7 +2145,7 @@ static void bto_build_function(BTOBuild* build, const BTOASTNode* fn) {
 		signature = bto_build_template_type(build, fn);
 	}
 	SKDIRFunction* const result = skd_ir_function_begin(builder, name, signature, linkage, generic);
-	const BTOASTNode* const inlining = bto_ast_attribute(fn, SKD_STRING("inline"));
+	const BTOASTNode* const inlining = bto_ast_attr(fn, BTO_ATTR_INLINE);
 	result->scope = BTO_AST_SCOPE(fn);
 	result->stages = BTO_AST_STAGES(fn);
 	result->symbol.file = bto_build_file(fn);
@@ -2163,11 +2159,11 @@ static void bto_build_function(BTOBuild* build, const BTOASTNode* fn) {
 	bto_build_find_indexed(build, body);
 	build->unreachable = false;
 	if (entry) {
-		const BTOASTNode* const size = bto_ast_attribute(fn, SKD_STRING("workgroup_size"));
+		const BTOASTNode* const size = bto_ast_attr(fn, BTO_ATTR_WORKGROUP_SIZE);
 		result->stage = stage;
-		const BTOASTNode* const early = bto_ast_attribute(fn, SKD_STRING("early_depth_test"));
+		const BTOASTNode* const early = bto_ast_attr(fn, BTO_ATTR_EARLY_DEPTH_TEST);
 		result->modes = early ? SKD_IR_MODE_EARLY_DEPTH : 0;
-		const BTOASTNode* const limit = bto_ast_attribute(fn, SKD_STRING("workgroup_limit"));
+		const BTOASTNode* const limit = bto_ast_attr(fn, BTO_ATTR_WORKGROUP_LIMIT);
 		for (SKDLength n = SKD_COUNTOF(result->workgroup), i = 0; i < n; i++) {
 			result->workgroup[i] = size && i < bto_ast_count_items(size, 0)
 				? bto_build_attribute_number(size, i)
@@ -2180,7 +2176,7 @@ static void bto_build_function(BTOBuild* build, const BTOASTNode* fn) {
 		skd_slice_new(build->ctx, &result->outputs, builder->allocator, SKD_NULLPTR, count);
 		for (SKDLength i = 0; i < count; i++) {
 			const BTOASTNode* const output = skd_slice_load(outputs, i);
-			const BTOASTNode* const depth = bto_ast_attribute(output, SKD_STRING("depth"));
+			const BTOASTNode* const depth = bto_ast_attr(output, BTO_ATTR_BUILTIN(DEPTH));
 			skd_slice_store(result->outputs, i, bto_build_binding(output));
 			if (depth && bto_ast_count_items(depth, 0) == 1) {
 				result->modes |= skd_ir_depth_mode((SKDIRDepth)bto_build_attribute_number(depth, 0));
@@ -2223,9 +2219,9 @@ static void bto_build_function(BTOBuild* build, const BTOASTNode* fn) {
 }
 
 static void bto_build_import(BTOBuild* build, const BTOASTNode* node) {
-	const SKDBool exported = bto_ast_attribute(node, SKD_STRING("export"));
-	const SKDBool primitive = bto_ast_attribute(node, SKD_STRING("opcode"));
-	const SKDBool intrinsic = bto_ast_attribute(node, SKD_STRING("intrinsic"));
+	const SKDBool exported = bto_ast_attr(node, BTO_ATTR_EXPORT);
+	const SKDBool primitive = bto_ast_attr(node, BTO_ATTR_OPCODE);
+	const SKDBool intrinsic = bto_ast_attr(node, BTO_ATTR_INTRINSIC);
 	const SKDBool generic = !primitive && bto_ast_templated(node);
 	const SKDString name = bto_ast_ref(node)->name;
 	const BTOBuildNodes* const nodes = generic ? &build->templates : &build->functions;
@@ -2253,7 +2249,7 @@ static void bto_build_import(BTOBuild* build, const BTOASTNode* node) {
 }
 
 static void bto_build_export(BTOBuild* build, const BTOASTNode* node) {
-	if (!bto_ast_attribute(node, SKD_STRING("export"))) {
+	if (!bto_ast_attr(node, BTO_ATTR_EXPORT)) {
 		return;
 	} else if (node->kind == BTO_AST_CONST || bto_ast_is_feature(node)) {
 		const SKDUint32 global = bto_build_global(build, node);

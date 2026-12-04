@@ -8,6 +8,7 @@
 #include "bto_config.h"
 #include "bto_lex.h"
 #include "skd_const.h"
+#include "skd_ir.h"
 
 SKD_EXTERN_C_BEGIN
 
@@ -32,6 +33,18 @@ enum BTOASTKind {
 #include "tab/ast.inl"
 };
 typedef enum BTOASTKind BTOASTKind;
+
+// Attributes by ID: the rows of tab/attribute.inl, then the builtins of SKDIRBuiltin from
+// BTO_ATTR_BUILTINS. Names that are neither are BTO_ATTR_UNKNOWN.
+enum BTOAttr {
+#define BTO(name, ...) BTO_ATTR_##name,
+#include "tab/attribute.inl"
+	BTO_ATTR_BUILTINS,
+	BTO_ATTR_UNKNOWN = 63
+};
+typedef enum BTOAttr BTOAttr;
+
+#define BTO_ATTR_BUILTIN(name) ((BTOAttr)(BTO_ATTR_BUILTINS + SKD_IR_BUILTIN_##name))
 
 enum BTOBracket {
 	BTO_BRACKET_ARRAY,
@@ -65,9 +78,20 @@ struct BTOASTNode {
 	SKDConst*      constant;
 };
 
+// Number literals are parsed once into each form they are read in.
 struct BTOASTLiteral {
 	BTOASTNode node;
 	SKDString  text;
+	SKDUint64  integer;   // value of an integer literal
+	SKDUint64  truncated; // magnitude of a float literal truncated toward zero
+	SKDUint32  single;    // f32 bits of a number literal
+	SKDUint32  half;      // f32 bits of a number literal rounded to f16
+	SKDUint8   parsed;    // BTOLiteralForm bits of the forms that fit 64 bits
+};
+
+enum BTOLiteralForm {
+	BTO_LITERAL_INTEGER   = 1,
+	BTO_LITERAL_TRUNCATED = 2
 };
 
 struct BTOASTStmt {
@@ -85,7 +109,7 @@ struct BTOASTExpr {
 struct BTOASTRef {
 	BTOASTExpr  expr;
 	SKDString   name;
-	SKDUint32   index; // position of a field or enumerator, or scope with stages above it for a function, set by sema
+	SKDUint32   index; // position of a field or enumerator, or scope with stages above it for a function, set by sema, the BTOAttr of an attribute, or the SKDSpace of a space plus 1
 	SKDLocation at;
 };
 
@@ -93,6 +117,11 @@ struct BTOASTDecl {
 	BTOASTRef   ref;
 	BTOASTNode* attrs;
 	SKDString   doc;
+	SKDUint64   attributes; // bit per BTOAttr of the attributes, set by bto_ast_mark_attrs
+	SKDUint8    stage;      // SKDIRStage of an entry point, SKD_IR_STAGE_COUNT for a bad stage
+	SKDUint8    bind;       // SKDIRBind of a field's first binding attribute
+	SKDUint8    binding;    // BTOAttr of a field's first binding attribute
+	SKDUint8    bindings;   // binding attributes of a field, saturated
 };
 
 struct BTOASTPart {
@@ -313,6 +342,18 @@ SKD_INLINE BTOASTNodes bto_ast_attrs(const BTOASTNode* node) {
 	return attrs ? bto_ast_children(attrs) : none;
 }
 
+SKD_INLINE SKDIRBind bto_ast_bind(const BTOASTNode* field) {
+	return BTO_AST_KINDS[field->kind].cls == BTO_AST_CLASS_DECL
+		? (SKDIRBind)bto_ast_decl(field)->bind
+		: SKD_IR_BIND_NONE;
+}
+
+SKD_INLINE SKDUint8 bto_ast_stage(const BTOASTNode* fn) {
+	return BTO_AST_KINDS[fn->kind].cls == BTO_AST_CLASS_DECL
+		? bto_ast_decl(fn)->stage
+		: (SKDUint8)SKD_IR_STAGE_NONE;
+}
+
 #define BTO_AST_SCOPE(fn)  ((SKDUint8)(bto_ast_ref(fn)->index & 0xffu))
 #define BTO_AST_STAGES(fn) ((SKDUint8)(bto_ast_ref(fn)->index >> 8))
 #define BTO_AST_TAG(scope, stages) ((SKDUint32)(scope) | (SKDUint32)(stages) << 8)
@@ -346,7 +387,10 @@ struct BTOParser {
 	SKDLocation                          last;
 };
 
-SKD_API const BTOASTNode* bto_ast_attribute(const BTOASTNode* node, SKDString name);
+SKD_API void bto_ast_mark_attrs(BTOASTNode* node);
+SKD_API SKDUint64 bto_ast_literal_value(const BTOASTNode* node, const SKDType* type,
+                                        SKDBool negate);
+SKD_API const BTOASTNode* bto_ast_attr(const BTOASTNode* node, BTOAttr id);
 SKD_API SKDLength bto_ast_count_items(const BTOASTNode* list, SKDLength first);
 SKD_API BTOASTPart bto_ast_part_first(const BTOASTNode* list, SKDLength first);
 SKD_API BTOASTPart bto_ast_arg_first(const BTOASTNode* call);
@@ -355,7 +399,7 @@ SKD_API BTOASTPart bto_ast_find_part(const BTOASTNode* list, SKDLength first, SK
 SKD_API BTOASTPart bto_ast_find_arg(const BTOASTNode* call, SKDLength slot);
 SKD_API SKDBool bto_ast_find_arg_value(const BTOASTNode* list, SKDLength first, SKDLength slot,
                                        const BTOASTNode** from, SKDUint64* value);
-SKD_API SKDUint8 bto_ast_stage(const BTOASTNode* fn);
+
 SKD_API SKDUint8 bto_ast_math(const BTOASTNode* node, SKDUint8 otherwise);
 SKD_API BTOASTNode* bto_ast_body(const BTOASTNode* fn);
 SKD_API BTOASTNode* bto_ast_with(const BTOASTNode* fn);
@@ -370,15 +414,15 @@ SKD_API const BTOASTNode* bto_ast_chosen(const BTOASTNode* node);
 SKD_API SKDBool bto_ast_has_const_params(const BTOASTNode* fn);
 SKD_API SKDUint8 bto_ast_scope(const BTOASTNode* node);
 SKD_API SKDBool bto_ast_endless(const BTOASTNode* loop);
-SKD_API SKDBool bto_ast_declared(const BTOASTNode* node, SKDString space);
+SKD_API SKDBool bto_ast_declared(const BTOASTNode* node, SKDSpace space);
 
 SKD_INLINE SKDBool bto_ast_primitive(const BTOASTNode* fn) {
-	return bto_ast_attribute(fn, SKD_STRING("opcode"))
-	    || bto_ast_attribute(fn, SKD_STRING("intrinsic"));
+	return bto_ast_attr(fn, BTO_ATTR_OPCODE)
+	    || bto_ast_attr(fn, BTO_ATTR_INTRINSIC);
 }
 
 SKD_INLINE SKDUint32 bto_ast_opcode(const BTOASTNode* fn) {
-	return fn->constant && bto_ast_attribute(fn, SKD_STRING("opcode"))
+	return fn->constant && bto_ast_attr(fn, BTO_ATTR_OPCODE)
 		? (SKDUint32)*skd_slice_data(fn->constant->values)
 		: 0;
 }

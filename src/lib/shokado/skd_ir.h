@@ -649,10 +649,16 @@ SKD_INLINE SKDUint32 skd_ir_index(const SKDIRInst* inst, SKDLength index) {
 	return skd_slice_load(skd_ir_operands(inst), index);
 }
 
+// Count the literal operands before 'index'.
 SKD_INLINE SKDLength skd_ir_rank(const SKDIRInst* inst, SKDLength index) {
-	SKDLength rank = 0;
-	for (SKDLength i = 0; i < index; i++) {
-		rank += skd_ir_is_literal_at(inst, i);
+	const SKDUint32* const words = &inst->word;
+	const SKDLength head = SKD_MIN(index, 4);
+	SKDLength rank = skd_popcount(words[0] >> SKD_IR_LITERAL_SHIFT & ((1u << head) - 1));
+	SKDLength rest = (words[0] & SKD_IR_MORE) != 0 && index > 4 ? index - 4 : 0;
+	for (const SKDUint32* word = words + 1; rest != 0; word++) {
+		const SKDLength n = SKD_MIN(rest, 32);
+		rank += skd_popcount(n == 32 ? *word : *word & ((1u << n) - 1));
+		rest -= n;
 	}
 	return rank;
 }
