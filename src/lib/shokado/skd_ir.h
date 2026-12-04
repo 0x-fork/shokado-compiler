@@ -928,7 +928,8 @@ SKD_API SKDBool skd_ir_immediates(const SKDIRModule* module, SKDContext* ctx,
 SKD_API SKDLength skd_ir_immediate_member(const SKDVec(SKDIRImmediate) members, SKDUint64 offset);
 SKD_API void skd_ir_reach(const SKDIRModule* module, const SKDIRFunction* fn, SKDUint8* marks,
                           SKDUint32* stack);
-SKD_API void skd_ir_handles(const SKDIRModule* module, const SKDIRFunction* fn, SKDUint8* kinds);
+SKD_API void skd_ir_handles(const SKDIRModule* module, const SKDIRFunction* fn, SKDUint8* kinds,
+                            SKDContext* ctx);
 SKD_API SKDIRValue skd_ir_handle_root(const SKDIRFunction* fn, SKDIRValue pointer);
 SKD_API const SKDIRInst* skd_ir_image_source(const SKDIRFunction* fn, SKDIRValue image);
 SKD_API void skd_ir_mark_sample(const SKDIRFunction* fn, const SKDIRInst* inst, SKDUint8* marks);
@@ -964,16 +965,18 @@ typedef struct SKDIRUse  SKDIRUse;
 typedef struct SKDIRUses SKDIRUses;
 
 struct SKDIRUse {
-	SKDIRInst* inst;
-	SKDUint32  next; // the next use of the same value plus one, or 0
+	SKDUint32 number; // of the instruction reading the value
+	SKDUint32 next;   // the next use of the same value plus one, or 0
 };
 
-// The instructions that read each value of a function.
+// The instructions that read each value of a function, numbered in the order skd_ir_visit visits
+// them.
 struct SKDIRUses {
-	SKDContext*      ctx;
-	SKDArena*        scratch;
-	SKDUint32*       heads; // first use of each value plus one, or 0
-	SKDVec(SKDIRUse) list;  // backed by a scratch arena of the context
+	SKDContext*        ctx;
+	SKDArena*          scratch;
+	SKDUint32*         heads; // first use of each value plus one, or 0
+	SKDVec(SKDIRUse)   list;  // backed by a scratch arena of the context
+	SKDVec(SKDIRInst*) insts; // by number, backed by a scratch arena of the context
 };
 
 void skd_ir_uses_init(SKDIRUses* uses, const SKDIRFunction* fn, SKDContext* ctx);
@@ -991,16 +994,46 @@ SKD_INLINE const SKDIRUse* skd_ir_uses_next(const SKDIRUses* uses, const SKDIRUs
 #define skd_ir_uses_each(id, uses, value) \
 	(const SKDIRUse* id = skd_ir_uses_first((uses), (value)); id; id = skd_ir_uses_next((uses), id))
 
+typedef struct SKDIRFlow SKDIRFlow;
+typedef void (*SKDIRFlowTransfer)(SKDIRFlow* flow, SKDUint32 number);
+
+// A forward flow over the instructions of a function. The transfer of a pending instruction joins
+// the facts of its operands into its results. When the facts of a value grow, the instructions
+// reading it are made pending again by skd_ir_flow_changed. Facts grow until nothing is pending.
+// Each instruction is visited once per change of what it reads.
+struct SKDIRFlow {
+	const SKDIRFunction* fn;
+	SKDIRUses            uses;
+	SKDVec(SKDUint32)    pending; // instructions by number, backed by a scratch arena of the context
+	SKDBitset            queued;  // the instructions in pending
+	SKDIRFlowTransfer    transfer;
+	void*                udata;
+};
+
+void skd_ir_flow_init(SKDIRFlow* flow, const SKDIRFunction* fn, SKDIRFlowTransfer transfer,
+                      void* udata, SKDContext* ctx);
+void skd_ir_flow_fini(SKDIRFlow* flow);
+void skd_ir_flow_push(SKDIRFlow* flow, SKDUint32 number);
+void skd_ir_flow_push_all(SKDIRFlow* flow);
+void skd_ir_flow_changed(SKDIRFlow* flow, SKDIRValue value);
+void skd_ir_flow_run(SKDIRFlow* flow);
+
+SKD_INLINE SKDIRInst* skd_ir_flow_inst(const SKDIRFlow* flow, SKDUint32 number) {
+	return flow->uses.insts[number];
+}
+
+SKD_INLINE SKDLength skd_ir_flow_count(const SKDIRFlow* flow) {
+	return skd_vec_length(flow->uses.insts);
+}
+
 typedef struct SKDIRSpread SKDIRSpread;
 
 // Values of a function marked as depending on others. A mark on a value is copied to the results of
 // every instruction with it as an operand, and to the variable it is stored to.
 struct SKDIRSpread {
-	const SKDIRModule*   module;
-	const SKDIRFunction* fn;
-	SKDBitset*           values;
-	SKDIRUses            uses;
-	SKDVec(SKDIRValue)   pending; // marked values with marks not copied yet, backed by a scratch arena of the context
+	const SKDIRModule* module;
+	SKDBitset*         values;
+	SKDIRFlow          flow;
 };
 
 void skd_ir_spread_init(SKDIRSpread* spread, const SKDIRModule* module, const SKDIRFunction* fn,

@@ -299,7 +299,7 @@ static void skd_lower_heaps_function(SKDIRPass* pass) {
 	heaps->places = SKD_ALLOC_ARRAY(ctx, scratch, SKDLowerPlace, n_values, true);
 	heaps->slots = SKD_ALLOC_ARRAY(ctx, scratch, SKDIROperand, n_values, true);
 	heaps->pointers = SKD_ALLOC_ARRAY(ctx, scratch, SKDLowerPointer, n_values, true);
-	skd_ir_handles(pass->module, fn, heaps->kinds);
+	skd_ir_handles(pass->module, fn, heaps->kinds, ctx);
 	skd_lower_heaps_scan(heaps);
 	if (!skd_lower_heaps_is_valid(heaps)) {
 		return;

@@ -350,8 +350,8 @@ static SKDBool skd_ir_instance_mark_loop(void* udata, SKDIRInst* inst) {
 	if (skd_ir_opcode(inst) != SKD_IR_LOOP_CONST) {
 		return true;
 	}
-	const SKDIRBlock* const body = skd_ir_block(spread->fn, inst, 0);
-	if (!skd_ir_visit(spread->fn, body, skd_ir_instance_settled, spread)) {
+	const SKDIRBlock* const body = skd_ir_block(spread->flow.fn, inst, 0);
+	if (!skd_ir_visit(spread->flow.fn, body, skd_ir_instance_settled, spread)) {
 		skd_ir_spread_mark(spread, skd_ir_result(skd_slice_data(body->insts)->inst));
 		skd_ir_spread_run(spread);
 	}

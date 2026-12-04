@@ -236,13 +236,13 @@ def scales(name, size, measure):
 
 
 # The seconds to compile the program made for a size, after 'setup' for that size.
-def compiled(name, program, *flags, setup=None):
+def compiled(name, program, *flags, setup=None, fails=False):
 	def measure(n):
 		path = write('%s.%d.bento' % (name, n), program(n))
 		if setup:
 			setup(n)
 		start = time.perf_counter()
-		bto_c(*flags, '-o', NULL, path)
+		bto_c(*flags, '-o', NULL, path, fails=fails)
 		return time.perf_counter() - start
 	return measure
 
@@ -729,6 +729,49 @@ def nonuniform_chains():
 	for target in ('spirv', 'dxil'):
 		name = 'nonuniform-' + target
 		scales(name, 500, compiled(name, rotated, '--gen=' + target, '--entry=main'))
+
+
+def input_chain(n):
+	lets = ''.join('\tlet a%d: f32 = 0.0;\n' % k for k in range(n + 1))
+	moves = ''.join('\t\ta%d = a%d;\n' % (k, k - 1) for k in range(n, 0, -1))
+	return ('struct Mesh { [[attribute(0)]] position: f32x4, [[attribute(1)]] count: u32 }\n'
+		'struct Out { [[position]] at: f32x4 }\n'
+		'[[stage(.Vertex)]]\n'
+		'fn main(m: Mesh) -> Out {\n%s\tfor let i: u32 = 0; i < m.count; i += 1 {\n%s'
+		'\t\ta0 = m.position.x;\n\t}\n'
+		'\treturn Out { f32x4 { a%d, 0.0, 0.0, 1.0 } };\n}\n' % (lets, moves, n))
+
+
+# DXIL finds the inputs each output depends on in time that grows with the entry point, even when
+# an input moves along a chain of loop PHIs.
+@test
+def dxil_input_chains():
+	scales('dxil-inputs', 2000, compiled('dxil-inputs', input_chain, '--gen=dxil', '--entry=main'))
+
+
+def heap_chain(n):
+	lets = ''.join('\tlet t%d = Holder { d.fallback };\n' % k for k in range(n + 1))
+	moves = ''.join('\t\tt%d.t = t%d.t;\n' % (k, k - 1) for k in range(n, 0, -1))
+	return ('struct Holder { t: [texture; 2]f32 }\n'
+		'struct Textures { albedo: [array; 64][texture; 2]f32 }\n'
+		'struct Pixel { [[color(0)]] color: f32x4 }\n'
+		'struct Draw {\n\t[[constant(0), heap]] textures: Textures,\n'
+		'\t[[texture(0)]] fallback: [texture; 2]f32,\n'
+		'\t[[location(0), interpolate(.Flat)]] which: u32,\n}\n'
+		'[[stage(.Fragment)]]\n'
+		'fn main(d: Draw) -> Pixel {\n%s\tfor let i: u32 = 0; i < d.which; i += 1 {\n%s'
+		'\t\tt0.t = d.textures.albedo[i %% 64];\n\t}\n'
+		'\treturn { t%d.t[...i32x2 { 0, 0 }] };\n}\n' % (lets, moves, n))
+
+
+# The handle kinds of a heap lowering are found in time that grows with the function, even when a
+# heap texture moves along a chain of struct fields carried around a loop. Both targets refuse the
+# program after lowering.
+@test
+def heap_handle_chains():
+	for target in ('spirv', 'dxil'):
+		name = 'heap-chain-' + target
+		scales(name, 1000, compiled(name, heap_chain, '--gen=' + target, '--entry=main', fails=True))
 
 
 def domain_table(n):

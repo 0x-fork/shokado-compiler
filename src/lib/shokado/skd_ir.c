@@ -806,10 +806,12 @@ const SKDIRGlobal* skd_ir_find_unset(SKDIRModule* module, const SKDIRFunction* f
 static SKDBool skd_ir_add_uses(void* udata, SKDIRInst* inst) {
 	SKDIRUses* const uses = (SKDIRUses*)udata;
 	const SKDIRValues operands = skd_ir_operands(inst);
+	const SKDUint32 number = (SKDUint32)skd_vec_length(uses->insts);
+	skd_vec_push(uses->ctx, uses->insts, inst);
 	for skd_slice_enumerate(i, operands) {
 		if (!skd_ir_is_literal_at(inst, i)) {
 			const SKDIRValue value = skd_slice_load(operands, i);
-			const SKDIRUse use = { inst, uses->heads[value] };
+			const SKDIRUse use = { number, uses->heads[value] };
 			skd_vec_push(uses->ctx, uses->list, use);
 			uses->heads[value] = (SKDUint32)skd_vec_length(uses->list);
 		}
@@ -823,60 +825,101 @@ void skd_ir_uses_init(SKDIRUses* uses, const SKDIRFunction* fn, SKDContext* ctx)
 	uses->scratch = skd_acquire_scratch(ctx);
 	uses->heads = SKD_ALLOC_ARRAY(ctx, &uses->scratch->allocator, SKDUint32, n_values, true);
 	uses->list = skd_acquire_scratch_vec(ctx, SKDIRUse, 64);
+	uses->insts = skd_acquire_scratch_vec(ctx, SKDIRInst*, 64);
 	skd_ir_visit(fn, skd_ir_body(fn), skd_ir_add_uses, uses);
 }
 
 void skd_ir_uses_fini(SKDIRUses* uses) {
+	skd_release_scratch_vec(uses->ctx, uses->insts);
 	skd_release_scratch_vec(uses->ctx, uses->list);
 	skd_release_scratch(uses->ctx, uses->scratch);
+}
+
+void skd_ir_flow_init(SKDIRFlow* flow, const SKDIRFunction* fn, SKDIRFlowTransfer transfer,
+                      void* udata, SKDContext* ctx)
+{
+	flow->fn = fn;
+	flow->transfer = transfer;
+	flow->udata = udata;
+	skd_ir_uses_init(&flow->uses, fn, ctx);
+	flow->pending = skd_acquire_scratch_vec(ctx, SKDUint32, 64);
+	skd_bitset_init(ctx, &flow->queued, &flow->uses.scratch->allocator, skd_ir_flow_count(flow));
+}
+
+void skd_ir_flow_fini(SKDIRFlow* flow) {
+	skd_release_scratch_vec(flow->uses.ctx, flow->pending);
+	skd_ir_uses_fini(&flow->uses);
+}
+
+void skd_ir_flow_push(SKDIRFlow* flow, SKDUint32 number) {
+	if (!skd_bitset_test(&flow->queued, number)) {
+		skd_bitset_mark(&flow->queued, number);
+		skd_vec_push(flow->uses.ctx, flow->pending, number);
+	}
+}
+
+// Every instruction is made pending, the first to be visited on top.
+void skd_ir_flow_push_all(SKDIRFlow* flow) {
+	for (SKDLength number = skd_ir_flow_count(flow); number != 0; number--) {
+		skd_ir_flow_push(flow, (SKDUint32)number - 1);
+	}
+}
+
+void skd_ir_flow_changed(SKDIRFlow* flow, SKDIRValue value) {
+	for skd_ir_uses_each(use, &flow->uses, value) {
+		skd_ir_flow_push(flow, use->number);
+	}
+}
+
+void skd_ir_flow_run(SKDIRFlow* flow) {
+	while (skd_vec_length(flow->pending) != 0) {
+		const SKDUint32 number = skd_vec_pop(flow->pending);
+		skd_bitset_clear(&flow->queued, number);
+		flow->transfer(flow, number);
+	}
+}
+
+void skd_ir_spread_mark(SKDIRSpread* spread, SKDIRValue value) {
+	if (!skd_bitset_test(spread->values, value)) {
+		skd_bitset_mark(spread->values, value);
+		skd_ir_flow_changed(&spread->flow, value);
+	}
+}
+
+// Mark the results of an instruction reading a marked value, or for a store the variable stored to.
+static void skd_ir_spread_transfer(SKDIRFlow* flow, SKDUint32 number) {
+	SKDIRSpread* const spread = (SKDIRSpread*)flow->udata;
+	const SKDIRFunction* const fn = flow->fn;
+	const SKDIRInst* const inst = skd_ir_flow_inst(flow, number);
+	const SKDIRValue result = skd_ir_result(inst);
+	if (skd_ir_opcode(inst) == SKD_IR_STORE) {
+		SKDIRValue root = skd_ir_index(inst, 0);
+		for (const SKDIRInst* def = skd_ir_value_def(fn, root);
+		     def && skd_ir_opcode(def) == SKD_IR_ACCESS; def = skd_ir_value_def(fn, root))
+		{
+			root = skd_ir_index(def, 0);
+		}
+		skd_ir_spread_mark(spread, root);
+	}
+	for (SKDUint32 n = skd_ir_result_count(spread->module, fn, inst), i = 0; i < n; i++) {
+		skd_ir_spread_mark(spread, result + i);
+	}
 }
 
 void skd_ir_spread_init(SKDIRSpread* spread, const SKDIRModule* module, const SKDIRFunction* fn,
                         SKDBitset* values, SKDContext* ctx)
 {
 	spread->module = module;
-	spread->fn = fn;
 	spread->values = values;
-	skd_ir_uses_init(&spread->uses, fn, ctx);
-	spread->pending = skd_acquire_scratch_vec(ctx, SKDIRValue, 64);
+	skd_ir_flow_init(&spread->flow, fn, skd_ir_spread_transfer, spread, ctx);
 }
 
 void skd_ir_spread_fini(SKDIRSpread* spread) {
-	skd_release_scratch_vec(spread->uses.ctx, spread->pending);
-	skd_ir_uses_fini(&spread->uses);
-}
-
-void skd_ir_spread_mark(SKDIRSpread* spread, SKDIRValue value) {
-	if (!skd_bitset_test(spread->values, value)) {
-		skd_bitset_mark(spread->values, value);
-		skd_vec_push(spread->uses.ctx, spread->pending, value);
-	}
-}
-
-// Mark the results of 'inst', or for a store the variable stored to.
-static void skd_ir_spread_inst(SKDIRSpread* spread, const SKDIRInst* inst) {
-	const SKDIRValue result = skd_ir_result(inst);
-	if (skd_ir_opcode(inst) == SKD_IR_STORE) {
-		SKDIRValue root = skd_ir_index(inst, 0);
-		for (const SKDIRInst* def = skd_ir_value_def(spread->fn, root);
-		     def && skd_ir_opcode(def) == SKD_IR_ACCESS; def = skd_ir_value_def(spread->fn, root))
-		{
-			root = skd_ir_index(def, 0);
-		}
-		skd_ir_spread_mark(spread, root);
-	}
-	for (SKDUint32 n = skd_ir_result_count(spread->module, spread->fn, inst), i = 0; i < n; i++) {
-		skd_ir_spread_mark(spread, result + i);
-	}
+	skd_ir_flow_fini(&spread->flow);
 }
 
 void skd_ir_spread_run(SKDIRSpread* spread) {
-	while (skd_vec_length(spread->pending) != 0) {
-		const SKDIRValue value = skd_vec_pop(spread->pending);
-		for skd_ir_uses_each(use, &spread->uses, value) {
-			skd_ir_spread_inst(spread, use->inst);
-		}
-	}
+	skd_ir_flow_run(&spread->flow);
 }
 
 // Parameters of functions other than entry points are non-uniform, and so are the results of calls
@@ -3078,38 +3121,53 @@ static SKDIRHandle skd_ir_result_handle(const SKDIRModule* module, const SKDIRFu
 	}
 }
 
-void skd_ir_handles(const SKDIRModule* module, const SKDIRFunction* fn, SKDUint8* kinds) {
-	SKDBool changed = true;
+typedef struct SKDIRHandles SKDIRHandles;
+
+struct SKDIRHandles {
+	const SKDIRModule* module;
+	SKDUint8*          kinds;
+};
+
+static void skd_ir_handles_transfer(SKDIRFlow* flow, SKDUint32 number) {
+	const SKDIRHandles* const handles = (const SKDIRHandles*)flow->udata;
+	const SKDIRFunction* const fn = flow->fn;
+	const SKDIRInst* const inst = skd_ir_flow_inst(flow, number);
+	SKDUint8* const kinds = handles->kinds;
+	const SKDIRValue result = skd_ir_result(inst);
+	SKDIRValue target = result;
+	SKDIRHandle handle = SKD_IR_HANDLE_NONE;
+	if (skd_ir_opcode(inst) == SKD_IR_STORE && !skd_ir_is_literal_at(inst, 1)) {
+		target = skd_ir_handle_root(fn, skd_ir_index(inst, 0));
+		const SKDIRInst* const root = skd_slice_addr(fn->values, target)->def;
+		handle = root && skd_ir_opcode(root) == SKD_IR_ALLOCA
+			? (SKDIRHandle)kinds[skd_ir_index(inst, 1)]
+			: SKD_IR_HANDLE_NONE;
+	} else if (result != SKD_IR_VALUE_NONE) {
+		handle = skd_ir_result_handle(handles->module, fn, inst, kinds);
+	}
+	if (target != SKD_IR_VALUE_NONE && handle != SKD_IR_HANDLE_NONE) {
+		const SKDIRHandle join = skd_ir_handle_join((SKDIRHandle)kinds[target], handle);
+		if (join != kinds[target]) {
+			kinds[target] = (SKDUint8)join;
+			skd_ir_flow_changed(flow, target);
+		}
+	}
+}
+
+void skd_ir_handles(const SKDIRModule* module, const SKDIRFunction* fn, SKDUint8* kinds,
+                    SKDContext* ctx)
+{
+	SKDIRHandles handles = { module, kinds };
+	SKDIRFlow flow;
 	skd_memory_fill(kinds, 0, skd_slice_length(fn->values));
 	for skd_slice_each(const SKDIRValue, arg, fn->args) {
 		const SKDType* const type = skd_ir_value_type(fn, *arg);
 		kinds[*arg] = skd_type_handles(type) ? SKD_IR_HANDLE_IMPLICIT : SKD_IR_HANDLE_NONE;
 	}
-	while (changed) {
-		changed = false;
-		for skd_slice_each(SKDIRBlock* const, block, fn->blocks) {
-			for skd_slice_each(const SKDIRSlot, slot, (*block)->insts) {
-				const SKDIRInst* const inst = slot->inst;
-				const SKDIRValue result = skd_ir_result(inst);
-				SKDIRValue target = result;
-				SKDIRHandle handle = SKD_IR_HANDLE_NONE;
-				if (skd_ir_opcode(inst) == SKD_IR_STORE && !skd_ir_is_literal_at(inst, 1)) {
-					target = skd_ir_handle_root(fn, skd_ir_index(inst, 0));
-					const SKDIRInst* const root = skd_slice_addr(fn->values, target)->def;
-					handle = root && skd_ir_opcode(root) == SKD_IR_ALLOCA
-						? (SKDIRHandle)kinds[skd_ir_index(inst, 1)]
-						: SKD_IR_HANDLE_NONE;
-				} else if (result != SKD_IR_VALUE_NONE) {
-					handle = skd_ir_result_handle(module, fn, inst, kinds);
-				}
-				if (target != SKD_IR_VALUE_NONE && handle != SKD_IR_HANDLE_NONE) {
-					const SKDIRHandle join = skd_ir_handle_join((SKDIRHandle)kinds[target], handle);
-					changed |= join != kinds[target];
-					kinds[target] = (SKDUint8)join;
-				}
-			}
-		}
-	}
+	skd_ir_flow_init(&flow, fn, skd_ir_handles_transfer, &handles, ctx);
+	skd_ir_flow_push_all(&flow);
+	skd_ir_flow_run(&flow);
+	skd_ir_flow_fini(&flow);
 }
 
 SKDIRBindCounts skd_ir_bind_counts(const SKDIRModule* module) {

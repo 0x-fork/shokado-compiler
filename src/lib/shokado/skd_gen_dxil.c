@@ -1302,62 +1302,186 @@ static SKDBool skd_dxil_call_deps(SKDDXIL* dxil, const SKDIRInst* inst, SKDDXILD
 	return changed;
 }
 
-static SKDBool skd_dxil_flow(SKDDXIL* dxil, const SKDIRBlock* block, SKDLength from,
-                             SKDDXILDeps control)
-{
+typedef struct SKDDXILFlow SKDDXILFlow;
+
+// The places of the instructions of the entry point, by number, for the flow from inputs to
+// outputs. A sequence is the blocks of an arm or of the body, joined by branches. The control of a
+// sequence is what decides whether it runs. A PHI or a loop right after a construct, with nothing
+// but PHIs between them, joins the control of its arms.
+struct SKDDXILFlow {
+	SKDDXIL*         dxil;
+	SKDUint32*       sequence; // of each instruction
+	SKDUint32*       arms;     // first sequence of the arms of each construct
+	SKDUint32*       after;    // construct each PHI or loop joins, plus 1, or 0
+	SKDUint32*       follows;  // first instruction joining each construct, plus 1
+	SKDUint32*       next;     // next instruction of the same sequence, plus 1
+	SKDUint32*       joins;    // next instruction joining the same construct, plus 1
+	SKDUint32*       heads;    // first instruction of each sequence, plus 1
+	SKDDXILDeps*     control;  // of each sequence
+	SKDUint32*       readers;  // first load or call reading each object, plus 1
+	SKDVec(SKDIRUse) reads;    // backed by a scratch arena of the context
+	SKDUint32        sequences;
+	SKDUint32        number;
+};
+
+static void skd_dxil_flow_read(SKDDXILFlow* flow, SKDUint32 object, SKDUint32 number) {
+	const SKDIRUse read = { number, flow->readers[object - 1] };
+	skd_vec_push(flow->dxil->base.ctx, flow->reads, read);
+	flow->readers[object - 1] = (SKDUint32)skd_vec_length(flow->reads);
+}
+
+// Number the instructions as skd_ir_visit does, and give values their objects and inputs.
+static void skd_dxil_flow_place(SKDDXILFlow* flow, const SKDIRBlock* block, SKDUint32 sequence) {
+	SKDDXIL* const dxil = flow->dxil;
 	const SKDIRFunction* const fn = dxil->base.entry;
-	SKDBool changed = false;
-	SKDDXILDeps after = { { 0, 0 } };
-	for (; block; block = skd_ir_next(fn, block), from = 0) {
-		for (SKDLength n = skd_slice_length(block->insts), i = from; i < n; i++) {
-			const SKDIRInst* const inst = skd_slice_load(block->insts, i).inst;
+	SKDUint32 previous = 0;
+	for (; block; block = skd_ir_next(fn, block)) {
+		for skd_slice_each(const SKDIRSlot, slot, block->insts) {
+			const SKDIRInst* const inst = slot->inst;
 			const SKDIROpcode opcode = skd_ir_opcode(inst);
 			const SKDIRValue result = skd_ir_result(inst);
-			SKDDXILDeps deps = skd_dxil_operand_deps(dxil, inst);
-			if (opcode == SKD_IR_IF || opcode == SKD_IR_LOOP) {
-				SKDDXILDeps inner = control;
-				skd_dxil_merge(&inner, opcode == SKD_IR_IF ? deps : after);
-				for (SKDLength m = skd_ir_opcode_blocks(opcode), j = 0; j < m; j++) {
-					const SKDIRBlock* const arm = skd_ir_block(fn, inst, j);
-					changed = skd_dxil_flow(dxil, arm, 0, inner) || changed;
-				}
-				after = inner;
-				continue;
-			} else if (opcode == SKD_IR_PHI) {
-				skd_dxil_merge(&deps, after);
-			} else if (opcode == SKD_IR_ALLOCA) {
+			const SKDUint32 number = flow->number++;
+			const SKDUint32 n_arms = skd_ir_opcode_blocks(opcode);
+			flow->sequence[number] = sequence;
+			flow->next[number] = flow->heads[sequence];
+			flow->heads[sequence] = number + 1;
+			if ((opcode == SKD_IR_PHI || opcode == SKD_IR_LOOP) && previous != 0) {
+				flow->after[number] = previous;
+				flow->joins[number] = flow->follows[previous - 1];
+				flow->follows[previous - 1] = number + 1;
+			}
+			if (opcode == SKD_IR_ALLOCA) {
 				dxil->values[result].object = result + 1;
 			} else if (opcode == SKD_IR_ACCESS) {
 				dxil->values[result].object = skd_dxil_object(dxil, inst, 0);
-			} else if (opcode == SKD_IR_STORE) {
-				const SKDUint32 object = skd_dxil_object(dxil, inst, 0);
-				skd_dxil_merge(&deps, control);
-				if (object && skd_dxil_merge(&dxil->values[object - 1].memory, deps)) {
-					changed = true;
-				}
-			} else if (opcode == SKD_IR_LOAD) {
-				const SKDUint32 object = skd_dxil_object(dxil, inst, 0);
-				if (object) {
-					skd_dxil_merge(&deps, dxil->values[object - 1].memory);
-				}
 			} else if (opcode == SKD_IR_INPUT) {
 				dxil->values[result].input = dxil->context_inputs[skd_ir_index(inst, 0)];
-			} else if (opcode == SKD_IR_RETURN) {
-				skd_dxil_merge(&deps, control);
-				skd_dxil_merge(&dxil->outputs_deps, deps);
-			} else if (opcode == SKD_IR_CALL) {
-				changed = skd_dxil_call_deps(dxil, inst, control, &deps) || changed;
 			}
-			if (result != SKD_IR_VALUE_NONE) {
-				skd_dxil_element_deps(dxil, dxil->values[result].input, &deps);
-				changed = skd_dxil_merge(&dxil->values[result].deps, deps) || changed;
+			const SKDBool call = opcode == SKD_IR_CALL;
+			for (SKDLength n = call ? skd_slice_length(skd_ir_operands(inst)) : 0, i = 1; i < n; i++) {
+				const SKDUint32 object = skd_dxil_object(dxil, inst, i);
+				if (object) {
+					skd_dxil_flow_read(flow, object, number);
+				}
 			}
-			if (opcode != SKD_IR_PHI) {
-				after.bits[0] = after.bits[1] = 0;
+			if (opcode == SKD_IR_LOAD && skd_dxil_object(dxil, inst, 0)) {
+				skd_dxil_flow_read(flow, skd_dxil_object(dxil, inst, 0), number);
+			}
+			if (n_arms != 0) {
+				const SKDUint32 first = flow->sequences;
+				flow->arms[number] = first;
+				flow->sequences += n_arms;
+				for (SKDUint32 j = 0; j < n_arms; j++) {
+					skd_dxil_flow_place(flow, skd_ir_block(fn, inst, j), first + j);
+				}
+				previous = number + 1;
+			} else if (opcode != SKD_IR_PHI) {
+				previous = 0;
 			}
 		}
 	}
-	return changed;
+}
+
+static void skd_dxil_flow_object(SKDIRFlow* flow, const SKDDXILFlow* places, SKDUint32 object) {
+	for (SKDUint32 at = places->readers[object - 1]; at != 0; at = places->reads[at - 1].next) {
+		skd_ir_flow_push(flow, places->reads[at - 1].number);
+	}
+}
+
+static void skd_dxil_flow_arms(SKDIRFlow* flow, const SKDDXILFlow* places, SKDUint32 construct,
+                               SKDUint32 n_arms)
+{
+	for (SKDUint32 j = 0; j < n_arms; j++) {
+		const SKDUint32 arm = places->arms[construct] + j;
+		places->control[arm] = places->control[places->arms[construct]];
+		for (SKDUint32 at = places->heads[arm]; at != 0; at = places->next[at - 1]) {
+			skd_ir_flow_push(flow, at - 1);
+		}
+	}
+	for (SKDUint32 at = places->follows[construct]; at != 0; at = places->joins[at - 1]) {
+		skd_ir_flow_push(flow, at - 1);
+	}
+}
+
+static void skd_dxil_flow_transfer(SKDIRFlow* flow, SKDUint32 number) {
+	const SKDDXILFlow* const places = (const SKDDXILFlow*)flow->udata;
+	SKDDXIL* const dxil = places->dxil;
+	const SKDIRInst* const inst = skd_ir_flow_inst(flow, number);
+	const SKDIROpcode opcode = skd_ir_opcode(inst);
+	const SKDIRValue result = skd_ir_result(inst);
+	const SKDDXILDeps control = places->control[places->sequence[number]];
+	const SKDUint32 after = places->after[number];
+	const SKDDXILDeps none = { { 0, 0 } };
+	const SKDDXILDeps joined = after != 0 ? places->control[places->arms[after - 1]] : none;
+	SKDDXILDeps deps = skd_dxil_operand_deps(dxil, inst);
+	if (opcode == SKD_IR_IF || opcode == SKD_IR_LOOP) {
+		SKDDXILDeps inner = control;
+		skd_dxil_merge(&inner, opcode == SKD_IR_IF ? deps : joined);
+		if (skd_dxil_merge(&places->control[places->arms[number]], inner)) {
+			skd_dxil_flow_arms(flow, places, number, skd_ir_opcode_blocks(opcode));
+		}
+		return;
+	} else if (opcode == SKD_IR_PHI) {
+		skd_dxil_merge(&deps, joined);
+	} else if (opcode == SKD_IR_STORE) {
+		const SKDUint32 object = skd_dxil_object(dxil, inst, 0);
+		skd_dxil_merge(&deps, control);
+		if (object && skd_dxil_merge(&dxil->values[object - 1].memory, deps)) {
+			skd_dxil_flow_object(flow, places, object);
+		}
+	} else if (opcode == SKD_IR_LOAD) {
+		const SKDUint32 object = skd_dxil_object(dxil, inst, 0);
+		if (object) {
+			skd_dxil_merge(&deps, dxil->values[object - 1].memory);
+		}
+	} else if (opcode == SKD_IR_RETURN) {
+		skd_dxil_merge(&deps, control);
+		skd_dxil_merge(&dxil->outputs_deps, deps);
+	} else if (opcode == SKD_IR_CALL && skd_dxil_call_deps(dxil, inst, control, &deps)) {
+		for (SKDLength n = skd_slice_length(skd_ir_operands(inst)), i = 1; i < n; i++) {
+			const SKDUint32 object = skd_dxil_object(dxil, inst, i);
+			if (object) {
+				skd_dxil_flow_object(flow, places, object);
+			}
+		}
+	}
+	if (result != SKD_IR_VALUE_NONE) {
+		skd_dxil_element_deps(dxil, dxil->values[result].input, &deps);
+		if (skd_dxil_merge(&dxil->values[result].deps, deps)) {
+			skd_ir_flow_changed(flow, result);
+		}
+	}
+}
+
+// Find the inputs each output depends on, through values, memory, and the conditions deciding
+// whether each is written.
+static void skd_dxil_flow(SKDDXIL* dxil) {
+	SKDContext* const ctx = dxil->base.ctx;
+	const SKDIRFunction* const entry = dxil->base.entry;
+	SKDIRFlow flow;
+	SKDDXILFlow places;
+	skd_ir_flow_init(&flow, entry, skd_dxil_flow_transfer, &places, ctx);
+	const SKDLength count = skd_ir_flow_count(&flow);
+	const SKDAllocator* const allocator = &flow.uses.scratch->allocator;
+	const SKDLength n_values = skd_slice_length(entry->values);
+	skd_memory_fill(&places, 0, sizeof places);
+	places.dxil = dxil;
+	places.sequence = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, true);
+	places.arms = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, true);
+	places.after = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, true);
+	places.follows = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, true);
+	places.next = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, true);
+	places.joins = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, true);
+	places.heads = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, 2 * count + 1, true);
+	places.control = SKD_ALLOC_ARRAY(ctx, allocator, SKDDXILDeps, 2 * count + 1, true);
+	places.readers = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, n_values + 1, true);
+	places.reads = skd_acquire_scratch_vec(ctx, SKDIRUse, 16);
+	places.sequences = 1;
+	skd_dxil_flow_place(&places, skd_ir_body(entry), 0);
+	skd_ir_flow_push_all(&flow);
+	skd_ir_flow_run(&flow);
+	skd_release_scratch_vec(ctx, places.reads);
+	skd_ir_flow_fini(&flow);
 }
 
 static SKDUint32 skd_dxil_components(const SKDDXILElement* elements, SKDLength count) {
@@ -1513,13 +1637,11 @@ static void skd_dxil_metadata(SKDDXIL* dxil) {
 	const SKDLength mark = skd_llvmbc_mark(gen);
 	const SKDLength inputs = skd_vec_length(dxil->inputs);
 	const SKDLength outputs = skd_vec_length(dxil->outputs);
-	const SKDDXILDeps none = { { 0, 0 } };
 	for skd_slice_enumerate(i, entry->args) {
 		SKDDXILValue* const arg = &dxil->values[skd_slice_load(entry->args, i)];
 		skd_dxil_element_deps(dxil, arg->input, &arg->deps);
 	}
-	while (skd_dxil_flow(dxil, skd_ir_body(entry), 0, none)) {
-	}
+	skd_dxil_flow(dxil);
 	const SKDBool low = skd_dxil_has_low_precision(gen);
 	dxil->native_low_precision = skd_llvmbc_uses_float(gen, 16) || skd_llvmbc_uses_int(gen, 16);
 	dxil->flags |= entry->modes & SKD_IR_MODE_EARLY_DEPTH ? SKD_DXIL_EARLY_DEPTH : 0;
