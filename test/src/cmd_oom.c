@@ -9,6 +9,7 @@
 #include <skd_ir_verify.h>
 
 typedef struct Oom Oom;
+typedef SKDStatus (*OomStage)(const Oom* oom, SKDContext* ctx, SKDIRModule* modules);
 
 struct Oom {
 	SKDAllocator heap;
@@ -21,6 +22,7 @@ struct Oom {
 	SKDLength    reports;
 	SKDLength    ooms;
 	SKDBool      sticky;
+	OomStage     stage;
 	SKDLength    message_length;
 	SKDUint8     message[256];
 	SKDString    sources[2];
@@ -109,7 +111,8 @@ static SKDStatus oom_targets(const SKDIRModule* module, const SKDString* targets
 	return SKD_STATUS_OK;
 }
 
-static SKDStatus oom_dag(SKDContext* ctx, SKDIRModule* module) {
+static SKDStatus oom_dag(const Oom* oom, SKDContext* ctx, SKDIRModule* modules) {
+	SKDIRModule* const module = &modules[0];
 	SKDType types[41];
 	const SKDType* parts[40][2];
 	SKDString names[2] = { SKD_STRING_INIT("a"), SKD_STRING_INIT("b") };
@@ -117,6 +120,7 @@ static SKDStatus oom_dag(SKDContext* ctx, SKDIRModule* module) {
 	SKDIRGlobal global;
 	SKDIRGlobal* globals[1] = { &global };
 	SKDStream stream;
+	(void)oom;
 	skd_memory_fill(&global, 0, sizeof global);
 	types[0] = skd_type_scalar(SKD_SCALAR_KIND_FLOAT, 32);
 	for (SKDLength i = 1; i < SKD_COUNTOF(types); i++) {
@@ -187,6 +191,12 @@ static SKDStatus oom_run(const Oom* oom, SKDContext* ctx, SKDIRModule* modules) 
 	return status;
 }
 
+// Verify an empty module in a fresh context, where the verifier allocates the first scratch arenas.
+static SKDStatus oom_verify(const Oom* oom, SKDContext* ctx, SKDIRModule* modules) {
+	(void)oom;
+	return skd_ir_verify(&modules[0], ctx);
+}
+
 static SKDBool oom_attempt(Suite* suite, Oom* oom, SKDLength n, SKDLength* failures) {
 	SKDContext context;
 	SKDIRModule modules[4];
@@ -201,9 +211,7 @@ static SKDBool oom_attempt(Suite* suite, Oom* oom, SKDLength n, SKDLength* failu
 	for (SKDLength i = 0; i < SKD_COUNTOF(modules); i++) {
 		skd_ir_module_init(&modules[i], &context);
 	}
-	const SKDStatus status = oom->sticky
-		? oom_dag(&context, &modules[0])
-		: oom_run(oom, &context, modules);
+	const SKDStatus status = oom->stage(oom, &context, modules);
 	const SKDBool failed = oom->ooms != 0;
 	for (SKDLength i = 0; i < SKD_COUNTOF(modules); i++) {
 		skd_ir_module_fini(&modules[i]);
@@ -226,10 +234,18 @@ static SKDBool oom_attempt(Suite* suite, Oom* oom, SKDLength n, SKDLength* failu
 	return hit;
 }
 
+static SKDLength oom_sweep(Suite* suite, Oom* oom, OomStage stage, SKDLength* failures) {
+	SKDLength runs = 1;
+	oom->stage = stage;
+	for (SKDLength n = 1; oom_attempt(suite, oom, n, failures); n++) {
+		runs++;
+	}
+	return runs;
+}
+
 static SKDBool oom_test(Suite* suite) {
 	Oom oom;
 	SKDLength failures = 0;
-	SKDLength runs = 2;
 	skd_memory_fill(&oom, 0, sizeof oom);
 	oom.heap = skd_agg(SKDAllocator){ oom_alloc, oom_realloc, oom_free, &oom };
 	oom.system.allocator = &oom.heap;
@@ -242,13 +258,10 @@ static SKDBool oom_test(Suite* suite) {
 			return suite_fail(suite, "{}: {}", OOM_PATHS[i], skd_status_string(status));
 		}
 	}
-	for (SKDLength n = 1; oom_attempt(suite, &oom, n, &failures); n++) {
-		runs++;
-	}
+	SKDLength runs = oom_sweep(suite, &oom, oom_run, &failures);
+	runs += oom_sweep(suite, &oom, oom_verify, &failures);
 	oom.sticky = true;
-	for (SKDLength n = 1; oom_attempt(suite, &oom, n, &failures); n++) {
-		runs++;
-	}
+	runs += oom_sweep(suite, &oom, oom_dag, &failures);
 	return failures == 0 || suite_fail(suite, "{} of {} runs failed", failures, runs);
 }
 
