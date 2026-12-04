@@ -162,5 +162,5 @@ void skd_lower_columns(SKDIRModule* module, SKDLowerFlags flags, SKDContext* ctx
 			skd_ir_opcodes_add(wants, opcode, opcode);
 		}
 	}
-	skd_lower_run(&columns.pass, module, ctx, skd_lower_columns_function, wants);
+	skd_ir_pass_apply(&columns.pass, module, ctx, skd_lower_columns_function, wants, true);
 }

@@ -578,17 +578,16 @@ SKD_INLINE SKDBool skd_type_takes_functions(const SKDType* signature) {
 	return (signature->flags & SKD_TYPE_FUNCTIONS) != 0;
 }
 
-// Give the first generic of a static parameter, and the first generic of a function parameter in
-// 'functions'.
-SKD_INLINE SKDLength skd_type_static_first(const SKDType* signature, SKDLength* functions) {
-	const SKDSignatureType* const sig = &signature->as.signature;
-	const SKDUint64 params = sig->arity >= 64 ? ~0ull : (1ull << sig->arity) - 1;
-	*functions = skd_slice_length(signature->args) - sig->functions;
-	return *functions - skd_popcount(sig->consts & params);
+// The first generic of a function parameter.
+SKD_INLINE SKDLength skd_type_function_first(const SKDType* signature) {
+	return skd_slice_length(signature->args) - signature->as.signature.functions;
 }
 
-SKD_INLINE SKDLength skd_type_constants(const SKDType* signature) {
-	return signature->as.signature.constants;
+// The first generic of a static parameter.
+SKD_INLINE SKDLength skd_type_static_first(const SKDType* signature) {
+	const SKDSignatureType* const sig = &signature->as.signature;
+	const SKDUint64 params = sig->arity >= 64 ? ~0ull : (1ull << sig->arity) - 1;
+	return skd_type_function_first(signature) - skd_popcount(sig->consts & params);
 }
 SKD_API SKDBool skd_type_product(const SKDType* lhs, const SKDType* rhs, SKDArg* cols,
                                  SKDArg* rows);

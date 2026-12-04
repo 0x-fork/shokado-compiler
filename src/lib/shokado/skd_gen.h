@@ -137,17 +137,6 @@ struct SKDLower {
 		skd_ir_pass_each(pass, skd_lower_##name##_visit); \
 	}
 
-SKD_INLINE SKDLength skd_lower_run(SKDIRPass* pass, SKDIRModule* module, SKDContext* ctx,
-                                   SKDIRPassWalk walk, const SKDUint64* wants)
-{
-	skd_ir_pass_init(pass, module, ctx);
-	pass->concrete = true;
-	pass->wants = wants;
-	skd_ir_pass_run(pass, walk);
-	skd_ir_pass_fini(pass);
-	return pass->changed;
-}
-
 SKD_INLINE const SKDType* skd_lower_intern_vector(SKDIRPass* pass, SKDScalarType scalar,
                                                   SKDUint32 lanes)
 {

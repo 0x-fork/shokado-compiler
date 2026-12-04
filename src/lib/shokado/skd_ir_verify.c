@@ -354,16 +354,13 @@ static SKDBool skd_ir_verify_wants(const SKDIRVerifier* verifier, const SKDIRIns
 }
 
 static SKDBool skd_ir_verify_returns(const SKDIRVerifier* verifier, const SKDIRInst* inst,
-                                     const SKDType* result)
+                                     const SKDType* callee)
 {
 	const SKDIRValue first = skd_ir_result(inst);
-	if (result->kind != SKD_TYPE_KIND_TUPLE) {
-		return skd_ir_value_type(verifier->function, first) == result;
-	}
-	for (SKDLength n = skd_type_length(result), i = 0; i < n; i++) {
-		if (skd_ir_value_type(verifier->function, first + (SKDIRValue)i)
-		 != skd_type_member(result, i))
-		{
+	const SKDTypes results = skd_type_results(callee);
+	for skd_slice_enumerate(i, results) {
+		const SKDType* const type = skd_ir_value_type(verifier->function, first + (SKDIRValue)i);
+		if (type != skd_slice_load(results, i)) {
 			return false;
 		}
 	}
@@ -425,12 +422,11 @@ static SKDBool skd_ir_verify_context(const SKDIRVerifier* verifier, const SKDIRI
 		    && skd_slice_length(skd_type_generics(callee)) == 0
 		    && skd_type_arguments(callee) == n_params
 		    && skd_ir_verify_wants(verifier, inst, 1, 1 + skd_ir_call_operands(SKD_IR_CALL, callee))
-		    && skd_ir_verify_returns(verifier, inst, skd_type_result(callee));
+		    && skd_ir_verify_returns(verifier, inst, callee);
 	}
 	case SKD_IR_RETURN: {
-		const SKDType* const result = skd_type_result(verifier->function->symbol.type);
-		return skd_ir_verify_wants(verifier, inst, 0,
-		                           result->kind == SKD_TYPE_KIND_TUPLE ? skd_type_length(result) : 1);
+		const SKDTypes results = skd_type_results(verifier->function->symbol.type);
+		return skd_ir_verify_wants(verifier, inst, 0, skd_slice_length(results));
 	}
 	default: return true;
 	}
@@ -817,7 +813,7 @@ static void skd_ir_verify_args(SKDIRVerifier* verifier) {
 	const SKDType* const type = fn->symbol.type;
 	const SKDTypes params = skd_type_params(type);
 	const SKDArgs generics = skd_type_generics(type);
-	const SKDLength constants = skd_type_constants(type);
+	const SKDLength constants = type->as.signature.constants;
 	SKDLength at = constants;
 	if (skd_slice_length(fn->args) != constants + skd_type_arguments(type)) {
 		skd_ir_verify_report(verifier, "its body", "has a different number of arguments than its type");

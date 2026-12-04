@@ -1,6 +1,7 @@
 #include "skd_ir_pass.h"
 #include "skd_context.h"
 #include "skd_system.h"
+#include "skd_ir_eval.h"
 
 void skd_ir_pass_init(SKDIRPass* pass, SKDIRModule* module, SKDContext* ctx) {
 	skd_memory_fill(pass, 0, sizeof *pass);
@@ -134,12 +135,14 @@ SKDIRSite* skd_ir_pass_sites(SKDIRPass* pass) {
 void skd_ir_pass_run(SKDIRPass* pass, SKDIRPassWalk walk) {
 	const SKDIRFunctions lists[2] = { pass->module->functions, pass->module->templates };
 	for (SKDLength n = pass->concrete ? 1 : 2, i = 0; i < n; i++) {
-		for skd_slice_each(SKDIRFunction* const, elem, lists[i]) {
+		for (SKDLength m = skd_slice_length(lists[i]), id = 0; id < m; id++) {
+			SKDIRFunction* const fn = skd_slice_load(lists[i], id);
 			const SKDBool wanted = !pass->wants
 			                    || skd_ir_opcodes_meet(pass->wants,
-			                           skd_ir_summary(pass->module, *elem, pass->ctx)->opcodes);
-			if (skd_ir_body(*elem) && wanted) {
-				skd_ir_pass_run_function(pass, *elem, walk);
+			                           skd_ir_summary(pass->module, fn, pass->ctx)->opcodes);
+			pass->function_id = id;
+			if (skd_ir_body(fn) && wanted) {
+				skd_ir_pass_run_function(pass, fn, walk);
 			}
 		}
 	}
@@ -198,8 +201,40 @@ void skd_ir_pass_remove(SKDIRPass* pass, SKDIRInst* inst, SKDIROperand with) {
 	skd_ir_inst_nop(inst);
 }
 
+// Operands are replaced, and an instruction with a replaced operand or only literals is folded when
+// it can be.
 void skd_ir_pass_rewrite(const SKDIRPass* pass, SKDIRSlot* slot) {
-	skd_ir_rewrite(pass->module, pass->ctx, pass->function, slot, pass->replace, pass->values);
+	SKDIRModule* const module = pass->module;
+	SKDIRFunction* const fn = pass->function;
+	SKDIROperand* const replace = pass->replace;
+	const SKDLength count = pass->values;
+	SKDIRInst* const inst = slot->inst;
+	const SKDUint32 n = inst->word >> SKD_IR_COUNT_SHIFT;
+	const SKDIRValue result = skd_ir_result(inst);
+	SKDIROperand operands[SKD_IR_LIMIT];
+	SKDIROperand folded;
+	SKDBool literals = true;
+	SKDBool changed = false;
+	for (SKDUint32 i = 0; i < n; i++) {
+		SKDIROperand operand = skd_ir_operand(inst, i);
+		literals = literals && operand.literal;
+		// Follow the chain to its end because a replacement may itself be replaced.
+		while (!operand.literal && operand.word < count && !skd_ir_is_none(replace[operand.word])) {
+			operand = replace[operand.word];
+			changed = true;
+		}
+		operands[i] = operand;
+	}
+	if (changed) {
+		skd_ir_rebuild(module, pass->ctx, fn, slot, skd_ir_opcode(inst), operands, n);
+	} else if (!literals) {
+		return;
+	}
+	if (result < count && skd_ir_eval_fold(module, fn, slot->inst, &folded)) {
+		replace[result] = folded;
+		skd_ir_inst_erase(module, fn, slot->inst);
+		skd_ir_inst_nop(slot->inst);
+	}
 }
 
 static void skd_ir_pass_remove_incoming(SKDIRSlot* phis, SKDLength count, SKDLength edge) {
@@ -268,7 +303,8 @@ void skd_ir_pass_prune_incoming(const SKDIRPass* pass, const SKDIRInst* branch, 
 	}
 }
 
-void skd_ir_pass_effects(SKDIRPass* pass) {
+// The effects of every function, calls included, and their union.
+SKDUint16 skd_ir_pass_effects(SKDIRPass* pass) {
 	SKDContext* const ctx = pass->ctx;
 	SKDIRModule* const module = pass->module;
 	const SKDAllocator* const allocator = &pass->arena->allocator;
@@ -280,6 +316,7 @@ void skd_ir_pass_effects(SKDIRPass* pass) {
 	const SKDIRSummary** const summaries =
 		SKD_ALLOC_ARRAY(ctx, allocator, const SKDIRSummary*, count + 1, false);
 	SKDLength done = 0;
+	SKDUint16 all = 0;
 	SKDBitset seen;
 	skd_bitset_init(ctx, &seen, allocator, count);
 	for (SKDLength i = 0; i < count; i++) {
@@ -297,6 +334,7 @@ void skd_ir_pass_effects(SKDIRPass* pass) {
 				: 0;
 			if (visited[fn] == summaries[fn]->calls) {
 				order[done++] = fn;
+				all |= effects[fn];
 				depth--;
 			} else if (!skd_bitset_test(&seen, callee)) {
 				skd_bitset_mark(&seen, callee);
@@ -309,6 +347,7 @@ void skd_ir_pass_effects(SKDIRPass* pass) {
 	}
 	pass->effects = effects;
 	pass->order = order;
+	return all;
 }
 
 SKDUint16 skd_ir_pass_effect_of(const SKDUint16* effects, const SKDIRInst* inst) {

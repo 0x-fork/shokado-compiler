@@ -352,7 +352,7 @@ void skd_lower_ranges(SKDIRModule* module, SKDLowerFlags flags, SKDContext* ctx)
 	const SKDLength n_types = skd_slice_length(module->named);
 	ranges.domains = SKD_ALLOC_ARRAY(ctx, &ranges.arena->allocator, SKDLowerDomain, n_types, true);
 	ranges.tables = skd_acquire_scratch_vec(ctx, SKDIRGlobal, 4);
-	skd_lower_run(&ranges.lower.pass, module, ctx, skd_lower_ranges_function, SKD_NULLPTR);
+	skd_ir_pass_apply(&ranges.lower.pass, module, ctx, skd_lower_ranges_function, SKD_NULLPTR, true);
 	skd_ir_add_globals(module, ctx, ranges.tables, skd_vec_length(ranges.tables));
 	skd_release_scratch_vec(ctx, ranges.tables);
 	skd_release_scratch(ctx, ranges.arena);

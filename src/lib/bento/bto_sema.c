@@ -3343,9 +3343,8 @@ static const SKDType* bto_sema_report_deduction(BTOSema* sema, const BTOSemaCall
 	SKDArena* const scratch = skd_acquire_scratch(sema->ctx);
 	const SKDType** const unbound = BTO_SEMA_TEMP(sema, scratch, const SKDType*, n_generics);
 	const SKDType* want = SKD_NULLPTR;
-	SKDLength functions = 0;
 	SKDLength n_unbound = 0;
-	const SKDLength fixed = skd_type_static_first(fn, &functions);
+	const SKDLength fixed = skd_type_static_first(fn);
 	for (SKDLength i = 0; i < n_generics; i++) {
 		if (i < fixed && !deduced[i].type && skd_type_is_constant(skd_slice_load(generics, i))) {
 			unbound[n_unbound++] = skd_slice_addr(generics, i)->type;
@@ -3430,8 +3429,7 @@ static void bto_sema_deduce_const_args(BTOSema* sema, const BTOSemaCall* c, cons
 {
 	const SKDArgs generics = skd_type_generics(fn);
 	const SKDLength arity = SKD_MIN(skd_slice_length(bto_sema_params(fn)), c->count);
-	SKDLength functions = 0;
-	SKDLength at = skd_type_static_first(fn, &functions);
+	SKDLength at = skd_type_static_first(fn);
 	for (SKDLength i = 0; i < arity; i++) {
 		if (!skd_type_is_const_param_at(fn, i)) {
 			continue;
@@ -4965,8 +4963,7 @@ static const SKDType* bto_sema_placeholders(BTOSema* sema, const SKDType* type,
 	const SKDLength arity = skd_slice_length(bto_sema_params(type));
 	const SKDLength have = bto_ast_count_items(instance, 1);
 	const SKDArgs generics = skd_type_generics(type);
-	SKDLength functions = 0;
-	SKDLength at = skd_type_static_first(type, &functions);
+	SKDLength at = skd_type_static_first(type);
 	SKDBool placeholder = false;
 	if (arity != have) {
 		return bto_sema_complain(complain, bto_sema_report_amount(sema, instance, SKD_NULLPTR, name,
@@ -5025,8 +5022,7 @@ static SKDArgs bto_sema_merge_generic_args(BTOSema* sema, const SKDType* fn, SKD
 {
 	const SKDLength n_generics = skd_slice_length(skd_type_generics(fn));
 	SKDArg* const args = BTO_SEMA_TEMP(sema, scratch, SKDArg, n_generics + 1);
-	SKDLength functions = 0;
-	SKDLength at = skd_type_static_first(fn, &functions);
+	SKDLength at = skd_type_static_first(fn);
 	for (SKDLength i = 0; i < n_generics; i++) {
 		args[i] = i < skd_slice_length(brackets)
 			? skd_slice_load(brackets, i)
@@ -5044,10 +5040,7 @@ static SKDArgs bto_sema_merge_generic_args(BTOSema* sema, const SKDType* fn, SKD
 // type with the same 'const' parameters.
 static const SKDType* bto_sema_whole(BTOSema* sema, const SKDType* type) {
 	SKDType value = *type;
-	SKDLength n_consts = 0;
-	for (SKDLength n = type->as.signature.arity, i = 0; i < n; i++) {
-		n_consts += skd_type_is_const_param_at(type, i);
-	}
+	const SKDLength n_consts = skd_type_function_first(type) - skd_type_static_first(type);
 	if (skd_slice_length(skd_type_generics(type)) != n_consts) {
 		return SKD_NULLPTR;
 	}

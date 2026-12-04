@@ -889,8 +889,7 @@ static const SKDType* bto_build_bind_functions(BTOBuild* build, const SKDType* g
 	SKDArena* const scratch = skd_acquire_scratch(build->ctx);
 	SKDArg* const args = SKD_ALLOC_ARRAY(build->ctx, &scratch->allocator, SKDArg, n_args + 1, true);
 	const SKDType* instance = callee;
-	SKDLength first = 0;
-	skd_type_static_first(generic, &first);
+	const SKDLength first = skd_type_function_first(generic);
 	skd_memory_copy(args, skd_slice_data(generics), sizeof *args * skd_slice_length(generics));
 	for (SKDLength i = first; i < n_args; i++) {
 		args[i] = skd_arg_of(functions[i - first]);
@@ -2201,9 +2200,8 @@ static void bto_build_function(BTOBuild* build, const BTOASTNode* fn) {
 		bto_build_declare(build, bto_ast_child(fn, 0), SKD_IR_NONE, BTO_BUILD_LOCAL_INPUTS);
 	}
 	const SKDType* const type = result->symbol.type;
-	SKDLength functions = 0;
-	const SKDLength fixed = skd_type_static_first(type, &functions);
-	SKDIRValue next = (SKDIRValue)skd_type_constants(type) + 1;
+	const SKDLength fixed = skd_type_static_first(type);
+	SKDIRValue next = (SKDIRValue)type->as.signature.constants + 1;
 	SKDIRValue constant = (SKDIRValue)type->as.signature.declared_constants + 1;
 	build->first = fixed + 1 - constant;
 	for (SKDLength n = entry ? 0 : bto_ast_param_count(fn), i = 0; i < n; i++) {

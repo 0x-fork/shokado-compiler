@@ -690,18 +690,6 @@ static SKDBool skd_type_is_unsized(const SKDType* type) {
 	return skd_slice_length(type->args) != 0 && skd_type_unsized(type);
 }
 
-static SKDBool skd_type_has_function_param(const SKDType* type) {
-	if (type->kind != SKD_TYPE_KIND_SIGNATURE || skd_slice_length(type->parts) == 0) {
-		return false;
-	}
-	for skd_slice_each(const SKDType* const, param, skd_type_params(type)) {
-		if ((*param)->kind == SKD_TYPE_KIND_SIGNATURE) {
-			return true;
-		}
-	}
-	return false;
-}
-
 enum SKDTypeCombine {
 	SKD_TYPE_COMBINE_NONE,
 	SKD_TYPE_COMBINE_OR,
@@ -760,14 +748,15 @@ static void skd_type_derive_signature(SKDType* type) {
 	SKDLength constants = 0;
 	SKDLength declared = 0;
 	for skd_slice_enumerate(i, params) {
-		const SKDBool function = skd_type_is_function(skd_slice_load(params, i));
+		const SKDType* const param = skd_slice_load(params, i);
+		const SKDBool function = skd_type_is_function(param);
 		functions += function;
 		statics += function || skd_type_is_const_param_at(type, i);
+		type->flags |= param->kind == SKD_TYPE_KIND_SIGNATURE ? SKD_TYPE_FUNCTIONS : 0;
 	}
 	signature->functions = (SKDUint8)functions;
 	signature->statics = (SKDUint8)statics;
-	SKDLength ignored = 0;
-	const SKDLength first = skd_type_static_first(type, &ignored);
+	const SKDLength first = skd_type_static_first(type);
 	for skd_slice_enumerate(i, generics) {
 		const SKDBool constant = skd_type_is_constant(skd_slice_load(generics, i));
 		constants += constant;
@@ -1634,8 +1623,7 @@ void skd_type_print_open(SKDStream* stream, const SKDType* type, SKDTypes* open)
 			: SKD_STRING("fn");
 		const SKDArgs generics = skd_type_generics(type);
 		const SKDLength n_types = skd_type_count_type_args(generics);
-		SKDLength functions = 0;
-		SKDLength at = skd_type_static_first(type, &functions);
+		SKDLength at = skd_type_static_first(type);
 		const SKDBool valued = at < skd_slice_length(generics)
 		                    && skd_type_arg_valued(skd_slice_load(generics, at));
 		const SKDLength contexts = skd_type_contexts_first(type);

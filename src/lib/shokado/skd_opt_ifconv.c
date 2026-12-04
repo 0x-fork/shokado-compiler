@@ -136,8 +136,5 @@ static void skd_opt_ifconv_function(SKDIRPass* pass) {
 
 void skd_opt_ifconv(SKDIRModule* module, SKDLength* converted, SKDContext* ctx) {
 	SKDIRPass pass;
-	skd_ir_pass_init(&pass, module, ctx);
-	skd_ir_pass_run(&pass, skd_opt_ifconv_function);
-	*converted += pass.changed;
-	skd_ir_pass_fini(&pass);
+	*converted += skd_ir_pass_apply(&pass, module, ctx, skd_opt_ifconv_function, SKD_NULLPTR, false);
 }

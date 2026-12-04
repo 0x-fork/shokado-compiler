@@ -53,5 +53,5 @@ void skd_lower_atomic(SKDIRModule* module, SKDLowerFlags flags, SKDContext* ctx)
 	atomic.flags = flags;
 	skd_ir_opcodes_add(wants, SKD_IR_ATOMICLOAD, SKD_IR_ATOMICSTORE);
 	skd_ir_opcodes_add(wants, SKD_IR_ATOMICISUB, SKD_IR_ATOMICISUB);
-	skd_lower_run(&atomic.pass, module, ctx, skd_lower_atomic_function, wants);
+	skd_ir_pass_apply(&atomic.pass, module, ctx, skd_lower_atomic_function, wants, true);
 }

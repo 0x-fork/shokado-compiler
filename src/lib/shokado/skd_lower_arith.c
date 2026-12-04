@@ -1803,7 +1803,7 @@ void skd_lower_arith(SKDIRModule* module, SKDLowerFlags flags, SKDContext* ctx) 
 	}
 	for (SKDUint32 round = 0; round < SKD_LOWER_ROUNDS; round++) {
 		SKDIRPass* const pass = &arith.lower.pass;
-		if (skd_lower_run(pass, module, ctx, skd_lower_arith_function, arith.wanted) == 0) {
+		if (skd_ir_pass_apply(pass, module, ctx, skd_lower_arith_function, arith.wanted, true) == 0) {
 			return;
 		}
 	}

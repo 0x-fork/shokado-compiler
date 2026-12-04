@@ -19,18 +19,14 @@ struct SKDLowerLayers {
 	SKDUint8*     has_index;
 };
 
-static const SKDIRInst* skd_lower_layers_def(const SKDLowerLayers* layers, SKDIRValue value) {
-	return skd_ir_value_def(layers->pass.function, value);
-}
-
 static SKDBool skd_lower_layers_one(const SKDLowerLayers* layers, SKDIRValue value,
                                     SKDLowerLayersFound* found)
 {
-	const SKDIRInst* const inst = skd_lower_layers_def(layers, value);
+	const SKDIRInst* const inst = skd_ir_value_def(layers->pass.function, value);
 	if (!inst || skd_ir_opcode(inst) != SKD_IR_LAYER) {
 		return false;
 	}
-	const SKDIRInst* const root = skd_lower_layers_def(layers, skd_ir_index(inst, 0));
+	const SKDIRInst* const root = skd_ir_value_def(layers->pass.function, skd_ir_index(inst, 0));
 	found->base = skd_ir_index(inst, 0);
 	found->global = root && skd_ir_opcode(root) == SKD_IR_GLOBAL ? skd_ir_index(root, 0) + 1 : 0;
 	found->image = skd_ir_edit_type(&layers->pass.editor, found->base);
@@ -43,7 +39,7 @@ static SKDBool skd_lower_layers_one(const SKDLowerLayers* layers, SKDIRValue val
 static SKDBool skd_lower_layers_find(const SKDLowerLayers* layers, SKDIRValue value,
                                      SKDLowerLayersFound* found)
 {
-	const SKDIRInst* const inst = skd_lower_layers_def(layers, value);
+	const SKDIRInst* const inst = skd_ir_value_def(layers->pass.function, value);
 	const SKDIROpcode opcode = inst ? skd_ir_opcode(inst) : SKD_IR_NOP;
 	if (opcode != SKD_IR_PHI && opcode != SKD_IR_SELECT) {
 		return skd_lower_layers_one(layers, value, found);
@@ -145,7 +141,7 @@ static void skd_lower_layers_visit(SKDIRPass* pass, SKDIRBlock* block, SKDLength
 		return;
 	}
 	const SKDIRValue image = skd_ir_index(inst, 0);
-	const SKDIRInst* const def = skd_lower_layers_def(layers, image);
+	const SKDIRInst* const def = skd_ir_value_def(pass->function, image);
 	const SKDBool sampled = def && skd_ir_opcode(def) == SKD_IR_SAMPLED;
 	const SKDIRValue layer = sampled ? skd_ir_index(def, 0) : image;
 	SKDLowerLayersFound found;
@@ -153,7 +149,7 @@ static void skd_lower_layers_visit(SKDIRPass* pass, SKDIRBlock* block, SKDLength
 		return;
 	}
 	const SKDType* const type = found.index ? found.index : &SKD_TYPE_I32;
-	const SKDIRInst* const chosen = skd_lower_layers_def(layers, layer);
+	const SKDIRInst* const chosen = skd_ir_value_def(pass->function, layer);
 	const SKDIROpcode opcode = skd_ir_opcode(chosen);
 	if (opcode != SKD_IR_LAYER && !layers->has_index[layer] && !queried) {
 		SKDIROperand operands[SKD_IR_LIMIT];
@@ -163,7 +159,7 @@ static void skd_lower_layers_visit(SKDIRPass* pass, SKDIRBlock* block, SKDLength
 			const SKDIRValue in = skd_lower_value_at(chosen, i);
 			const SKDBool skip = in == SKD_IR_VALUE_NONE || (opcode == SKD_IR_SELECT && i == 0);
 			const SKDIROperand operand = skd_ir_operand(chosen, i);
-			operands[i] = skip ? operand : skd_ir_operand(skd_lower_layers_def(layers, in), 1);
+			operands[i] = skip ? operand : skd_ir_operand(skd_ir_value_def(pass->function, in), 1);
 		}
 		layers->has_index[layer] = 1;
 		layers->indices[layer] = skd_lower_insert(pass, place, opcode, type, operands, n_operands);
@@ -244,5 +240,5 @@ void skd_lower_layers(SKDIRModule* module, SKDLowerFlags flags, SKDContext* ctx)
 	(void)flags;
 	SKDLowerLayers layers;
 	skd_memory_fill(&layers, 0, sizeof layers);
-	skd_lower_run(&layers.pass, module, ctx, skd_lower_layers_function, SKD_NULLPTR);
+	skd_ir_pass_apply(&layers.pass, module, ctx, skd_lower_layers_function, SKD_NULLPTR, true);
 }

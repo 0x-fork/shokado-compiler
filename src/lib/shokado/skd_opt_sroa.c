@@ -100,12 +100,8 @@ static SKDLength skd_opt_sroa_offset(SKDOptSROA* sroa, const SKDType* type, SKDL
 	return sroa->offsets[skd_opt_sroa_shape(sroa, type).offsets + member];
 }
 
-static const SKDType* skd_opt_sroa_type(const SKDOptSROA* sroa, SKDIRValue value) {
-	return skd_slice_addr(sroa->pass.function->values, value)->type;
-}
-
 static SKDBool skd_opt_sroa_is_split(SKDOptSROA* sroa, SKDIRValue value) {
-	return skd_opt_sroa_count(sroa, skd_opt_sroa_type(sroa, value)) != 0;
+	return skd_opt_sroa_count(sroa, skd_ir_value_type(sroa->pass.function, value)) != 0;
 }
 
 static SKDBool skd_opt_sroa_is_member(SKDOptSROA* sroa, const SKDIRInst* inst) {
@@ -138,7 +134,7 @@ static SKDLength skd_opt_sroa_leaves(SKDOptSROA* sroa, SKDIRValue value) {
 	if (sroa->first[value] != 0) {
 		return sroa->first[value] - 1;
 	}
-	const SKDType* const type = skd_opt_sroa_type(sroa, value);
+	const SKDType* const type = skd_ir_value_type(sroa->pass.function, value);
 	const SKDIRSite site = sroa->sites[value];
 	const SKDLength at = skd_ir_value_def(sroa->pass.function, value) ? site.index + 1 : 0;
 	skd_opt_sroa_extract(sroa, site.block, at, value, type);
@@ -198,7 +194,7 @@ static void skd_opt_sroa_insert(SKDOptSROA* sroa, const SKDIRInst* inst, const S
 // v = extract a, $k -> v is the leaf of member k, or the leaves of member k when it splits too
 static void skd_opt_sroa_forward_member(SKDOptSROA* sroa, const SKDIRInst* inst) {
 	const SKDIRValue result = skd_ir_result(inst);
-	const SKDType* const type = skd_opt_sroa_type(sroa, skd_ir_index(inst, 0));
+	const SKDType* const type = skd_ir_value_type(sroa->pass.function, skd_ir_index(inst, 0));
 	const SKDUint32 member = skd_ir_index(inst, 1);
 	const SKDLength offset = skd_opt_sroa_offset(sroa, type, member);
 	const SKDLength n_leaves = skd_opt_sroa_count(sroa, skd_type_member(type, member));
@@ -250,7 +246,7 @@ static void skd_opt_sroa_split_phi(SKDOptSROA* sroa, SKDIRBlock* block, SKDLengt
 static const SKDType* skd_opt_sroa_result(const SKDOptSROA* sroa, const SKDIRInst* inst) {
 	const SKDIRValue result = skd_ir_result(inst);
 	const SKDUint32 n_results = skd_ir_pass_results(&sroa->pass, inst);
-	return n_results == 1 ? skd_opt_sroa_type(sroa, result) : SKD_NULLPTR;
+	return n_results == 1 ? skd_ir_value_type(sroa->pass.function, result) : SKD_NULLPTR;
 }
 
 static void skd_opt_sroa_block(SKDOptSROA* sroa, SKDIRBlock* block) {
@@ -277,24 +273,17 @@ static void skd_opt_sroa_block(SKDOptSROA* sroa, SKDIRBlock* block) {
 	}
 }
 
-static void skd_opt_sroa_place(SKDOptSROA* sroa, SKDIRBlock* block) {
+static SKDBool skd_opt_sroa_place(void* udata, SKDIRInst* inst) {
+	SKDOptSROA* const sroa = (SKDOptSROA*)udata;
 	const SKDIRFunction* const fn = sroa->pass.function;
-	for (; block; block = skd_ir_next(fn, block)) {
-		for skd_slice_enumerate(at, block->insts) {
-			const SKDIRInst* const inst = skd_slice_addr(block->insts, at)->inst;
-			const SKDIROpcode opcode = skd_ir_opcode(inst);
-			const SKDIRValues operands = skd_ir_operands(inst);
-			if ((opcode == SKD_IR_EXTRACT && !skd_ir_is_constant(fn, inst, 1))
-			 || (opcode == SKD_IR_INSERT && !skd_ir_is_constant(fn, inst, 2)))
-			{
-				const SKDType* const indexed = skd_opt_sroa_type(sroa, *skd_slice_data(operands));
-				skd_set_insert(sroa->pass.ctx, skd_pointer, &sroa->indexed, indexed);
-			}
-			for (SKDUint32 m = skd_ir_opcode_blocks(opcode), j = 0; j < m; j++) {
-				skd_opt_sroa_place(sroa, skd_ir_block(fn, inst, j));
-			}
-		}
+	const SKDIROpcode opcode = skd_ir_opcode(inst);
+	if ((opcode == SKD_IR_EXTRACT && !skd_ir_is_constant(fn, inst, 1))
+	 || (opcode == SKD_IR_INSERT && !skd_ir_is_constant(fn, inst, 2)))
+	{
+		const SKDType* const indexed = skd_ir_value_type(fn, skd_ir_index(inst, 0));
+		skd_set_insert(sroa->pass.ctx, skd_pointer, &sroa->indexed, indexed);
 	}
+	return true;
 }
 
 static SKDBool skd_opt_sroa_measure(void* udata, SKDIRInst* inst) {
@@ -326,9 +315,9 @@ static void skd_opt_sroa_function(SKDIRPass* pass) {
 	sroa->cost = 0;
 	sroa->first = SKD_ALLOC_ARRAY(ctx, allocator, SKDLength, pass->values, true);
 	sroa->sites = skd_ir_pass_sites(pass);
-	skd_opt_sroa_place(sroa, skd_ir_body(fn));
+	skd_ir_visit(fn, skd_ir_body(fn), skd_opt_sroa_place, sroa);
 	for skd_slice_each(const SKDIRValue, elem, fn->args) {
-		sroa->cost += 2 * skd_opt_sroa_count(sroa, skd_opt_sroa_type(sroa, *elem));
+		sroa->cost += 2 * skd_opt_sroa_count(sroa, skd_ir_value_type(fn, *elem));
 	}
 	skd_ir_visit(fn, skd_ir_body(fn), skd_opt_sroa_measure, sroa);
 	const SKDLength size = skd_ir_summary(pass->module, fn, ctx)->insts;
@@ -342,7 +331,7 @@ static void skd_opt_sroa_function(SKDIRPass* pass) {
 		const SKDIRValues operands = skd_ir_operands(*phi);
 		const SKDIRValue result = skd_ir_result(*phi);
 		const SKDLength first = sroa->first[result] - 1;
-		const SKDLength n_leaves = skd_opt_sroa_count(sroa, skd_opt_sroa_type(sroa, result));
+		const SKDLength n_leaves = skd_opt_sroa_count(sroa, skd_ir_value_type(fn, result));
 		for skd_slice_enumerate(j, operands) {
 			if (skd_ir_is_none(skd_ir_operand(*phi, j))) {
 				continue;

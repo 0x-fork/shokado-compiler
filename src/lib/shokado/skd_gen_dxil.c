@@ -1401,7 +1401,7 @@ static void skd_dxil_flow(SKDDXIL* dxil) {
 	SKDDXILFlow places;
 	skd_ir_flow_init(&flow, entry, skd_dxil_flow_transfer, &places, ctx);
 	const SKDLength count = skd_ir_flow_count(&flow);
-	const SKDAllocator* const allocator = &flow.uses.scratch->allocator;
+	const SKDAllocator* const allocator = &flow.scratch->allocator;
 	skd_memory_fill(&places, 0, sizeof places);
 	places.dxil = dxil;
 	places.construct = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, true);

@@ -10,7 +10,7 @@
 #endif
 
 SKD(GENERIC,            CLASSIFICATION, BIT,   SYNTHESIZED, OR,     ALL,     skd_type_is_param,           INTERN)  // A parameter is in the parts or args
-SKD(FUNCTIONS,          CLASSIFICATION, BIT,   LOCAL,       NONE,   NONE,    skd_type_has_function_param, INTERN)  // Signatures: a parameter is a signature
+SKD(FUNCTIONS,          CLASSIFICATION, BIT,   LOCAL,       RULE,   NONE,    NONE,                        INTERN)  // Signatures: a parameter is a signature
 SKD(heap,               CLASSIFICATION, ID,    SYNTHESIZED, JOIN,   MEMBERS, NONE,                        INTERN)  // Heap of every handle: 1 resource, 2 sampler, 0 none or mixed
 SKD(RUNTIME,            LAYOUT,         BIT,   SYNTHESIZED, LAST,   FIELDS,  skd_type_is_unsized,         INTERN)  // An unsized array, or a struct ending in one
 SKD(PADDED,             LAYOUT,         BIT,   SYNTHESIZED, LAYOUT, MEMBERS, NONE,                        INTERN)  // Array strides that are not a multiple of 16, nested arrays included

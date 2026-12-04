@@ -307,8 +307,5 @@ static void skd_opt_bits_function(SKDIRPass* pass) {
 void skd_opt_bits(SKDIRModule* module, SKDLength* changed, SKDContext* ctx) {
 	SKDOptBits bits;
 	skd_memory_fill(&bits, 0, sizeof bits);
-	skd_ir_pass_init(&bits.pass, module, ctx);
-	skd_ir_pass_run(&bits.pass, skd_opt_bits_function);
-	*changed += bits.pass.changed;
-	skd_ir_pass_fini(&bits.pass);
+	*changed += skd_ir_pass_apply(&bits.pass, module, ctx, skd_opt_bits_function, SKD_NULLPTR, false);
 }

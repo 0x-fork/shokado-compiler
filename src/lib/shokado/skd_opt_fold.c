@@ -22,10 +22,6 @@ static const SKDConst* skd_opt_fold_constant(const SKDOptFold* fold, SKDIRValue 
 	return skd_slice_length(constant->values) != 0 ? constant : SKD_NULLPTR;
 }
 
-static const SKDType* skd_opt_fold_type(const SKDOptFold* fold, SKDIRValue value) {
-	return skd_slice_addr(fold->pass.function->values, value)->type;
-}
-
 static SKDConst skd_opt_fold_operand(const SKDOptFold* fold, const SKDIRInst* inst, SKDLength index,
                                      SKDUint64* storage)
 {
@@ -68,7 +64,7 @@ static void skd_opt_fold_extract(SKDOptFold* fold, SKDIRInst* inst, SKDIRValue r
 	if (skd_opt_fold_constant(fold, result) || !origin || skd_ir_opcode(origin) != SKD_IR_CONSTRUCT) {
 		return;
 	}
-	const SKDType* const type = skd_opt_fold_type(fold, skd_ir_index(inst, 0));
+	const SKDType* const type = skd_ir_value_type(fold->pass.function, skd_ir_index(inst, 0));
 	if (skd_slice_length(skd_ir_operands(origin)) == skd_type_length(type)) {
 		// extract(construct(a, b, c), 1) -> b
 		skd_ir_pass_replace(&fold->pass, result, skd_ir_operand(origin, idx));
@@ -77,9 +73,10 @@ static void skd_opt_fold_extract(SKDOptFold* fold, SKDIRInst* inst, SKDIRValue r
 
 // A literal in place of the result has its type, as it sits where a value of the type does.
 static void skd_opt_fold_forward(SKDOptFold* fold, SKDIRValue result, SKDIROperand with) {
-	const SKDType* const type = skd_opt_fold_type(fold, result);
+	const SKDIRFunction* const fn = fold->pass.function;
+	const SKDType* const type = skd_ir_value_type(fn, result);
 	const SKDBool scalar = skd_type_underlying(type)->kind == SKD_TYPE_KIND_SCALAR;
-	const SKDBool same = with.literal ? scalar : type == skd_opt_fold_type(fold, with.word);
+	const SKDBool same = with.literal ? scalar : type == skd_ir_value_type(fn, with.word);
 	if (same) {
 		skd_ir_pass_replace(&fold->pass, result, with);
 	}
@@ -133,7 +130,7 @@ static void skd_opt_fold_value(SKDOptFold* fold, SKDIRInst* inst) {
 	default: skd_opt_fold_eval(fold, inst); break;
 	}
 	const SKDConst* const constant = skd_opt_fold_constant(fold, result);
-	const SKDType* const type = skd_opt_fold_type(fold, result);
+	const SKDType* const type = skd_ir_value_type(fold->pass.function, result);
 	if (constant && skd_type_underlying(type)->kind == SKD_TYPE_KIND_SCALAR) {
 		const SKDUint64 lane = *skd_slice_data(constant->values);
 		skd_ir_pass_replace(&fold->pass, result, skd_ir_eval_literal(&fold->eval, type, lane));
@@ -153,7 +150,7 @@ static void skd_opt_fold_materialize(SKDOptFold* fold, SKDIRSlot* slot) {
 		return;
 	}
 	const SKDConst* const constant = skd_opt_fold_constant(fold, result);
-	const SKDType* const type = skd_opt_fold_type(fold, result);
+	const SKDType* const type = skd_ir_value_type(fold->pass.function, result);
 	if (!constant || type->kind != SKD_TYPE_KIND_VECTOR || !skd_ir_is_none(pass->replace[result])) {
 		return;
 	}
@@ -321,10 +318,7 @@ static void skd_opt_fold_function(SKDIRPass* pass) {
 void skd_opt_fold(SKDIRModule* module, SKDLength* changed, SKDContext* ctx) {
 	SKDOptFold fold;
 	skd_memory_fill(&fold, 0, sizeof fold);
-	skd_ir_pass_init(&fold.pass, module, ctx);
 	fold.eval.module = module;
 	fold.eval.flags = SKD_IR_EVAL_PORTABLE;
-	skd_ir_pass_run(&fold.pass, skd_opt_fold_function);
-	*changed += fold.pass.changed;
-	skd_ir_pass_fini(&fold.pass);
+	*changed += skd_ir_pass_apply(&fold.pass, module, ctx, skd_opt_fold_function, SKD_NULLPTR, false);
 }

@@ -353,7 +353,7 @@ static SKDBool skd_ir_instance_mark_loop(void* udata, SKDIRInst* inst) {
 	const SKDIRBlock* const body = skd_ir_block(spread->flow.fn, inst, 0);
 	if (!skd_ir_visit(spread->flow.fn, body, skd_ir_instance_settled, spread)) {
 		skd_ir_spread_mark(spread, skd_ir_result(skd_slice_data(body->insts)->inst));
-		skd_ir_spread_run(spread);
+		skd_ir_flow_run(&spread->flow);
 	}
 	return true;
 }
@@ -363,16 +363,11 @@ static SKDBool skd_ir_instance_mark_loop(void* udata, SKDIRInst* inst) {
 // Loops are visited outside in, so the values a nested loop is decided by are marked before it.
 static void skd_ir_instance_find_unknown(SKDIRInstancer* instancer, const SKDIRFunction* source) {
 	SKDContext* const ctx = instancer->ctx;
-	const SKDIRModule* const module = instancer->module;
+	SKDIRModule* const module = instancer->module;
 	const SKDLength n_values = skd_slice_length(source->values);
 	SKDIRSpread spread;
-	SKDLength seeds = 0;
 	skd_bitset_init(ctx, &instancer->unknown, &instancer->scratch->allocator, n_values);
-	for skd_slice_each(const SKDIRValueInfo, info, source->values) {
-		seeds += info->def && skd_ir_opcode(info->def) == SKD_IR_GLOBAL
-		      && skd_ir_global_is_unset(skd_slice_load(module->globals, skd_ir_index(info->def, 0)));
-	}
-	if (seeds == 0) {
+	if (!skd_ir_find_unset(module, source, ctx)) {
 		return;
 	}
 	skd_ir_spread_init(&spread, module, source, &instancer->unknown, ctx);
@@ -384,9 +379,9 @@ static void skd_ir_instance_find_unknown(SKDIRInstancer* instancer, const SKDIRF
 			skd_ir_spread_mark(&spread, (SKDIRValue)value);
 		}
 	}
-	skd_ir_spread_run(&spread);
+	skd_ir_flow_run(&spread.flow);
 	skd_ir_visit(source, skd_ir_body(source), skd_ir_instance_mark_loop, &spread);
-	skd_ir_spread_fini(&spread);
+	skd_ir_flow_fini(&spread.flow);
 }
 
 // Whether a compile-time instruction is deferred until a constant has a value, as it is when it is
@@ -600,7 +595,7 @@ static SKDBool skd_ir_instance_build(SKDIRInstancer* instancer, const SKDIRFunct
 	} else if (opcode == SKD_IR_IV_CONST && !skd_ir_instance_deferred(instancer, source, inst)) {
 		*first = skd_ir_build_literal(builder, types[0], skd_vec_last(instancer->iv_values));
 		return true;
-	} else if (skd_ir_opcode_blocks(opcode) != 0) {
+	} else if (skd_ir_opcode_blocks((SKDIROpcode)opcode) != 0) {
 		return skd_ir_instance_nest(instancer, source, inst, values[0]);
 	} else if (opcode == SKD_IR_CALL_CONST) {
 		const SKDIRCallee callee = skd_slice_load(source->callees, *skd_slice_data(operands));
