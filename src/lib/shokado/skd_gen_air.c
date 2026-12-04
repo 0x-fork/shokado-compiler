@@ -295,11 +295,6 @@ static const struct {
 	{ 7, SKD_STRING_INIT("air.max_samplers"), SKD_AIR_SAMPLER_LIMIT }
 };
 
-static const SKDUint8 SKD_AIR_FAST[] = {
-#define SKD(name, text, selector, llvm, ...) llvm,
-#include "tab/ir_fast.inl"
-};
-
 static const SKDString SKD_AIR_COMPILE_OPTIONS[] = {
 	SKD_STRING_INIT("air.compile.denorms_disable"),
 	SKD_STRING_INIT("air.compile.fast_math_disable"),
@@ -376,11 +371,6 @@ static SKDUint32 skd_air_sampler_pointer(SKDAIR* air) {
 	return skd_llvmbc_pointer(air->llvm, sampler, 2);
 }
 
-static SKDBool skd_air_holds_handles(const SKDType* type) {
-	const SKDUint32 handles = 1u << SKD_TYPE_KIND_IMAGE | 1u << SKD_TYPE_KIND_SAMPLER;
-	return (skd_type_kind_mask(type) & handles) != 0;
-}
-
 static SKDUint32 skd_air_pad(SKDAIR* air, SKDUint32 type, SKDUint64 size, SKDUint64 stride) {
 	if (stride == size) {
 		return type;
@@ -452,7 +442,7 @@ static SKDUint32 skd_air_arg_type(SKDAIR* air, SKDIRBinding binding, const SKDTy
 			SKD_AIR_SPACES[SKD_SPACE_CONSTANT]);
 	} else if (skd_ir_bind_row((SKDIRBind)binding.kind)->set == SKD_IR_SET_TEXTURES) {
 		return skd_air_texture_pointer(air, target, compared);
-	} else if (!buffer || !skd_air_holds_handles(target)) {
+	} else if (!buffer || !skd_type_handles(target)) {
 		return skd_llvmbc_lower(air->llvm, type);
 	}
 	const SKDUint32 space = SKD_AIR_SPACES[skd_type_space_of(type)->as.space];
@@ -552,7 +542,7 @@ static SKDUint64 skd_air_bind(void* udata, SKDUint32 global, const SKDType* type
 	SKDUint64 bound = arg;
 	if (compared) {
 		bound = skd_llvmbc_bitcast(gen, arg, skd_air_texture_pointer(air, target, false));
-	} else if (buffer && skd_air_holds_handles(target)) {
+	} else if (buffer && skd_type_handles(target)) {
 		bound = skd_llvmbc_bitcast(gen, arg, skd_llvmbc_lower(gen, type));
 	}
 	if (!sampled) {
@@ -805,7 +795,7 @@ static SKDUint64 skd_air_argument(SKDAIR* air, SKDLength index) {
 		const SKDBool bytes = binding.kind == SKD_IR_BIND_IMMEDIATE;
 		const SKDBool storage = binding.kind == SKD_IR_BIND_STORAGE;
 		const SKDString access = storage ? SKD_STRING("air.read_write") : SKD_STRING("air.read");
-		const SKDBool indirect = skd_air_holds_handles(target);
+		const SKDBool indirect = skd_type_handles(target);
 		const SKDString buffer = indirect
 			? SKD_STRING("air.indirect_buffer")
 			: SKD_STRING("air.buffer");
@@ -1148,7 +1138,6 @@ static SKDUint64 skd_air_intrinsic(SKDLLVMBCGen* gen, SKDAIROp op, const SKDIRIn
 	return word && !by_result ? skd_llvmbc_zext(gen, call, lowered) : call;
 }
 
-#define skd_air_i32(air, v) skd_llvmbc_i32((air)->llvm, (v))
 
 static SKDUint64 skd_air_call(SKDAIR* air, SKDAIROp op, SKDString prefix, SKDScalarType scalar,
                               SKDUint32 lanes, SKDUint32 result, SKDLLVMBCValues args)
@@ -1263,13 +1252,13 @@ static SKDLength skd_air_coords(SKDAIR* air, const SKDIRInst* inst, const SKDTyp
 		coords[0] = skd_llvmbc_build_vector(gen, coord_type, skd_agg(SKDLLVMBCValues){ parts, lanes });
 		coords[n_coords++] = parts[lanes];
 		if (cube && image->as.image.layered) {
-			const SKDUint64 six = skd_air_i32(air, 6);
+			const SKDUint64 six = skd_llvmbc_i32(gen, 6);
 			coords[1] = skd_llvmbc_op(gen, SKD_IR_UREM, parts[lanes], six);
 			coords[n_coords++] = skd_llvmbc_op(gen, SKD_IR_UDIV, parts[lanes], six);
 		}
 	}
 	if (shifted) {
-		coords[n_coords++] = skd_llvmbc_splat(gen, skd_air_i32(air, 0), coord_type, lanes);
+		coords[n_coords++] = skd_llvmbc_splat(gen, skd_llvmbc_i32(gen, 0), coord_type, lanes);
 	}
 	return n_coords;
 }
@@ -1300,7 +1289,7 @@ static SKDUint64 skd_air_image(SKDAIR* air, SKDAIROp op, const SKDIRInst* inst) 
 		skd_array_push(args, skd_air_call_bare(air, SKD_AIR_OP_GET_READ_SAMPLER, sampler, empty));
 	}
 	if (depth) {
-		skd_array_push(args, skd_air_i32(air, 1));
+		skd_array_push(args, skd_llvmbc_i32(gen, 1));
 	}
 	for (SKDLength i = 0; i < n_coords; i++) {
 		skd_array_push(args, coords[i]);
@@ -1308,8 +1297,8 @@ static SKDUint64 skd_air_image(SKDAIR* air, SKDAIROp op, const SKDIRInst* inst) 
 	if (store) {
 		skd_array_push(args, skd_llvmbc_value(gen, inst, 2));
 	}
-	skd_array_push(args, indexed ? skd_llvmbc_index_value(gen, inst, 2, 32) : skd_air_i32(air, 0));
-	skd_array_push(args, skd_air_i32(air, skd_air_access(image)));
+	skd_array_push(args, indexed ? skd_llvmbc_index_value(gen, inst, 2, 32) : skd_llvmbc_i32(gen, 0));
+	skd_array_push(args, skd_llvmbc_i32(gen, skd_air_access(image)));
 	const SKDLLVMBCValues values = { skd_array_begin(args), skd_array_length(args) };
 	const SKDString none = SKD_STRING("");
 	const SKDUint64 call = skd_air_texture_call(air, op, image, depth, none, lanes, result, values);
@@ -1390,7 +1379,7 @@ static SKDUint64 skd_air_sample(SKDAIR* air, SKDAIROp op, const SKDIRInst* inst)
 	skd_array_push(args, skd_air_texture(air, inst, depth));
 	skd_array_push(args, skd_air_sampler(air, inst));
 	if (depth) {
-		skd_array_push(args, skd_air_i32(air, 1));
+		skd_array_push(args, skd_llvmbc_i32(gen, 1));
 	}
 	skd_array_push(args, skd_air_spatial(air, inst, image));
 	if (image->as.image.layered) {
@@ -1421,9 +1410,9 @@ static SKDUint64 skd_air_sample(SKDAIR* air, SKDAIROp op, const SKDIRInst* inst)
 		skd_array_push(args, least);
 	}
 	if (gather && !depth) {
-		skd_array_push(args, skd_air_i32(air, skd_ir_index(inst, 2)));
+		skd_array_push(args, skd_llvmbc_i32(gen, skd_ir_index(inst, 2)));
 	}
-	skd_array_push(args, skd_air_i32(air, 0));
+	skd_array_push(args, skd_llvmbc_i32(gen, 0));
 	const SKDLLVMBCValues values = { skd_array_begin(args), skd_array_length(args) };
 	for (SKDUint32 k = 0; k < n_calls; k++) {
 		if (each) {
@@ -1458,7 +1447,7 @@ static SKDUint64 skd_air_lod(SKDAIR* air, const SKDIRInst* inst) {
 	const SKDUint64 sampler = skd_air_sampler(air, inst);
 	const SKDUint64 texture = skd_air_texture(air, inst, depth);
 	const SKDUint64 at = skd_air_spatial(air, inst, image);
-	const SKDUint64 args[4] = { texture, sampler, at, skd_air_i32(air, 0) };
+	const SKDUint64 args[4] = { texture, sampler, at, skd_llvmbc_i32(gen, 0) };
 	const SKDLLVMBCValues values = { args, 4 };
 	const SKDString none = SKD_STRING("");
 	const SKDAIROp clamped = SKD_AIR_OP_CALCULATE_CLAMPED_LOD;
@@ -1482,7 +1471,7 @@ static SKDUint64 skd_air_query(SKDAIR* air, SKDAIROp op, const SKDIRInst* inst) 
 	const SKDUint64 texture = skd_air_texture(air, inst, depth);
 	const SKDUint64 level = has_level
 		? skd_llvmbc_index_value(gen, inst, 1, 32)
-		: skd_air_i32(air, 0);
+		: skd_llvmbc_i32(gen, 0);
 	const SKDUint64 args[2] = { texture, level };
 	const SKDLLVMBCValues texture_only = { args, 1 };
 	const SKDLLVMBCValues sized = { args, leveled ? 2u : 1u };
@@ -1586,9 +1575,9 @@ static void skd_air_fence(SKDAIR* air, SKDUint32 scope, SKDUint32 semantics) {
 	} else if (!(air->release->features & SKD_AIR_SCOPES)) {
 		skd_air_fail(air, "fences and atomics with memory orders need Metal 3.2");
 	}
-	const SKDUint64 memory = skd_air_i32(air, flags);
-	const SKDUint64 order = skd_air_i32(air, SKD_AIR_SEQ_CST);
-	const SKDUint64 threads = skd_air_i32(air, SKD_AIR_THREAD_SCOPES[scope]);
+	const SKDUint64 memory = skd_llvmbc_i32(air->llvm, flags);
+	const SKDUint64 order = skd_llvmbc_i32(air->llvm, SKD_AIR_SEQ_CST);
+	const SKDUint64 threads = skd_llvmbc_i32(air->llvm, SKD_AIR_THREAD_SCOPES[scope]);
 	const SKDUint64 args[3] = { memory, order, threads };
 	skd_air_call_bare(air, SKD_AIR_OP_ATOMIC_FENCE, 0, skd_agg(SKDLLVMBCValues){ args, 3 });
 }
@@ -1607,8 +1596,8 @@ static SKDUint64 skd_air_barrier(SKDAIR* air, const SKDIRInst* inst) {
 	}
 	const SKDBool simdgroup = skd_llvmbc_scope(air->llvm, inst, 0) == SKD_IR_SCOPE_SIMDGROUP;
 	const SKDUint32 reach = scoped ? scope : (SKDUint32)SKD_IR_SCOPE_WORKGROUP;
-	const SKDUint64 memory = skd_air_i32(air, flags);
-	const SKDUint64 threads = skd_air_i32(air, SKD_AIR_THREAD_SCOPES[reach]);
+	const SKDUint64 memory = skd_llvmbc_i32(air->llvm, flags);
+	const SKDUint64 threads = skd_llvmbc_i32(air->llvm, SKD_AIR_THREAD_SCOPES[reach]);
 	const SKDUint64 args[2] = { memory, threads };
 	const SKDAIROp op = (SKDAIROp)(SKD_AIR_OP_WG_BARRIER + simdgroup);
 	return skd_air_call_bare(air, op, 0, skd_agg(SKDLLVMBCValues){ args, 2 });
@@ -1626,7 +1615,7 @@ static SKDUint64 skd_air_vote(SKDAIR* air, SKDAIROp op, const SKDIRInst* inst) {
 	if (!ballot) {
 		return result;
 	}
-	const SKDUint64 zero = skd_air_i32(air, 0);
+	const SKDUint64 zero = skd_llvmbc_i32(gen, 0);
 	const SKDUint64 pair = skd_llvmbc_bitcast(gen, result, skd_llvmbc_vector(gen, 2, i32));
 	const SKDUint64 low = skd_llvmbc_extract_element(gen, i32, pair, 0);
 	const SKDUint64 high = skd_llvmbc_extract_element(gen, i32, pair, 1);
@@ -1714,11 +1703,11 @@ static SKDUint64 skd_air_pointer_atomic(SKDAIR* air, SKDAIROp op, const SKDIRIns
 	if (opcode != SKD_IR_ATOMICLOAD) {
 		skd_array_push(args, skd_llvmbc_value(gen, inst, 1 + swaps));
 	}
-	skd_array_push(args, skd_air_i32(air, SKD_AIR_RELAXED));
+	skd_array_push(args, skd_llvmbc_i32(gen, SKD_AIR_RELAXED));
 	if (swaps) {
-		skd_array_push(args, skd_air_i32(air, SKD_AIR_RELAXED));
+		skd_array_push(args, skd_llvmbc_i32(gen, SKD_AIR_RELAXED));
 	}
-	skd_array_push(args, skd_air_i32(air, SKD_AIR_THREAD_SCOPES[reach]));
+	skd_array_push(args, skd_llvmbc_i32(gen, SKD_AIR_THREAD_SCOPES[reach]));
 	skd_array_push(args, skd_llvmbc_constant_int(gen, 1, 1));
 	const SKDScalarType scalar = skd_type_scalar_of(target);
 	const SKDLLVMBCValues values = { skd_array_begin(args), skd_array_length(args) };
@@ -1769,11 +1758,11 @@ static SKDUint64 skd_air_texture_atomic(SKDAIR* air, SKDAIROp op, const SKDIRIns
 	if (!stores && !loads) {
 		skd_array_push(args, value);
 	}
-	skd_array_push(args, skd_air_i32(air, SKD_AIR_RELAXED));
+	skd_array_push(args, skd_llvmbc_i32(gen, SKD_AIR_RELAXED));
 	if (swaps) {
-		skd_array_push(args, skd_air_i32(air, SKD_AIR_RELAXED));
+		skd_array_push(args, skd_llvmbc_i32(gen, SKD_AIR_RELAXED));
 	}
-	skd_array_push(args, skd_air_i32(air, SKD_AIR_READ_WRITE));
+	skd_array_push(args, skd_llvmbc_i32(gen, SKD_AIR_READ_WRITE));
 	const SKDLLVMBCValues values = { skd_array_begin(args), skd_array_length(args) };
 	const SKDUint64 call = skd_air_texture_call(air, called, image, false, none, 4, result, values);
 	if (stores) {
@@ -1857,7 +1846,7 @@ static SKDUint64 skd_air_translate(void* udata, const SKDIRInst* inst) {
 }
 
 static const SKDLLVMBCTarget SKD_AIR_TARGET = {
-	SKD_STRING_INIT("AIR"), SKD_LLVMBC_LLVM13, 64, SKD_AIR_SPACES, SKD_AIR_FAST,
+	SKD_STRING_INIT("AIR"), SKD_LLVMBC_LLVM13, 64, SKD_AIR_SPACES,
 	SKD_LLVMBC_HIDDEN_CONTEXTS | SKD_LLVMBC_HIDDEN_GLOBALS,
 	SKD_NULLPTR, skd_air_lower_argument, skd_air_bind, skd_air_lower_return, skd_air_translate,
 	skd_air_lower_resource, SKD_NULLPTR

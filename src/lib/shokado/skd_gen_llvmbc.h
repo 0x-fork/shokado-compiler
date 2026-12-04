@@ -111,7 +111,6 @@ struct SKDLLVMBCTarget {
 	SKDLLVMBCVersion       version;
 	SKDUint32              index_bits;
 	const SKDUint8*        address_spaces;
-	const SKDUint8*        fast;
 	SKDUint64              flags;
 	SKDLLVMBCPrepare       prepare;        // prepares per-function state before translation
 	SKDLLVMBCLowerArgument lower_argument; // reads a builtin or a parameter binding of the entry
@@ -141,7 +140,6 @@ void skd_llvmbc_generate(SKDGenerator base, const SKDLLVMBCTarget* target, SKDLL
                          void* udata);
 void skd_llvmbc_translate(SKDLLVMBCGen* gen, SKDUint32 result);
 SKDUint32 skd_llvmbc_lower(SKDLLVMBCGen* gen, const SKDType* type);
-SKDUint32 skd_llvmbc_lower_struct(SKDLLVMBCGen* gen, const SKDType* type, SKDBool packed);
 SKDUint32 skd_llvmbc_void(SKDLLVMBCGen* gen);
 const SKDIRFunction* skd_llvmbc_function(const SKDLLVMBCGen* gen);
 SKDBool skd_llvmbc_declares(const SKDLLVMBCGen* gen, SKDUint32 global);

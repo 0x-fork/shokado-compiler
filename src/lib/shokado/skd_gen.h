@@ -21,16 +21,6 @@ enum SKDGenExtension {
 };
 typedef enum SKDGenExtension SKDGenExtension;
 
-enum SKDGenKind {
-	SKD_GEN_KIND_ANY,
-	SKD_GEN_KIND_BOOL,
-	SKD_GEN_KIND_INT,
-	SKD_GEN_KIND_SINT,
-	SKD_GEN_KIND_UINT,
-	SKD_GEN_KIND_FLOAT,
-	SKD_GEN_KIND_NUMBER
-};
-
 enum SKDLowerBit {
 #define SKD(name, ...) SKD_LOWER_BIT_##name,
 #include "tab/lower_pass.inl"
@@ -321,6 +311,7 @@ SKDStatus skd_gen_execute(SKDGenerator* generator, SKDLength size, SKDGenerator 
                           void (*execute)(void* udata));
 void skd_gen_check(SKDGenerator* generator, const SKDIRFunction* fn);
 void skd_gen_check_scope(const SKDGenerator* generator, SKDUint32 scope, SKDStatus status);
+SKDBool skd_gen_is_constant(const SKDIRInst* inst, const SKDBool* constants);
 SKDLayoutRule skd_gen_buffer_layout(const SKDType* contents);
 SKDString skd_gen_layout_name(SKDLayoutRule rule);
 SKDLayoutRule skd_gen_check_gl_buffer(SKDGenerator* generator, SKDIRBind bind, const SKDType* type);

@@ -166,12 +166,10 @@ static const struct {
 	SKDOperator     op;
 	SKDString       name;
 	SKDGenExtension extension;
-	SKDBool         math;
 } SKD_GLSL_OPCODES[] = {
 #define SKD(name, text, commutes, effect, results, least, most, types, kinds, op, bools, sints, \
             uints, floats, spirv, std450, glsl, llvm, fixed, dxil, air, extension, ...) \
-	{ SKD_OPERATOR_##op, SKD_STRING_INIT(glsl), SKD_GEN_EXT_##extension, \
-	  SKD_KINDS_##kinds == SKD_KINDS_FLOAT },
+	{ SKD_OPERATOR_##op, SKD_STRING_INIT(glsl), SKD_GEN_EXT_##extension },
 #include "tab/ir_opcode.inl"
 };
 
@@ -385,10 +383,8 @@ static const SKDType* skd_glsl_elem(const SKDType* type, SKDLength* count) {
 }
 
 static void skd_glsl_type(SKDGLSL* glsl, SKDStream* stream, const SKDType* type) {
-	const SKDType* base = type;
+	const SKDType* const base = skd_type_unarray(type);
 	SKDLength count = 0;
-	for (; skd_type_elem(base); base = skd_type_elem(base)) {
-	}
 	if (base->kind == SKD_TYPE_KIND_SCALAR) {
 		skd_glsl_scalar_name(glsl, stream, base->as.scalar, false);
 	} else if (base->kind == SKD_TYPE_KIND_VECTOR) {
@@ -532,17 +528,11 @@ static void skd_glsl_value(SKDGLSL* glsl, SKDStream* stream, const SKDType* type
 
 static SKDBool skd_glsl_out_of_range(const SKDGLSL* glsl, const SKDIRInst* inst) {
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
-	const SKDIRValues operands = skd_ir_operands(inst);
-	const SKDLength last = skd_slice_length(operands) - 1;
-	if ((opcode != SKD_IR_EXTRACT && opcode != SKD_IR_INSERT && opcode != SKD_IR_ACCESS)
-	 || !skd_ir_is_literal_at(inst, last))
-	{
-		return false;
-	}
-	const SKDUint32 at = skd_slice_load(operands, last);
-	const SKDType* const type = skd_type_nonref(skd_glsl_type_of(glsl, skd_ir_index(inst, 0)));
-	const SKDLength length = skd_type_length(type);
-	return at > 0x7fffffff || (length != 0 && at >= length);
+	const SKDLength last = skd_slice_length(skd_ir_operands(inst)) - 1;
+	const SKDIRFunction* const fn = glsl->base.function;
+	return (opcode == SKD_IR_EXTRACT || opcode == SKD_IR_INSERT || opcode == SKD_IR_ACCESS)
+	    && skd_ir_is_literal_at(inst, last)
+	    && (skd_ir_index(inst, last) > 0x7fffffff || !skd_ir_is_constant(fn, inst, last));
 }
 
 static SKDGLSLIndex skd_glsl_index(const SKDGLSL* glsl, const SKDIRInst* inst) {
@@ -1455,18 +1445,6 @@ static void skd_glsl_loop(SKDGLSL* glsl, SKDStream* stream, const SKDGLSLFrame* 
 	skd_glsl_line(stream, frame, "}}\n");
 }
 
-static SKDBool skd_glsl_is_constant(const SKDGLSL* glsl, const SKDIRInst* inst) {
-	if (skd_ir_opcode(inst) != SKD_IR_CONSTRUCT) {
-		return false;
-	}
-	for skd_slice_enumerate(i, skd_ir_operands(inst)) {
-		if (!skd_ir_is_literal_at(inst, i) && !glsl->constants[skd_ir_index(inst, i)]) {
-			return false;
-		}
-	}
-	return true;
-}
-
 static void skd_glsl_define(SKDGLSL* glsl, SKDStream* stream, const SKDGLSLFrame* frame,
                             const SKDIRBlock* block, const SKDIRInst* inst)
 {
@@ -1477,10 +1455,10 @@ static void skd_glsl_define(SKDGLSL* glsl, SKDStream* stream, const SKDGLSLFrame
 	if (!result) {
 		skd_glsl_fail(glsl, "the GLSL target does not have '{}'", SKD_IR_OPCODES[opcode].name);
 	}
-	const SKDBool precise = SKD_GLSL_OPCODES[opcode].math
+	const SKDBool precise = SKD_IR_OPCODES[opcode].kinds == SKD_KINDS_FLOAT
 	                     && (fast & SKD_IR_FAST_TRANSFORMS) != SKD_IR_FAST_TRANSFORMS
 	                     && skd_type_kinds(type) == 1u << SKD_SCALAR_KIND_FLOAT;
-	const SKDBool constant = skd_glsl_is_constant(glsl, inst);
+	const SKDBool constant = skd_gen_is_constant(inst, glsl->constants);
 	glsl->constants[result] = constant;
 	const SKDString qualifier = precise
 		? SKD_STRING("precise ")

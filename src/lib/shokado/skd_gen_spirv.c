@@ -29,12 +29,10 @@ static const struct {
 	SKDUint16       code;
 	SKDUint16       number;
 	SKDGenExtension extension;
-	SKDBool         math;
 } SKD_SPIRV_OPCODES[] = {
 #define SKD(name, text, commutes, effect, results, least, most, types, kinds, token, bools, sints, \
             uints, floats, spirv, std450, glsl, llvm, fixed, dxil, air, extension, ...) \
-	{ SKD_SPV_OP_##spirv, std450, SKD_GEN_EXT_##extension, \
-	  SKD_GEN_KIND_##kinds == SKD_GEN_KIND_FLOAT },
+	{ SKD_SPV_OP_##spirv, std450, SKD_GEN_EXT_##extension },
 #include "tab/ir_opcode.inl"
 };
 
@@ -190,15 +188,14 @@ struct SKDSPIRVIndex {
 // The base of every pointer value is recorded.
 struct SKDSPIRVValue {
 	SKDUint32 id;
-	SKDUint32 base;     // variable or parameter the pointer starts from
+	SKDUint32 base;  // variable or parameter the pointer starts from
 	SKDUint32 sampler;
-	SKDUint32 last;     // index of the chain in SKDSPIRV::indexes, linked back to the first
+	SKDUint32 last;  // index of the chain in SKDSPIRV::indexes, linked back to the first
 	SKDUint32 count;
-	SKDUint8  space;    // storage class of the pointer
+	SKDUint8  space; // storage class of the pointer
 	SKDUint8  layout;
-	SKDUint8  constant; // the ID is a constant of the module
-	SKDUint8  chain;    // read by something other than an access and needs an access chain
-	SKDUint8  read;     // used as something other than the value a store writes
+	SKDUint8  chain; // read by something other than an access and needs an access chain
+	SKDUint8  read;  // used as something other than the value a store writes
 	SKDUint8  heap;
 	SKDUint8  format;
 	SKDUint8  joined;
@@ -270,6 +267,7 @@ struct SKDSPIRV {
 	SKDTable                          global_of;                         // global of each variable in variable_of, by its ID, backed by a scratch arena of the context
 	SKDMap(SKDUint64, SKDSPIRVStruct) structs;                           // backed by a scratch arena of the context
 	SKDVec(SKDSPIRVValue)             values;                            // one per value of the function being written, backed by a scratch arena of the context
+	SKDVec(SKDBool)                   constants;                         // one per value, true for a constant of the module, backed by a scratch arena of the context
 	SKDBitset                         nonuniform;
 	SKDVec(SKDSPIRVIndex)             indexes;                           // backed by a scratch arena of the context
 	SKDVec(SKDUint32)                 functions;                         // ID of each function once called, backed by a scratch arena of the context
@@ -1052,7 +1050,7 @@ static SKDSPIRVValue* skd_spirv_record_base(SKDSPIRV* spirv, SKDIRValue value, S
 {
 	const SKDSPIRVValue record = {
 		id, id, 0, (SKDUint32)skd_vec_length(spirv->indexes), 0, (SKDUint8)space, (SKDUint8)layout, 0,
-		0, 0, 0, 0, 0
+		0, 0, 0, 0
 	};
 	spirv->values[value] = record;
 	return &spirv->values[value];
@@ -1348,18 +1346,6 @@ static SKDLength skd_spirv_splat_end(SKDIROpcode opcode) {
 	}
 }
 
-static SKDBool skd_spirv_is_constant(const SKDSPIRV* spirv, const SKDIRInst* inst,
-                                     const SKDType* type)
-{
-	const SKDIRValues operands = skd_ir_operands(inst);
-	for skd_slice_enumerate(i, operands) {
-		if (!skd_ir_is_literal_at(inst, i) && !spirv->values[skd_slice_load(operands, i)].constant) {
-			return false;
-		}
-	}
-	return skd_slice_length(operands) == skd_type_length(type);
-}
-
 static SKDUint32 skd_spirv_expression(SKDSPIRV* spirv, const SKDIRInst* inst) {
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
 	const SKDType* const type = skd_spirv_type_of(spirv, skd_ir_result(inst));
@@ -1423,9 +1409,9 @@ static SKDUint32 skd_spirv_expression(SKDSPIRV* spirv, const SKDIRInst* inst) {
 	default: break;
 	}
 	skd_spirv_splat_operands(spirv, inst, operands, skd_spirv_splat_end(opcode));
-	if (opcode == SKD_IR_CONSTRUCT && skd_spirv_is_constant(spirv, inst, type)) {
+	if (skd_gen_is_constant(inst, spirv->constants) && count == skd_type_length(type)) {
 		// construct($1, $2) -> OpConstantComposite of $1 and $2
-		spirv->values[skd_ir_result(inst)].constant = true;
+		spirv->constants[skd_ir_result(inst)] = true;
 		return skd_spirv_constant_composite(spirv, id, operands, count);
 	} else if (SKD_SPIRV_OPCODES[opcode].number != 0) {
 		const SKDGenExtension set = SKD_SPIRV_OPCODES[opcode].extension;
@@ -1532,8 +1518,7 @@ static void skd_spirv_access(SKDSPIRV* spirv, const SKDIRInst* inst) {
 	SKDSPIRVIndex index = skd_spirv_index_of(spirv, inst, 1);
 	const SKDSPIRVValue record = {
 		0, pointer.base, 0, (SKDUint32)skd_vec_length(spirv->indexes), pointer.count + 1,
-		pointer.space, pointer.layout, 0, spirv->values[result].chain, spirv->values[result].read, 0, 0,
-		0
+		pointer.space, pointer.layout, spirv->values[result].chain, spirv->values[result].read, 0, 0, 0
 	};
 	// The access links its index to the chain of its pointer, in place of copying the chain.
 	index.parent = pointer.count != 0 ? pointer.last + 1 : 0;
@@ -2306,7 +2291,8 @@ static void skd_spirv_block(SKDSPIRV* spirv, const SKDIRBlock* block, SKDLength 
 		for (SKDLength n = skd_slice_length(block->insts), i = from; i < n; i++) {
 			const SKDIRInst* const inst = skd_slice_addr(block->insts, i)->inst;
 			const SKDIROpcode opcode = skd_ir_opcode(inst);
-			spirv->fast_math = SKD_SPIRV_OPCODES[opcode].math ? mode : spirv->fast_math_default;
+			const SKDBool math = SKD_IR_OPCODES[opcode].kinds == SKD_KINDS_FLOAT;
+			spirv->fast_math = math ? mode : spirv->fast_math_default;
 			spirv->fast = fast;
 			skd_spirv_inst(spirv, inst, after);
 			after = opcode == SKD_IR_IF || opcode == SKD_IR_LOOP
@@ -2382,6 +2368,7 @@ static void skd_spirv_begin(SKDSPIRV* spirv, const SKDIRFunction* function) {
 	skd_bitset_resize(spirv->base.ctx, &spirv->nonuniform, skd_slice_length(function->values));
 	skd_ir_find_nonuniform(spirv->base.module, function, &spirv->nonuniform, spirv->base.ctx);
 	skd_vec_clear(spirv->values);
+	skd_vec_clear(spirv->constants);
 	skd_vec_clear(spirv->sections[SKD_SPIRV_HEAD]);
 	skd_vec_clear(spirv->sections[SKD_SPIRV_LOCALS]);
 	skd_vec_clear(spirv->sections[SKD_SPIRV_BODY]);
@@ -2390,6 +2377,7 @@ static void skd_spirv_begin(SKDSPIRV* spirv, const SKDIRFunction* function) {
 	skd_vec_clear(spirv->loops);
 	skd_vec_clear(spirv->labels);
 	skd_vec_resize(spirv->base.ctx, spirv->values, skd_slice_length(function->values));
+	skd_vec_resize(spirv->base.ctx, spirv->constants, skd_slice_length(function->values));
 	skd_ir_visit(function, skd_ir_body(function), skd_spirv_mark_uses, spirv);
 }
 
@@ -3026,7 +3014,7 @@ static void skd_spirv_write(SKDSPIRV* spirv, SKDStream* stream) {
 	V(o, globals, SKDUint32, 16) V(o, selections, SKDSPIRVSelection, 16) \
 	V(o, loops, SKDSPIRVLoop, 8) V(o, labels, SKDUint32, 32) V(o, variable_of, SKDUint32, 16) \
 	V(o, blocks, SKDUint32, 16) V(o, access, SKDUint8, 16) V(o, samples, SKDUint8, 16) \
-	V(o, formats, SKDUint8, 16) V(o, immediates, SKDIRImmediate, 8)
+	V(o, formats, SKDUint8, 16) V(o, immediates, SKDIRImmediate, 8) V(o, constants, SKDBool, 256)
 
 static void skd_spirv_init(SKDSPIRV* spirv) {
 	SKDGenerator* const base = &spirv->base;
