@@ -8911,7 +8911,8 @@ static const SKDType* bto_sema_collect_callees(BTOSema* sema, const BTOASTNode* 
 		? bto_ast_expr(node)->target
 		: SKD_NULLPTR;
 	if (target && target->kind == BTO_AST_FN && (bto_ast_body(target) || !bto_ast_primitive(target))
-	 && !skd_set_find(skd_pointer, seen, target, &found))
+	 && !skd_set_find(skd_pointer, seen, target, &found)
+	 && !bto_build_find_function(sema->build, target, &found))
 	{
 		skd_set_insert(ctx, skd_pointer, seen, target);
 		skd_vec_push(ctx, *fns, (BTOASTNode*)target);

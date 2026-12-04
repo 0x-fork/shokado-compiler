@@ -759,6 +759,20 @@ def cse_siblings():
 	scales('cse', 2000, compiled('cse', siblings, '--opt'))
 
 
+def const_chain(n):
+	fns = ['const fn c%d(x: u32) -> u32 { if x == 0 { return 0; } return c%d(x - 1) + 1; }' % (k, k - 1)
+		for k in range(1, n + 1)]
+	consts = ['const K%d = c%d(0);' % (k, k) for k in range(1, n + 1)]
+	return '\n'.join(['const fn c0(x: u32) -> u32 { return x; }'] + fns + consts
+		+ ['fn main() -> u32 { return K%d; }' % n]) + '\n'
+
+
+# Each body in a chain of const fns called at compile time, deepest last, is walked once.
+@test
+def const_fn_chain():
+	scales('const-chain', 1000, compiled('const-chain', const_chain))
+
+
 @test
 def algebra_numbers():
 	ir = expect(opt_ir('optalgebra-numbers'))
