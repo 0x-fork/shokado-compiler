@@ -10,6 +10,7 @@
 #include "skd_const.h"
 
 typedef struct SKDIRVerifyOwners SKDIRVerifyOwners;
+typedef struct SKDIRVerifyCall   SKDIRVerifyCall;
 
 enum SKDIRVerifyVisit {
 	SKD_IR_VERIFY_NEW, SKD_IR_VERIFY_OPEN, SKD_IR_VERIFY_DONE
@@ -25,6 +26,11 @@ struct SKDIRVerifyOwners {
 	SKDLength         depth; // in ifs and loops
 	SKDUint32         region;
 	const SKDIRInst*  loop_const;
+};
+
+struct SKDIRVerifyCall {
+	const SKDIRModule* module;
+	SKDContext*        ctx;
 };
 
 static void skd_ir_verify_block(SKDIRVerifier* verifier, const SKDIRBlock* block,
@@ -1776,23 +1782,22 @@ static void skd_ir_verify_module(SKDIRVerifier* verifier) {
 }
 
 static void skd_ir_verify_execute(void* udata) {
-	SKDIRVerifier* const verifier = (SKDIRVerifier*)udata;
-	SKDContext* const ctx = verifier->ctx;
-	skd_ir_verifier_init(verifier, verifier->module, ctx);
-	const SKDLength count = skd_slice_length(verifier->module->functions);
-	verifier->starts = skd_acquire_scratch_vec(ctx, SKDLength, count + 1);
-	skd_vec_resize(ctx, verifier->starts, count + 1);
-	skd_ir_verify_module(verifier);
-	skd_release_scratch_vec(ctx, verifier->starts);
-	skd_ir_verifier_fini(verifier);
+	const SKDIRVerifyCall* const call = (const SKDIRVerifyCall*)udata;
+	SKDContext* const ctx = call->ctx;
+	const SKDLength count = skd_slice_length(call->module->functions);
+	SKDIRVerifier verifier;
+	skd_ir_verifier_init(&verifier, call->module, ctx);
+	verifier.starts = skd_acquire_scratch_vec(ctx, SKDLength, count + 1);
+	skd_vec_resize(ctx, verifier.starts, count + 1);
+	skd_ir_verify_module(&verifier);
+	skd_release_scratch_vec(ctx, verifier.starts);
+	skd_ir_verifier_fini(&verifier);
 }
 
 SKDStatus skd_ir_verify(const SKDIRModule* module, SKDContext* ctx) {
-	SKDIRVerifier verifier;
+	SKDIRVerifyCall call = { module, ctx };
 	skd_profile_begin(ctx, SKD_STRING("verify"));
-	verifier.module = module;
-	verifier.ctx = ctx;
-	const SKDStatus status = skd_context_execute(ctx, skd_ir_verify_execute, &verifier);
+	const SKDStatus status = skd_context_execute(ctx, skd_ir_verify_execute, &call);
 	return skd_profile_end(ctx, status);
 }
 
