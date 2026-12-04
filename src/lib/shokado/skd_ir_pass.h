@@ -6,6 +6,15 @@
 SKD_EXTERN_C_BEGIN
 
 typedef struct SKDIRPass SKDIRPass;
+typedef struct SKDIRSite SKDIRSite;
+
+// Where a value is defined, by block and slot, and how many operands read it. Arguments are defined
+// at slot 0 of the body.
+struct SKDIRSite {
+	SKDIRBlock* block;
+	SKDLength   index;
+	SKDUint32   uses;
+};
 
 typedef void (*SKDIRPassWalk)(SKDIRPass* pass);
 typedef void (*SKDIRPassVisit)(SKDIRPass* pass, SKDIRBlock* block);
@@ -32,6 +41,7 @@ struct SKDIRPass {
 	const SKDUint16*     effects;
 	const SKDUint32*     order;
 	const SKDUint64*     wants;       // opcodes the walk rewrites, or null for all of them
+	SKDIRSite*           sites;       // of each value when the walk began, made on the first ask
 };
 
 void skd_ir_pass_init(SKDIRPass* pass, SKDIRModule* module, SKDContext* ctx);
@@ -58,6 +68,7 @@ void skd_ir_pass_store(SKDIRPass* pass, SKDIRBlock* block, SKDVec(SKDIRSlot) out
 void skd_ir_pass_prune_incoming(const SKDIRPass* pass, const SKDIRInst* branch, SKDIRSlot* phis,
                                 SKDLength count);
 void skd_ir_pass_effects(SKDIRPass* pass);
+SKDIRSite* skd_ir_pass_sites(SKDIRPass* pass);
 SKDUint16 skd_ir_pass_effect_of(const SKDUint16* effects, const SKDIRInst* inst);
 SKDBool skd_ir_pass_generic(const SKDIRPass* pass, const SKDIRInst* inst);
 SKDIRValue skd_ir_pass_add_params(SKDIRPass* pass, const SKDType* const* types, SKDLength count);

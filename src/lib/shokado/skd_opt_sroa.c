@@ -21,8 +21,7 @@ struct SKDOptSROAShape {
 struct SKDOptSROA {
 	SKDIRPass                               pass;
 	SKDLength*                              first;   // one past where the leaves of each value start, 0 for none yet, backed by SKDIRPass::scratch
-	SKDLength*                              at;      // index just after the instruction defining each value, backed by SKDIRPass::scratch
-	SKDIRBlock**                            in;      // block of the instruction defining each value, backed by SKDIRPass::scratch
+	SKDIRSite*                              sites;   // of the walk, from skd_ir_pass_sites
 	SKDVec(SKDIROperand)                    leaves;  // backed by a scratch arena of the context
 	SKDMap(const SKDType*, SKDOptSROAShape) shapes;  // of each type, backed by a scratch arena of the context
 	SKDSet(const SKDType*)                  indexed; // types indexed at run time, backed by a scratch arena of the context
@@ -140,7 +139,9 @@ static SKDLength skd_opt_sroa_leaves(SKDOptSROA* sroa, SKDIRValue value) {
 		return sroa->first[value] - 1;
 	}
 	const SKDType* const type = skd_opt_sroa_type(sroa, value);
-	skd_opt_sroa_extract(sroa, sroa->in[value], sroa->at[value], value, type);
+	const SKDIRSite site = sroa->sites[value];
+	const SKDLength at = skd_ir_value_def(sroa->pass.function, value) ? site.index + 1 : 0;
+	skd_opt_sroa_extract(sroa, site.block, at, value, type);
 	skd_opt_sroa_assign_leaves(sroa, value, start);
 	return start;
 }
@@ -283,12 +284,6 @@ static void skd_opt_sroa_place(SKDOptSROA* sroa, SKDIRBlock* block) {
 			const SKDIRInst* const inst = skd_slice_addr(block->insts, at)->inst;
 			const SKDIROpcode opcode = skd_ir_opcode(inst);
 			const SKDIRValues operands = skd_ir_operands(inst);
-			const SKDIRValue result = skd_ir_result(inst);
-			const SKDUint32 n_results = skd_ir_pass_results(&sroa->pass, inst);
-			for (SKDUint32 j = 0; j < n_results; j++) {
-				sroa->in[result + j] = block;
-				sroa->at[result + j] = at + 1;
-			}
 			if ((opcode == SKD_IR_EXTRACT && !skd_ir_is_constant(fn, inst, 1))
 			 || (opcode == SKD_IR_INSERT && !skd_ir_is_constant(fn, inst, 2)))
 			{
@@ -330,11 +325,7 @@ static void skd_opt_sroa_function(SKDIRPass* pass) {
 	skd_vec_clear(sroa->offsets);
 	sroa->cost = 0;
 	sroa->first = SKD_ALLOC_ARRAY(ctx, allocator, SKDLength, pass->values, true);
-	sroa->at = SKD_ALLOC_ARRAY(ctx, allocator, SKDLength, pass->values, true);
-	sroa->in = SKD_ALLOC_ARRAY(ctx, allocator, SKDIRBlock*, pass->values, true);
-	for skd_slice_each(const SKDIRValue, elem, fn->args) {
-		sroa->in[*elem] = skd_ir_body(fn);
-	}
+	sroa->sites = skd_ir_pass_sites(pass);
 	skd_opt_sroa_place(sroa, skd_ir_body(fn));
 	for skd_slice_each(const SKDIRValue, elem, fn->args) {
 		sroa->cost += 2 * skd_opt_sroa_count(sroa, skd_opt_sroa_type(sroa, *elem));

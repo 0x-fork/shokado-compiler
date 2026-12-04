@@ -40,19 +40,19 @@ void skd_profile_begin(SKDContext* ctx, SKDString name) {
 		return;
 	}
 	const SKDSpan span = { name, clock->now(clock->udata), 0 };
-	if (ctx->spans || skd_vec_new(ctx, ctx->spans, ctx->system->allocator, 64)) {
+	const SKDAllocator* const allocator = ctx->system->allocator;
+	if ((ctx->spans || skd_vec_new(ctx, ctx->spans, allocator, 64))
+	 && (ctx->open || skd_vec_new(ctx, ctx->open, allocator, 16)))
+	{
+		skd_vec_push(ctx, ctx->open, (SKDUint32)skd_vec_length(ctx->spans));
 		skd_vec_push(ctx, ctx->spans, span);
 	}
 }
 
 SKDStatus skd_profile_end(SKDContext* ctx, SKDStatus status) {
 	const SKDClock* const clock = ctx->system->clock;
-	SKDLength at = skd_vec_length(ctx->spans);
-	while (at != 0 && ctx->spans[at - 1].end != 0) {
-		at--;
-	}
-	if (at != 0) {
-		ctx->spans[at - 1].end = clock->now(clock->udata);
+	if (skd_vec_length(ctx->open) != 0) {
+		ctx->spans[skd_vec_pop(ctx->open)].end = clock->now(clock->udata);
 	}
 	return status;
 }
@@ -94,7 +94,7 @@ void skd_report_(SKDContext* ctx, SKDDiagnostic diag, SKDString format, const SK
 SKDStatus skd_context_execute(SKDContext* ctx, void (*fn)(void* udata), void* udata) {
 	SKDExcept* const outer = ctx->env;
 	SKDArena* const acquired = ctx->acquired;
-	const SKDLength n_spans = skd_vec_length(ctx->spans);
+	const SKDLength n_open = skd_vec_length(ctx->open);
 	SKDExcept env;
 	ctx->env = &env;
 	const SKDBool returned = skd_except_execute(ctx, &env, fn, udata);
@@ -106,11 +106,8 @@ SKDStatus skd_context_execute(SKDContext* ctx, void (*fn)(void* udata), void* ud
 	while (ctx->acquired != acquired) {
 		skd_release_scratch(ctx, ctx->acquired);
 	}
-	for (SKDLength n = skd_vec_length(ctx->spans), i = n_spans; i < n; i++) {
-		SKDSpan* const span = &ctx->spans[i];
-		if (span->end == 0) {
-			span->end = clock->now(clock->udata);
-		}
+	while (skd_vec_length(ctx->open) > n_open) {
+		ctx->spans[skd_vec_pop(ctx->open)].end = clock->now(clock->udata);
 	}
 	skd_raise(ctx, ctx->raised);
 	return ctx->raised;
@@ -265,6 +262,7 @@ static void skd_context_free_all(SKDContext* ctx, SKDArena* list) {
 SKDBool skd_context_fini(SKDContext* ctx) {
 	const SKDBool released = !ctx->acquired;
 	skd_vec_delete(ctx->spans);
+	skd_vec_delete(ctx->open);
 	skd_buffer_stream_fini(&ctx->message);
 	skd_context_free_all(ctx, ctx->acquired);
 	skd_context_free_all(ctx, ctx->free);

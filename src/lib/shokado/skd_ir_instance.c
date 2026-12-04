@@ -871,20 +871,13 @@ static SKDBool skd_ir_clone_shared(const SKDType* type) {
 static SKDBool skd_ir_clone_heaped(const SKDIRModule* module, const SKDIRFunction* fn,
                                    SKDIRValue value)
 {
-	const SKDIRInst* inst = skd_slice_addr(fn->values, value)->def;
-	for (; inst; inst = skd_slice_addr(fn->values, value)->def) {
-		const SKDIROpcode opcode = skd_ir_opcode(inst);
-		if (opcode == SKD_IR_GLOBAL) {
-			const SKDIRGlobal* const global = skd_slice_load(module->globals, skd_ir_index(inst, 0));
-			return global->binding.kind == SKD_IR_BIND_HEAP;
-		} else if (opcode != SKD_IR_LOAD && opcode != SKD_IR_ACCESS && opcode != SKD_IR_EXTRACT
-		        && opcode != SKD_IR_LAYER)
-		{
-			return false;
-		}
-		value = skd_ir_index(inst, 0);
+	static const SKDIROpcode STEPS[] = { SKD_IR_LOAD, SKD_IR_ACCESS, SKD_IR_EXTRACT, SKD_IR_LAYER };
+	const SKDIRValue traced = skd_ir_trace(fn, value, STEPS, SKD_COUNTOF(STEPS));
+	const SKDIRInst* const root = skd_ir_value_def(fn, traced);
+	if (!root || skd_ir_opcode(root) != SKD_IR_GLOBAL) {
+		return false;
 	}
-	return false;
+	return skd_slice_load(module->globals, skd_ir_index(root, 0))->binding.kind == SKD_IR_BIND_HEAP;
 }
 
 static SKDBool skd_ir_clone_trace(SKDIRInstancer* instancer, const SKDIRFunction* fn,

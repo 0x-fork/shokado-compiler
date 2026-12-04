@@ -13,11 +13,10 @@ struct SKDLowerLayersFound {
 };
 
 struct SKDLowerLayers {
-	SKDIRPass      pass;
-	SKDLowerPlace* places;
-	SKDIROperand*  indices;
-	SKDUint32*     uses;
-	SKDUint8*      has_index;
+	SKDIRPass     pass;
+	SKDIRSite*    sites; // of the walk, from skd_ir_pass_sites
+	SKDIROperand* indices;
+	SKDUint8*     has_index;
 };
 
 static const SKDIRInst* skd_lower_layers_def(const SKDLowerLayers* layers, SKDIRValue value) {
@@ -159,7 +158,7 @@ static void skd_lower_layers_visit(SKDIRPass* pass, SKDIRBlock* block, SKDLength
 	if (opcode != SKD_IR_LAYER && !layers->has_index[layer] && !queried) {
 		SKDIROperand operands[SKD_IR_LIMIT];
 		const SKDLength n_operands = skd_slice_length(skd_ir_operands(chosen));
-		const SKDLowerPlace place = layers->places[layer];
+		const SKDLowerPlace place = skd_lower_site(layers->sites, layer);
 		for (SKDLength i = 0; i < n_operands; i++) {
 			const SKDIRValue in = skd_lower_value_at(chosen, i);
 			const SKDBool skip = in == SKD_IR_VALUE_NONE || (opcode == SKD_IR_SELECT && i == 0);
@@ -191,9 +190,9 @@ static void skd_lower_layers_visit(SKDIRPass* pass, SKDIRBlock* block, SKDLength
 		const SKDIROperand coord = skd_lower_layers_coordinate(layers, here, inst, target, index, type);
 		skd_ir_store_operand(inst, 1, coord);
 	}
-	layers->uses[image]--;
+	layers->sites[image].uses--;
 	if (found.base != SKD_IR_VALUE_NONE) {
-		layers->uses[found.base]++;
+		layers->sites[found.base].uses++;
 	}
 	pass->changed++;
 }
@@ -204,14 +203,14 @@ static void skd_lower_layers_sweep(SKDLowerLayers* layers, SKDIRInst* inst) {
 	const SKDType* const type = skd_ir_edit_type(&layers->pass.editor, result);
 	const SKDBool chosen = opcode == SKD_IR_LAYER || opcode == SKD_IR_SAMPLED
 	                    || opcode == SKD_IR_PHI || opcode == SKD_IR_SELECT;
-	if (!chosen || type->kind != SKD_TYPE_KIND_IMAGE || layers->uses[result] != 0) {
+	if (!chosen || type->kind != SKD_TYPE_KIND_IMAGE || layers->sites[result].uses != 0) {
 		return;
 	}
 	SKDArray(SKDIRValue, SKD_IR_LIMIT) unused;
 	skd_array_init(unused);
 	for skd_slice_enumerate(i, skd_ir_operands(inst)) {
 		const SKDIRValue value = skd_lower_value_at(inst, i);
-		if (value != SKD_IR_VALUE_NONE && --layers->uses[value] == 0) {
+		if (value != SKD_IR_VALUE_NONE && --layers->sites[value].uses == 0) {
 			skd_array_push(unused, value);
 		}
 	}
@@ -230,25 +229,9 @@ static void skd_lower_layers_function(SKDIRPass* pass) {
 	const SKDIRFunction* const fn = pass->function;
 	const SKDAllocator* const scratch = &pass->scratch->allocator;
 	const SKDLength n_values = pass->values;
-	layers->places = SKD_ALLOC_ARRAY(ctx, scratch, SKDLowerPlace, n_values, true);
+	layers->sites = skd_ir_pass_sites(pass);
 	layers->indices = SKD_ALLOC_ARRAY(ctx, scratch, SKDIROperand, n_values, true);
-	layers->uses = SKD_ALLOC_ARRAY(ctx, scratch, SKDUint32, n_values, true);
 	layers->has_index = SKD_ALLOC_ARRAY(ctx, scratch, SKDUint8, n_values, true);
-	for skd_slice_each(SKDIRBlock* const, block, fn->blocks) {
-		for skd_slice_enumerate(j, (*block)->insts) {
-			const SKDIRInst* const inst = skd_slice_addr((*block)->insts, j)->inst;
-			const SKDIRValue result = skd_ir_result(inst);
-			const SKDLowerPlace at = { *block, j };
-			for skd_slice_enumerate(k, skd_ir_operands(inst)) {
-				if (skd_lower_value_at(inst, k) != SKD_IR_VALUE_NONE) {
-					layers->uses[skd_ir_index(inst, k)]++;
-				}
-			}
-			if (result != SKD_IR_VALUE_NONE) {
-				layers->places[result] = at;
-			}
-		}
-	}
 	skd_ir_pass_each(pass, skd_lower_layers_visit);
 	for skd_slice_each(SKDIRBlock* const, block, fn->blocks) {
 		for skd_slice_each(const SKDIRSlot, slot, (*block)->insts) {

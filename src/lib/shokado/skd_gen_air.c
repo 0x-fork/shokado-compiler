@@ -1142,7 +1142,7 @@ static SKDUint64 skd_air_intrinsic(SKDLLVMBCGen* gen, SKDAIROp op, const SKDIRIn
 	const SKDLLVMBCValues values = { skd_array_begin(args), skd_array_length(args) };
 	const SKDUint64 call = skd_llvmbc_intrinsic(gen, name, returned, values, attributes);
 	if (local) {
-		const SKDUint64 loaded = skd_llvmbc_load(gen, local, lowered, skd_llvmbc_alignment(result));
+		const SKDUint64 loaded = skd_llvmbc_load(gen, local, lowered, result->natural);
 		skd_llvmbc_map_value(gen, skd_ir_result(inst) + 1, loaded);
 	}
 	return word && !by_result ? skd_llvmbc_zext(gen, call, lowered) : call;
@@ -1708,7 +1708,7 @@ static SKDUint64 skd_air_pointer_atomic(SKDAIR* air, SKDAIROp op, const SKDIRIns
 	skd_array_push(args, pointer);
 	if (swaps) {
 		const SKDUint64 expected = skd_llvmbc_local(gen, target);
-		skd_llvmbc_store(gen, expected, skd_llvmbc_value(gen, inst, 1), skd_llvmbc_alignment(target));
+		skd_llvmbc_store(gen, expected, skd_llvmbc_value(gen, inst, 1), target->natural);
 		skd_array_push(args, expected);
 	}
 	if (opcode != SKD_IR_ATOMICLOAD) {

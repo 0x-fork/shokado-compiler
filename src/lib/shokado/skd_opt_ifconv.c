@@ -72,14 +72,20 @@ static SKDBool skd_opt_ifconv_is_convertible(const SKDIRPass* pass, const SKDIRB
 		if (arm->fast != block->fast || skd_ir_opcode(tail) != SKD_IR_YIELD) {
 			return false;
 		}
+		n_moved += skd_slice_length(arm->insts) - 1;
+	}
+	if (n_moved > SKD_OPT_IFCONV_LIMIT) {
+		return false;
+	}
+	for (SKDLength i = 0; i < 2; i++) {
+		const SKDIRBlock* const arm = skd_ir_block(fn, inst, i);
 		for (SKDLength n = skd_slice_length(arm->insts) - 1, j = 0; j < n; j++) {
 			if (!skd_opt_ifconv_speculates(pass, skd_slice_addr(arm->insts, j)->inst)) {
 				return false;
 			}
 		}
-		n_moved += skd_slice_length(arm->insts) - 1;
 	}
-	return n_moved <= SKD_OPT_IFCONV_LIMIT;
+	return true;
 }
 
 static void skd_opt_ifconv_insts(SKDIRPass* pass, SKDIRBlock* block) {

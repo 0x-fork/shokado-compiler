@@ -255,6 +255,10 @@ void skd_opt_globaldce(SKDIRModule* module, SKDLength* removed, SKDContext* ctx)
 		skd_opt_dce_compact(&reach.globals, reach.global_ids, vars, n_globals, removed);
 	module->globals = skd_agg(SKDIRGlobals){ vars, live_vars };
 	const SKDIRFunctions lists[2] = { module->functions, module->templates };
+	if (live_fns == n_functions && live_vars == n_globals) {
+		skd_release_scratch(ctx, scratch);
+		return;
+	}
 	for (SKDLength i = 0; i < 2; i++) {
 		for skd_slice_each(SKDIRFunction* const, elem, lists[i]) {
 			if (skd_opt_dce_moves(&reach, skd_ir_summary(module, *elem, ctx))) {

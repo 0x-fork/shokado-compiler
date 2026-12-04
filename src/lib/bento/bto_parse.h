@@ -303,6 +303,16 @@ SKD_INLINE SKDBool bto_ast_written_as(const BTOASTNode* node, BTOTokenKind token
 	return node->kind == BTO_AST_LITERAL && node->op == token;
 }
 
+// An index is fixed when it is an integer literal, an enumerator, or a constant with one value for
+// every instance. Sema and build both read this rule.
+SKD_INLINE SKDBool bto_ast_fixed_index(const BTOASTNode* index) {
+	const BTOASTNode* const target = bto_ast_named(index);
+	if (bto_ast_written_as(index, BTO_TOKEN_LIT_INT) || index->kind == BTO_AST_SELECTOR) {
+		return true;
+	}
+	return target && target->kind == BTO_AST_CONST && !bto_ast_per_instance(target);
+}
+
 SKD_INLINE SKDBool bto_ast_is_placeholder(const BTOASTNode* binding) {
 	return skd_string_equal(bto_ast_ref(binding)->name, SKD_STRING("_"));
 }

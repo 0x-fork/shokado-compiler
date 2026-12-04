@@ -685,31 +685,6 @@ SKDUint32 skd_llvmbc_lower(SKDLLVMBCGen* gen, const SKDType* type) {
 }
 
 // Alignment by the rules of LLVM. Three lane vectors are padded to four and bools are one byte.
-SKDUint32 skd_llvmbc_alignment(const SKDType* type) {
-	SKDUint32 most = 1;
-	type = skd_type_underlying(type);
-	switch (type->kind) {
-	case SKD_TYPE_KIND_ARRAY: case SKD_TYPE_KIND_TABLE:
-		return skd_llvmbc_alignment(skd_type_elem(type));
-	case SKD_TYPE_KIND_STRUCT:
-		for skd_slice_each(const SKDType* const, elem, skd_type_params(type)) {
-			const SKDUint32 align = skd_llvmbc_alignment(*elem);
-			most = SKD_MAX(most, align);
-		}
-		return most;
-	case SKD_TYPE_KIND_SCALAR: case SKD_TYPE_KIND_VECTOR: case SKD_TYPE_KIND_MATRIX: {
-		const SKDScalarType scalar = skd_type_scalar_of(type);
-		const SKDUint32 lanes = type->kind == SKD_TYPE_KIND_MATRIX
-			? skd_type_rows(type)
-			: skd_type_lanes(type);
-		return scalar.kind == SKD_SCALAR_KIND_BOOL
-			? 1
-			: scalar.bits / 8 * (lanes == 3 ? 4 : lanes);
-	}
-	default: return most;
-	}
-}
-
 static SKDBool skd_llvmbc_constant_equal(const void* udata, SKDUint32 index, const void* key) {
 	(void)key;
 	const SKDLLVMBCLookup* const lookup = (const SKDLLVMBCLookup*)udata;
@@ -1649,7 +1624,7 @@ SKDUint64 skd_llvmbc_alloca(SKDLLVMBCGen* gen, SKDUint32 allocated, SKDUint32 al
 
 SKDUint64 skd_llvmbc_local(SKDLLVMBCGen* gen, const SKDType* target) {
 	const SKDUint32 allocated = skd_llvmbc_lower(gen, target);
-	return skd_llvmbc_alloca(gen, allocated, skd_llvmbc_alignment(target));
+	return skd_llvmbc_alloca(gen, allocated, target->natural);
 }
 
 // extract and insert at a literal index within the aggregate use the index in the record. Vectors
@@ -1733,7 +1708,7 @@ static SKDUint64 skd_llvmbc_variable(SKDLLVMBCGen* gen, SKDUint32 index, const S
 	variable.length = skd_vec_length(gen->names) - variable.name;
 	variable.pointer = skd_llvmbc_lower(gen, type);
 	variable.space = gen->target->address_spaces[skd_type_space_of(type)->as.space];
-	variable.align = skd_llvmbc_alignment(target);
+	variable.align = target->natural;
 	skd_vec_push(ctx, gen->variables, variable);
 	const SKDLength last = skd_vec_length(gen->variables) - 1;
 	gen->variable_of[index] = SKD_LLVMBC_REF(SKD_LLVMBC_REF_VARIABLE, last);
@@ -1906,7 +1881,7 @@ static SKDUint64 skd_llvmbc_translate_op(SKDLLVMBCGen* gen, const SKDIRInst* ins
 			const SKDUint64 stored = opcode == SKD_IR_STORE ? skd_llvmbc_value(gen, inst, 1) : 0;
 			return skd_llvmbc_buffer(gen, address, address->offset, pointee, stored);
 		}
-		const SKDUint32 align = skd_llvmbc_alignment(pointee);
+		const SKDUint32 align = pointee->natural;
 		const SKDUint64 pointer = skd_llvmbc_value(gen, inst, 0);
 		if (opcode == SKD_IR_LOAD) {
 			return skd_llvmbc_load(gen, pointer, skd_llvmbc_lower(gen, type), align);

@@ -143,7 +143,6 @@ void skd_llvmbc_translate(SKDLLVMBCGen* gen, SKDUint32 result);
 SKDUint32 skd_llvmbc_lower(SKDLLVMBCGen* gen, const SKDType* type);
 SKDUint32 skd_llvmbc_lower_struct(SKDLLVMBCGen* gen, const SKDType* type, SKDBool packed);
 SKDUint32 skd_llvmbc_void(SKDLLVMBCGen* gen);
-SKDUint32 skd_llvmbc_alignment(const SKDType* type);
 const SKDIRFunction* skd_llvmbc_function(const SKDLLVMBCGen* gen);
 SKDBool skd_llvmbc_declares(const SKDLLVMBCGen* gen, SKDUint32 global);
 const SKDLLVMBCAddress* skd_llvmbc_address(const SKDLLVMBCGen* gen, const SKDIRInst* inst,

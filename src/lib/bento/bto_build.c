@@ -628,14 +628,6 @@ static SKDBool bto_build_find_input(BTOBuild* build, const BTOASTNode* node, SKD
 	return true;
 }
 
-static SKDBool bto_build_dynamic(const BTOASTNode* index) {
-	const BTOASTNode* const target = bto_ast_named(index);
-	if (bto_ast_written_as(index, BTO_TOKEN_LIT_INT) || index->kind == BTO_AST_SELECTOR) {
-		return false;
-	}
-	return !target || target->kind != BTO_AST_CONST || bto_ast_per_instance(target);
-}
-
 static void bto_build_mark_indexed(BTOBuild* build, const BTOASTNode* target) {
 	SKDBool dynamic = false;
 	SKDUint32 found = 0;
@@ -644,9 +636,8 @@ static void bto_build_mark_indexed(BTOBuild* build, const BTOASTNode* target) {
 	{
 		const SKDTypeKind kind = skd_type_nonref(bto_ast_child(target, 0)->resolved)->kind;
 		const SKDBool counted = kind == SKD_TYPE_KIND_ARRAY || kind == SKD_TYPE_KIND_TABLE;
-		if (target->kind == BTO_AST_INDEX && counted && bto_build_dynamic(bto_ast_child(target, 1))) {
-			dynamic = true;
-		}
+		const SKDBool indexed = target->kind == BTO_AST_INDEX && counted;
+		dynamic = dynamic || (indexed && !bto_ast_fixed_index(bto_ast_child(target, 1)));
 	}
 	const BTOASTNode* const decl = bto_ast_named(target);
 	if (dynamic && decl && !skd_set_find(skd_pointer, &build->indexed, decl, &found)) {
@@ -689,7 +680,7 @@ static SKDBool bto_build_addressed(BTOBuild* build, const BTOASTNode* target) {
 		if (bto_build_find_input(build, target, &input)) {
 			return bto_build_is_memory(build, input);
 		}
-		if (target->kind == BTO_AST_INDEX && bto_build_dynamic(bto_ast_child(target, 1))) {
+		if (target->kind == BTO_AST_INDEX && !bto_ast_fixed_index(bto_ast_child(target, 1))) {
 			dynamic = true;
 		}
 	}

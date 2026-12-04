@@ -930,6 +930,8 @@ SKD_API void skd_ir_reach(const SKDIRModule* module, const SKDIRFunction* fn, SK
                           SKDUint32* stack);
 SKD_API void skd_ir_handles(const SKDIRModule* module, const SKDIRFunction* fn, SKDUint8* kinds,
                             SKDContext* ctx);
+SKD_API SKDIRValue skd_ir_trace(const SKDIRFunction* function, SKDIRValue value,
+                                const SKDIROpcode* through, SKDLength count);
 SKD_API SKDIRValue skd_ir_handle_root(const SKDIRFunction* fn, SKDIRValue pointer);
 SKD_API const SKDIRInst* skd_ir_image_source(const SKDIRFunction* fn, SKDIRValue image);
 SKD_API void skd_ir_mark_sample(const SKDIRFunction* fn, const SKDIRInst* inst, SKDUint8* marks);

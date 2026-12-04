@@ -893,13 +893,7 @@ static void skd_ir_spread_transfer(SKDIRFlow* flow, SKDUint32 number) {
 	const SKDIRInst* const inst = skd_ir_flow_inst(flow, number);
 	const SKDIRValue result = skd_ir_result(inst);
 	if (skd_ir_opcode(inst) == SKD_IR_STORE) {
-		SKDIRValue root = skd_ir_index(inst, 0);
-		for (const SKDIRInst* def = skd_ir_value_def(fn, root);
-		     def && skd_ir_opcode(def) == SKD_IR_ACCESS; def = skd_ir_value_def(fn, root))
-		{
-			root = skd_ir_index(def, 0);
-		}
-		skd_ir_spread_mark(spread, root);
+		skd_ir_spread_mark(spread, skd_ir_handle_root(fn, skd_ir_index(inst, 0)));
 	}
 	for (SKDUint32 n = skd_ir_result_count(spread->module, fn, inst), i = 0; i < n; i++) {
 		skd_ir_spread_mark(spread, result + i);
@@ -3037,24 +3031,32 @@ static SKDIRHandle skd_ir_handle_join(SKDIRHandle a, SKDIRHandle b) {
 		: SKD_IR_HANDLE_IMPLICIT;
 }
 
-SKDIRValue skd_ir_handle_root(const SKDIRFunction* fn, SKDIRValue pointer) {
-	const SKDIRInst* inst = skd_slice_addr(fn->values, pointer)->def;
-	while (inst && skd_ir_opcode(inst) == SKD_IR_ACCESS) {
-		pointer = skd_ir_index(inst, 0);
-		inst = skd_slice_addr(fn->values, pointer)->def;
+// The value 'value' comes from, followed back through the first operand of every instruction with
+// one of the opcodes given.
+SKDIRValue skd_ir_trace(const SKDIRFunction* fn, SKDIRValue value, const SKDIROpcode* through,
+                        SKDLength count)
+{
+	for (const SKDIRInst* def = skd_ir_value_def(fn, value); def; def = skd_ir_value_def(fn, value)) {
+		SKDLength i = 0;
+		while (i < count && through[i] != skd_ir_opcode(def)) {
+			i++;
+		}
+		if (i == count) {
+			return value;
+		}
+		value = skd_ir_index(def, 0);
 	}
-	return pointer;
+	return value;
+}
+
+SKDIRValue skd_ir_handle_root(const SKDIRFunction* fn, SKDIRValue pointer) {
+	static const SKDIROpcode STEPS[] = { SKD_IR_ACCESS };
+	return skd_ir_trace(fn, pointer, STEPS, SKD_COUNTOF(STEPS));
 }
 
 const SKDIRInst* skd_ir_image_source(const SKDIRFunction* fn, SKDIRValue image) {
-	const SKDIRInst* source = skd_ir_value_def(fn, image);
-	for (; source; source = skd_ir_value_def(fn, skd_ir_index(source, 0))) {
-		const SKDIROpcode opcode = skd_ir_opcode(source);
-		if (opcode != SKD_IR_LAYER && opcode != SKD_IR_ACCESS && opcode != SKD_IR_SAMPLED) {
-			return source;
-		}
-	}
-	return SKD_NULLPTR;
+	static const SKDIROpcode STEPS[] = { SKD_IR_LAYER, SKD_IR_ACCESS, SKD_IR_SAMPLED };
+	return skd_ir_value_def(fn, skd_ir_trace(fn, image, STEPS, SKD_COUNTOF(STEPS)));
 }
 
 void skd_ir_mark_sample(const SKDIRFunction* fn, const SKDIRInst* inst, SKDUint8* marks) {

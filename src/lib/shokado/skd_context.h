@@ -25,6 +25,7 @@ struct SKDContext {
 	const SKDExceptHandling* except;
 	SKDExcept*               env;
 	SKDVec(SKDSpan)          spans;    // backed by the system's allocator
+	SKDVec(SKDUint32)        open;     // spans not ended yet, innermost last, backed by the system's allocator
 	SKDArena*                acquired; // acquired scratch arenas, backed by the system's allocator
 	SKDArena*                free;     // released scratch arenas with the first chunk still allocated, backed by the system's allocator
 	SKDBufferStream          message;  // backed by the system's allocator

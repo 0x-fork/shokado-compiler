@@ -174,6 +174,11 @@ SKD_INLINE const SKDType* skd_lower_intern_reference(SKDIRPass* pass, const SKDT
 	return reference;
 }
 
+SKD_INLINE SKDLowerPlace skd_lower_site(const SKDIRSite* sites, SKDIRValue value) {
+	const SKDLowerPlace place = { sites[value].block, sites[value].index };
+	return place;
+}
+
 SKD_INLINE SKDIRValue skd_lower_value_at(const SKDIRInst* inst, SKDLength index) {
 	return skd_ir_is_literal_at(inst, index) ? SKD_IR_VALUE_NONE : skd_ir_index(inst, index);
 }

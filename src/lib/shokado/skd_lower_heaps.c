@@ -29,7 +29,7 @@ struct SKDLowerHeaps {
 	SKDUint8*               derives;
 	SKDUint8*               partly_stored;
 	SKDUint8*               lowered;
-	SKDLowerPlace*          places;
+	SKDIRSite*              sites; // of the walk, from skd_ir_pass_sites
 	SKDIROperand*           slots;
 	SKDLowerPointer*        pointers;
 	SKDVec(SKDLowerRemoval) removals;
@@ -126,9 +126,9 @@ static void skd_lower_heaps_scan(SKDLowerHeaps* heaps) {
 			const SKDIRValue root = skd_ir_opcode(inst) == SKD_IR_STORE
 				? skd_ir_handle_root(fn, skd_ir_index(inst, 0))
 				: SKD_IR_VALUE_NONE;
-			if (result != SKD_IR_VALUE_NONE) {
-				heaps->places[result] = skd_agg(SKDLowerPlace){ *block, j };
-			} else if (root != SKD_IR_VALUE_NONE && root != skd_ir_index(inst, 0)) {
+			if (result == SKD_IR_VALUE_NONE && root != SKD_IR_VALUE_NONE
+			 && root != skd_ir_index(inst, 0))
+			{
 				heaps->partly_stored[root] = 1;
 			}
 		}
@@ -192,7 +192,7 @@ static SKDIROperand skd_lower_heaps_index(SKDLowerHeaps* heaps, SKDLowerPlace at
 static SKDLowerPointer skd_lower_heaps_pointer(SKDLowerHeaps* heaps, SKDIRValue value) {
 	SKDIRPass* const pass = &heaps->pass;
 	const SKDIRInst* const inst = skd_lower_heaps_def(heaps, value);
-	const SKDLowerPlace at = heaps->places[value];
+	const SKDLowerPlace at = skd_lower_site(heaps->sites, value);
 	const SKDLowerPlace after = { at.block, at.index + 1 };
 	const SKDIROperand base = skd_ir_value(value);
 	SKDLowerPointer pointer = { SKD_IR_VALUE_NONE, skd_ir_literal(0) };
@@ -219,8 +219,8 @@ static SKDLowerPointer skd_lower_heaps_pointer(SKDLowerHeaps* heaps, SKDIRValue 
 static SKDIROperand skd_lower_heaps_slot(SKDLowerHeaps* heaps, SKDIRValue value) {
 	SKDIRPass* const pass = &heaps->pass;
 	const SKDIRInst* const inst = skd_lower_heaps_def(heaps, value);
-	const SKDLowerPlace at = heaps->places[value];
-	SKDIROperand operands[SKD_IR_LIMIT];
+	const SKDLowerPlace at = skd_lower_site(heaps->sites, value);
+	SKDIROperand operands[SKD_IR_LIMIT] = { SKD_IR_NONE };
 	SKDIROperand slot = SKD_IR_NONE;
 	if (heaps->lowered[value]) {
 		return heaps->slots[value];
@@ -296,7 +296,7 @@ static void skd_lower_heaps_function(SKDIRPass* pass) {
 	heaps->derives = SKD_ALLOC_ARRAY(ctx, scratch, SKDUint8, n_values, true);
 	heaps->partly_stored = SKD_ALLOC_ARRAY(ctx, scratch, SKDUint8, n_values, true);
 	heaps->lowered = SKD_ALLOC_ARRAY(ctx, scratch, SKDUint8, n_values, true);
-	heaps->places = SKD_ALLOC_ARRAY(ctx, scratch, SKDLowerPlace, n_values, true);
+	heaps->sites = skd_ir_pass_sites(pass);
 	heaps->slots = SKD_ALLOC_ARRAY(ctx, scratch, SKDIROperand, n_values, true);
 	heaps->pointers = SKD_ALLOC_ARRAY(ctx, scratch, SKDLowerPointer, n_values, true);
 	skd_ir_handles(pass->module, fn, heaps->kinds, ctx);

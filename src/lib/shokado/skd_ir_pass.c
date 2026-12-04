@@ -75,6 +75,7 @@ void skd_ir_pass_run_function(SKDIRPass* pass, SKDIRFunction* function, SKDIRPas
 	pass->function = function;
 	pass->values = skd_slice_length(function->values);
 	pass->drop_undefs = false;
+	pass->sites = SKD_NULLPTR;
 	skd_ir_edit_begin(&pass->editor, function);
 	pass->scratch = skd_acquire_scratch(ctx);
 	pass->replace = skd_acquire_scratch_vec(ctx, SKDIROperand, pass->values);
@@ -100,6 +101,34 @@ void skd_ir_pass_run_function(SKDIRPass* pass, SKDIRFunction* function, SKDIRPas
 cleanup:
 	skd_release_scratch_vec(ctx, pass->replace);
 	skd_release_scratch(ctx, pass->scratch);
+}
+
+// The site and uses of every value are found in one walk over the blocks of the function.
+SKDIRSite* skd_ir_pass_sites(SKDIRPass* pass) {
+	const SKDIRFunction* const fn = pass->function;
+	if (pass->sites) {
+		return pass->sites;
+	}
+	pass->sites = SKD_ALLOC_ARRAY(pass->ctx, &pass->scratch->allocator, SKDIRSite, pass->values + 1,
+		true);
+	for skd_slice_each(const SKDIRValue, arg, fn->args) {
+		pass->sites[*arg].block = skd_ir_body(fn);
+	}
+	for skd_slice_each(SKDIRBlock* const, block, fn->blocks) {
+		for skd_slice_enumerate(at, (*block)->insts) {
+			const SKDIRInst* const inst = skd_slice_addr((*block)->insts, at)->inst;
+			const SKDIRValue result = skd_ir_result(inst);
+			for skd_slice_enumerate(i, skd_ir_operands(inst)) {
+				const SKDIRValue value = skd_ir_is_literal_at(inst, i) ? 0 : skd_ir_index(inst, i);
+				pass->sites[value].uses += value != 0 && value < pass->values;
+			}
+			for (SKDUint32 n = skd_ir_pass_results(pass, inst), j = 0; j < n; j++) {
+				pass->sites[result + j].block = *block;
+				pass->sites[result + j].index = at;
+			}
+		}
+	}
+	return pass->sites;
 }
 
 void skd_ir_pass_run(SKDIRPass* pass, SKDIRPassWalk walk) {

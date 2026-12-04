@@ -17,6 +17,7 @@ SKD(PADDED,             LAYOUT,         BIT,   SYNTHESIZED, LAYOUT, MEMBERS, NON
 SKD(depth,              LAYOUT,         COUNT, SYNTHESIZED, MAX,    ALL,     NONE,                        INTERN)  // Longest chain through parts and args, 1 for a leaf
 SKD(size,               LAYOUT,         COUNT, SYNTHESIZED, LAYOUT, MEMBERS, NONE,                        INTERN)  // Bytes under the struct's layout rule
 SKD(align,              LAYOUT,         COUNT, SYNTHESIZED, LAYOUT, MEMBERS, NONE,                        INTERN)
+SKD(natural,            LAYOUT,         COUNT, SYNTHESIZED, MAX,    MEMBERS, NONE,                        INTERN)  // Vectors as their size, of three as four, bools as a byte, aggregates as their most aligned member
 SKD(offsets,            LAYOUT,         SLICE, SYNTHESIZED, LAYOUT, FIELDS,  NONE,                        INTERN)  // Structs: byte offset of each field
 SKD(lanes,              LAYOUT,         SLICE, SYNTHESIZED, SUM,    FIELDS,  NONE,                        INTERN)  // Structs: lane of a constant where each field starts
 SKD(leaves,             LAYOUT,         COUNT, SYNTHESIZED, SUM,    MEMBERS, NONE,                        INTERN)  // Scalar lanes and handles in a value, saturated

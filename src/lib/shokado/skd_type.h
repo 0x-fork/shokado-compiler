@@ -255,6 +255,7 @@ struct SKDType {
 	SKDUint32   leaves;   // Scalar lanes and handles in a value of the type, saturated
 	SKDUint32   nodes;    // Aggregates and lanes in a constant of the type, saturated
 	SKDUint32   align;
+	SKDUint32   natural;  // Alignment in memory outside buffer layouts
 	SKDUint64   size;
 };
 

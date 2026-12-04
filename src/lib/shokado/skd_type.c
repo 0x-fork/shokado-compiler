@@ -12,20 +12,24 @@ struct SKDTypeScalarEntry {
 	const SKDType* type;
 };
 
+#define SKD_TYPE_NATURAL(kind, bits) \
+	(SKD_SCALAR_KIND_##kind == SKD_SCALAR_KIND_BOOL ? 1 : (bits) / 8)
 #define SKD(name, text, kind, bits, ...) \
 	const SKDType SKD_TYPE_##name = { \
 		SKD_TYPE_KIND_SCALAR, 1, SKD_TYPE_TEXELS, 0, { SKD_NULLPTR, 0 }, { SKD_NULLPTR, 0 }, \
 		{ { SKD_SCALAR_KIND_##kind, bits } }, \
 		bits | 1u << (SKD_TYPE_CONTENT_SCALARS + SKD_SCALAR_KIND_##kind) \
-		  | 1u << (SKD_TYPE_CONTENT_KINDS + SKD_TYPE_KIND_SCALAR), 1, 1, (bits) / 8, (bits) / 8 \
+		  | 1u << (SKD_TYPE_CONTENT_KINDS + SKD_TYPE_KIND_SCALAR), \
+		1, 1, (bits) / 8, SKD_TYPE_NATURAL(kind, bits), (bits) / 8 \
 	};
 #include "tab/scalar.inl"
+#undef SKD_TYPE_NATURAL
 
 #define SKD_TYPE_POISON_INIT { \
 	SKD_TYPE_KIND_POISON, 1, SKD_TYPE_TEXELS, 0, { SKD_NULLPTR, 0 }, { SKD_NULLPTR, 0 }, \
 	{ { SKD_SCALAR_KIND_BOOL, 0 } }, \
 	1u << (SKD_TYPE_CONTENT_SCALARS + SKD_SCALAR_KIND_BOOL) \
-	  | 1u << (SKD_TYPE_CONTENT_KINDS + SKD_TYPE_KIND_POISON), 0, 0xffffffffu, 1, 0 \
+	  | 1u << (SKD_TYPE_CONTENT_KINDS + SKD_TYPE_KIND_POISON), 0, 0xffffffffu, 1, 1, 0 \
 }
 const SKDType SKD_TYPE_POISON = SKD_TYPE_POISON_INIT;
 const SKDType SKD_TYPE_UNRESOLVED = SKD_TYPE_POISON_INIT;
@@ -630,6 +634,29 @@ static void skd_layout_type(SKDType* type, const SKDType* member, SKDUint64 leng
 	type->align = (SKDUint32)align;
 }
 
+static SKDUint32 skd_type_natural(const SKDType* type, const SKDType* member) {
+	const SKDTypeKind kind = type->kind;
+	const SKDUint64 lanes = member ? skd_type_length(type) : 0;
+	SKDUint32 natural = 1;
+	if (kind == SKD_TYPE_KIND_SCALAR) {
+		return type->as.scalar.kind == SKD_SCALAR_KIND_BOOL ? 1 : type->as.scalar.bits / 8;
+	} else if (kind == SKD_TYPE_KIND_VECTOR && member) {
+		const SKDUint32 width = lanes == 3 ? 4 : (SKDUint32)lanes;
+		return member->as.scalar.kind == SKD_SCALAR_KIND_BOOL ? 1 : member->natural * width;
+	} else if (member) {
+		return member->natural;
+	} else if ((kind == SKD_TYPE_KIND_ENUM || kind == SKD_TYPE_KIND_DOMAIN)
+	        && skd_slice_length(type->parts) != 0)
+	{
+		return skd_slice_load(type->parts, 0)->natural;
+	} else if (kind == SKD_TYPE_KIND_STRUCT) {
+		for skd_slice_each(const SKDType* const, elem, type->parts) {
+			natural = SKD_MAX(natural, (*elem)->natural);
+		}
+	}
+	return natural;
+}
+
 static SKDBool skd_type_is_dense(const SKDType* type) {
 	if (type->kind != SKD_TYPE_KIND_ENUM) {
 		return false;
@@ -664,7 +691,7 @@ static SKDBool skd_type_is_unsized(const SKDType* type) {
 }
 
 static SKDBool skd_type_has_function_param(const SKDType* type) {
-	if (type->kind != SKD_TYPE_KIND_SIGNATURE) {
+	if (type->kind != SKD_TYPE_KIND_SIGNATURE || skd_slice_length(type->parts) == 0) {
 		return false;
 	}
 	for skd_slice_each(const SKDType* const, param, skd_type_params(type)) {
@@ -845,9 +872,10 @@ void skd_type_derive(SKDType* type) {
 	type->heap = array && member ? member->heap : heap;
 	type->leaves = leaves;
 	type->nodes = nodes;
+	type->natural = skd_type_natural(type, member);
 	if (array && member) {
 		type->as.array.innermost = skd_type_unarray(member);
-	} else if (kind == SKD_TYPE_KIND_SIGNATURE) {
+	} else if (kind == SKD_TYPE_KIND_SIGNATURE && count != 0) {
 		skd_type_derive_signature(type);
 	}
 	if (fields) {

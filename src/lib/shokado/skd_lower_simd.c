@@ -14,8 +14,7 @@ struct SKDLowerSimd {
 	SKDLowerFlags      flags;
 	SKDVec(SKDIRSlot)* into;
 	const SKDIRBlock*  block;
-	SKDUint32          block_id;
-	SKDUint32*         ballot_blocks;
+	const SKDIRSite*   sites; // of the walk, from skd_ir_pass_sites
 	SKDIRSlot*         slot;
 	const SKDType*     ballot;
 };
@@ -534,7 +533,10 @@ static void skd_lower_simd_visit_scan(SKDLowerSimd* simd) {
 
 static void skd_lower_simd_visit_count(SKDLowerSimd* simd) {
 	const SKDIRInst* const inst = simd->slot->inst;
-	const SKDBool same_block = simd->ballot_blocks[skd_ir_index(inst, 0)] == simd->block_id;
+	const SKDIRValue ballot = skd_ir_index(inst, 0);
+	const SKDIRInst* const def = skd_ir_value_def(simd->pass.function, ballot);
+	const SKDBool same_block = def && skd_ir_opcode(def) == SKD_IR_SIMDBALLOT
+	                        && ballot < simd->pass.values && simd->sites[ballot].block == simd->block;
 	if (same_block && skd_ir_index(inst, 1) == SKD_IR_SCAN_INCLUSIVE
 	 && skd_lower_simd_has(simd, SKD_LOWER_BIT_SIMDPREFIX))
 	{
@@ -578,21 +580,16 @@ static void skd_lower_simd_function(SKDIRPass* pass) {
 	SKDContext* const ctx = pass->ctx;
 	SKDLowerSimd* const simd = (SKDLowerSimd*)pass;
 	const SKDIRBlocks blocks = pass->function->blocks;
-	const SKDAllocator* const scratch = &pass->scratch->allocator;
-	simd->ballot_blocks = SKD_ALLOC_ARRAY(ctx, scratch, SKDUint32, pass->values, true);
+	simd->sites = skd_ir_pass_sites(pass);
 	for (SKDLength n = skd_slice_length(blocks), i = 0; i < n; i++) {
 		SKDIRBlock* const block = skd_slice_load(blocks, i);
 		const SKDLength before = pass->changed;
 		const SKDLength n_insts = skd_slice_length(block->insts);
 		SKDVec(SKDIRSlot) out = skd_acquire_scratch_vec(ctx, SKDIRSlot, n_insts);
 		simd->block = block;
-		simd->block_id = (SKDUint32)i + 1;
 		simd->into = &out;
 		for (SKDLength at = 0; at < n_insts; at++) {
 			SKDIRSlot slot = skd_slice_load(block->insts, at);
-			if (skd_ir_opcode(slot.inst) == SKD_IR_SIMDBALLOT) {
-				simd->ballot_blocks[skd_ir_result(slot.inst)] = simd->block_id;
-			}
 			simd->slot = &slot;
 			skd_lower_simd_visit(simd);
 			skd_vec_push(ctx, out, slot);

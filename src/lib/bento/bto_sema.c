@@ -325,6 +325,7 @@ struct BTOSema {
 	SKDMap(const BTOASTNode*, BTOAffine)    forms;
 	BTOAffineSpace                          affine;
 	SKDVec(BTOSemaPending)                  pending;
+	SKDTable                                pends;       // each pending call by its node and function
 	SKDVec(SKDArg)                          pended;
 	BTOSemaOptions                          options;
 	SKDBool                                 portable;
@@ -740,9 +741,11 @@ static SKDScalarKind bto_sema_var_kind(SKDUint32 kinds) {
 	return kinds == SKD_KINDS_BOOL ? SKD_SCALAR_KIND_BOOL : SKD_SCALAR_KIND_SINT;
 }
 
+// Each variable on the way to the root is pointed at its grandparent, halving the path.
 static BTOSemaVar* bto_sema_find_var(const BTOSema* sema, const SKDType* type) {
 	BTOSemaVar* var = type && type->kind == SKD_TYPE_KIND_INFER ? (BTOSemaVar*)type : SKD_NULLPTR;
 	while (var && var->parent != var->id) {
+		var->parent = sema->vars[var->parent]->parent;
 		var = sema->vars[var->parent];
 	}
 	return var;
@@ -3270,19 +3273,28 @@ static SKDBool bto_sema_in_signature(const BTOSema* sema, const SKDType* bound) 
 	return node && node->resolved == bound;
 }
 
+// Entries of the table past the end of the pending calls are left from calls dropped since.
+static SKDBool bto_sema_pending_equal(const void* udata, SKDUint32 index, const void* key) {
+	const BTOSema* const sema = (const BTOSema*)udata;
+	const BTOSemaPending* const want = (const BTOSemaPending*)key;
+	return index < skd_vec_length(sema->pending) && sema->pending[index].node == want->node
+	    && sema->pending[index].fn == want->fn;
+}
+
 static void bto_sema_pend(BTOSema* sema, const BTOSemaCall* c, const SKDType* fn,
                           const SKDArg* deduced, SKDLength count)
 {
 	SKDContext* const ctx = sema->ctx;
 	const BTOSemaPending pending = { c->node, c->name, fn, skd_vec_length(sema->pended), count };
-	for skd_vec_each(const BTOSemaPending, other, sema->pending) {
-		if (other->node == c->node && other->fn == fn) {
-			return;
-		}
+	const SKDUint64 key = skd_hash_pointer(skd_hash_pointer(SKD_HASH_SEED, c->node), fn);
+	SKDUint32 found = 0;
+	if (skd_table_find(&sema->pends, key, bto_sema_pending_equal, sema, &pending, &found)) {
+		return;
 	}
 	for (SKDLength i = 0; i < count; i++) {
 		skd_vec_push(ctx, sema->pended, deduced[i]);
 	}
+	skd_table_insert(ctx, &sema->pends, key, (SKDUint32)skd_vec_length(sema->pending));
 	skd_vec_push(ctx, sema->pending, pending);
 }
 
@@ -3565,13 +3577,20 @@ static void bto_sema_trace_part(const BTOSema* sema, const BTOASTNode* node, BTO
 	if (node->kind == BTO_AST_INDEX) {
 		const BTOASTNode* const idx = bto_ast_child(node, 1);
 		const BTOASTNode* const target = bto_ast_named(idx);
-		const SKDConst* const constant = target && target->kind == BTO_AST_CONST
+		const SKDBool fixed = bto_ast_fixed_index(idx);
+		const SKDConst* const constant = fixed && target && target->kind == BTO_AST_CONST
 			? target->constant
 			: SKD_NULLPTR;
+		const SKDBool literal = fixed && bto_ast_written_as(idx, BTO_TOKEN_LIT_INT);
+		const SKDBool enumerator = fixed && idx->kind == BTO_AST_SELECTOR && idx->resolved
+		                        && idx->resolved->kind == SKD_TYPE_KIND_ENUM;
 		if (constant && skd_slice_length(constant->values) == 1) {
 			bto_sema_add_step(path, false, *skd_slice_data(constant->values));
+		} else if (enumerator) {
+			const SKDEnums enums = idx->resolved->as.enumeration.enums;
+			const SKDSint64 value = skd_slice_addr(enums, bto_ast_ref(idx)->index)->value;
+			bto_sema_add_step(path, false, (SKDUint64)value);
 		} else {
-			const SKDBool literal = bto_ast_written_as(idx, BTO_TOKEN_LIT_INT);
 			const SKDBool parsed =
 				literal && (bto_ast_literal(idx)->parsed & BTO_LITERAL_INTEGER) != 0;
 			bto_sema_add_step(path, !parsed, parsed ? bto_ast_literal(idx)->integer : 0);
@@ -3966,16 +3985,20 @@ static void bto_sema_check_caller(BTOSemaSamplers* samplers, const BTOASTNode* f
 		const SKDUint8 kinds = uncompared == opcode ? 1 : 2;
 		SKDUint32 index = 0;
 		const SKDIRStage stage = (SKDIRStage)bto_ast_stage(edge->caller);
-		BTOSemaBuffer buffer;
-		const SKDString name = bto_sema_site_name(edge, &buffer);
 		const SKDLocation at = call->location[0];
 		const SKDUint8 needed = bto_sema_edge_scope(edge);
 		const SKDUint8 stages = bto_sema_edge_stages(edge);
+		const SKDBool diverges = edge->region > needed;
+		const SKDBool misplaced = bto_sema_is_entry(stage) && !(stages >> stage & 1u);
+		BTOSemaBuffer buffer;
+		const SKDString name = diverges || misplaced
+			? bto_sema_site_name(edge, &buffer)
+			: SKD_STRING("");
 		const SKDString verb = callee
 			? SKD_STRING("called")
 			: (call->kind == BTO_AST_FIELD_EXPR ? SKD_STRING("read") : SKD_STRING("used"));
 		const SKDString from = callee ? SKD_STRING("from") : SKD_STRING("in");
-		if (edge->region > needed) {
+		if (diverges) {
 			const SKDString region = skd_ir_scope_name((SKDIRScope)edge->region);
 			const SKDUint32 effect = SKD_IR_OPCODES[raw].effect;
 			bto_sema_error(sema, call, "'{}' cannot be {} where {}s diverge", name, verb, region);
@@ -3987,7 +4010,7 @@ static void bto_sema_check_caller(BTOSemaSamplers* samplers, const BTOASTNode* f
 				bto_sema_note(sema, at, "'{}' needs at least {} uniformity", name, least);
 			}
 		}
-		if (bto_sema_is_entry(stage) && !(stages >> stage & 1u)) {
+		if (misplaced) {
 			const SKDString entry = skd_ir_stage_name(stage);
 			bto_sema_error(sema, call, "'{}' cannot be {} {} a '.{}' entry point", name, verb, from,
 				entry);
@@ -9480,7 +9503,7 @@ static void bto_sema_reserve_imports(BTOSema* sema) {
 #define BTO_SEMA_SCRATCH(o, V, H, M, S) \
 	S(o, signatures, 64) M(o, members, 64) M(o, walks, 16) M(o, forms, 64) M(o, bodies, 16) \
 	M(o, interfaces, 8) M(o, traces, 16) V(o, steps, BTOSemaStep, 16) M(o, modules, 8) \
-	M(o, imported, 8) H(o, unqualified) \
+	M(o, imported, 8) H(o, unqualified) H(o, pends) \
 	S(o, used, 4) V(o, scopes, BTOSemaScope, 8) V(o, edges, BTOSemaEdge, 64) \
 	V(o, builtins, const SKDType*, 64) V(o, pending, BTOSemaPending, 8) V(o, pended, SKDArg, 16) \
 	V(o, order, SKDUint32, 16) V(o, vars, BTOSemaVar*, 64) \

@@ -1712,60 +1712,76 @@ static void skd_dxil_metadata(SKDDXIL* dxil) {
 	skd_llvmbc_named_list(gen, SKD_STRING("dx.entryPoints"), mark);
 }
 
-static SKDLength skd_dxil_first(const SKDDXILElement* elements, SKDLength index) {
-	SKDLength first = 0;
-	while (!skd_string_equal(elements[first].name, elements[index].name)) {
-		first++;
-	}
-	return first;
+// Elements by register row, in the order they were added within a row.
+static SKDSint32 skd_dxil_compare_rows(const void* udata, const void* a, const void* b) {
+	const SKDDXILElement* const elements = (const SKDDXILElement*)udata;
+	const SKDUint32 left = *(const SKDUint32*)a;
+	const SKDUint32 right = *(const SKDUint32*)b;
+	const SKDUint64 row = (SKDUint64)elements[left].row << 32 | left;
+	const SKDUint64 other = (SKDUint64)elements[right].row << 32 | right;
+	return row < other ? -1 : row > other;
 }
 
-static SKDLength skd_dxil_rank(const SKDDXILElement* elements, SKDLength count, SKDLength index) {
-	SKDLength rank = 0;
-	for (SKDLength j = 0; j < count; j++) {
-		const SKDUint32 row = elements[j].row;
-		rank += row < elements[index].row || (row == elements[index].row && j < index);
-	}
-	return rank;
+static SKDBool skd_dxil_name_equal(const void* udata, SKDUint32 index, const void* key) {
+	const SKDDXILElement* const elements = (const SKDDXILElement*)udata;
+	return skd_string_equal(elements[index].name, *(const SKDString*)key);
 }
 
 // Input or output signature part: the count and the offset of the elements, the elements in
-// register order, then their semantic names.
-static void skd_dxil_write_signature(SKDStream* stream, const SKDDXILElement* elements,
-                                     SKDLength count, SKDBool output)
+// register order, then each semantic name once, in the order of its first element.
+static void skd_dxil_write_signature(SKDDXIL* dxil, const SKDDXILElement* elements, SKDLength count,
+                                     SKDBool output)
 {
+	SKDContext* const ctx = dxil->base.ctx;
+	SKDStream* const stream = dxil->base.stream;
 	const SKDOffset start = skd_stream_tell(stream);
 	const SKDUint32 header[2] = { (SKDUint32)count, 8 };
 	const SKDUint32 strings = (SKDUint32)(8 + sizeof(SKDDXILSigElement) * count);
+	SKDArena* const scratch = skd_acquire_scratch(ctx);
+	const SKDAllocator* const allocator = &scratch->allocator;
+	SKDUint32* const order = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, false);
+	SKDUint32* const spare = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, false);
+	SKDUint32* const names = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, false);
+	SKDBool* const first = SKD_ALLOC_ARRAY(ctx, allocator, SKDBool, count + 1, true);
+	SKDTable seen = skd_acquire_scratch_table(ctx);
+	SKDUint32 offset = 0;
+	for (SKDLength i = 0; i < count; i++) {
+		const SKDString name = elements[i].name;
+		const SKDUint64 key = skd_hash_string(SKD_HASH_SEED, name);
+		SKDUint32 found = 0;
+		order[i] = (SKDUint32)i;
+		if (skd_table_find(&seen, key, skd_dxil_name_equal, elements, &name, &found)) {
+			names[i] = names[found];
+			continue;
+		}
+		skd_table_insert(ctx, &seen, key, (SKDUint32)i);
+		first[i] = true;
+		names[i] = offset;
+		offset += (SKDUint32)skd_string_length(name) + 1;
+	}
+	skd_sort(order, spare, count, sizeof *order, skd_dxil_compare_rows, elements);
 	skd_stream_write(stream, header, sizeof header);
 	for (SKDLength k = 0; k < count; k++) {
-		SKDLength i = 0;
-		while (skd_dxil_rank(elements, count, i) != k) {
-			i++;
-		}
-		const SKDDXILElement* const element = &elements[i];
+		const SKDDXILElement* const element = &elements[order[k]];
 		const SKDUint8 mask = (SKDUint8)((1u << element->columns) - 1);
 		const SKDUint8 reads = element->row != 0xffffffffu ? mask : 0;
-		SKDDXILSigElement signature = {
-			0, strings, element->index, element->system, element->register_component_type, element->row,
-			mask, output ? (SKDUint8)(~mask & 0xf) : reads, 0, 0
+		const SKDDXILSigElement signature = {
+			0, strings + names[order[k]], element->index, element->system,
+			element->register_component_type, element->row, mask,
+			output ? (SKDUint8)(~mask & 0xf) : reads, 0, 0
 		};
-		for (SKDLength n = skd_dxil_first(elements, i), j = 0; j < n; j++) {
-			signature.name += skd_dxil_first(elements, j) == j
-				? (SKDUint32)skd_string_length(elements[j].name) + 1
-				: 0;
-		}
 		skd_stream_write(stream, &signature, sizeof signature);
 	}
 	for (SKDLength i = 0; i < count; i++) {
-		if (skd_dxil_first(elements, i) != i) {
-			continue;
+		if (first[i]) {
+			const SKDString name = elements[i].name;
+			skd_stream_write(stream, skd_slice_data(name), skd_string_length(name));
+			skd_stream_write_u8(stream, 0);
 		}
-		const SKDString name = elements[i].name;
-		skd_stream_write(stream, skd_slice_data(name), skd_string_length(name));
-		skd_stream_write_u8(stream, 0);
 	}
 	skd_stream_align(stream, start, 4);
+	skd_release_scratch_table(ctx, &seen);
+	skd_release_scratch(ctx, scratch);
 }
 
 static const SKDDXILElement* skd_dxil_sig_element(const SKDDXIL* dxil, SKDLength index) {
@@ -1976,10 +1992,10 @@ static void skd_dxil_write_container(SKDDXIL* dxil) {
 	skd_stream_write_u64(stream, dxil->features);
 	skd_dxil_end_part(stream, at);
 	at = skd_dxil_begin_part(stream, start, &offsets[1], "ISG1");
-	skd_dxil_write_signature(stream, dxil->inputs, skd_vec_length(dxil->inputs), false);
+	skd_dxil_write_signature(dxil, dxil->inputs, skd_vec_length(dxil->inputs), false);
 	skd_dxil_end_part(stream, at);
 	at = skd_dxil_begin_part(stream, start, &offsets[2], "OSG1");
-	skd_dxil_write_signature(stream, dxil->outputs, skd_vec_length(dxil->outputs), true);
+	skd_dxil_write_signature(dxil, dxil->outputs, skd_vec_length(dxil->outputs), true);
 	skd_dxil_end_part(stream, at);
 	at = skd_dxil_begin_part(stream, start, &offsets[3], "PSV0");
 	skd_dxil_write_psv(dxil);
