@@ -14,7 +14,8 @@ import shutil
 import subprocess
 import sys
 import time
-from functools import partial
+from collections import namedtuple
+from functools import cache, partial
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -42,41 +43,21 @@ def fail(message):
 	raise Failed(message)
 
 
-def register(group, name, fn):
-	TESTS[group].append((name, fn))
-
-
-def test(fn):
-	register('test', fn.__name__, fn)
+def register(group, fn, name=None):
+	TESTS[group].append((name or fn.__name__, fn))
 	return fn
 
 
+test = partial(register, 'test')
+
+
 def gpu(api):
-	if callable(api):
-		register('gpu', api.__name__, api)
-		return api
-	return lambda fn: register('gpu-' + api, fn.__name__, fn) or fn
-
-
-def once(fn):
-	done = []
-
-	def call():
-		if not done:
-			done.append(fn())
-		return done[0]
-	return call
+	return register('gpu', api) if callable(api) else partial(register, 'gpu-' + api)
 
 
 # Running tools
 
-class Result:
-	def __init__(self, args, code, out, err):
-		self.args = args
-		self.code = code
-		self.out = out
-		self.err = err
-
+class Result(namedtuple('Result', 'code out err seconds')):
 	@property
 	def text(self):
 		return self.out.decode('utf-8', 'replace')
@@ -86,8 +67,9 @@ def run(args, stdin=None, fails=False):
 	args = [str(arg) for arg in args]
 	start = time.perf_counter()
 	done = subprocess.run(args, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-	COMMANDS.append((time.perf_counter() - start, args))
-	result = Result(args, done.returncode, done.stdout, done.stderr.decode('utf-8', 'replace'))
+	result = Result(done.returncode, done.stdout, done.stderr.decode('utf-8', 'replace'),
+		time.perf_counter() - start)
+	COMMANDS.append((result.seconds, args))
 	if fails is not None and (done.returncode != 0) != fails:
 		what = 'succeeded' if fails else 'failed with status %d' % done.returncode
 		output = (result.text + result.err).strip()
@@ -103,20 +85,11 @@ def bto_c(*args, stdin=None, fails=False):
 	return run([tool('bto-c'), '-i', OUT, *args], stdin, fails)
 
 
-def skd_llc(*args, stdin=None, fails=False):
-	return run([tool('skd-llc'), *args], stdin, fails)
+def skd(name, *args, stdin=None, fails=False):
+	return run([tool('skd-' + name), *args], stdin, fails)
 
 
-def skd_opt(*args, stdin=None, fails=False):
-	return run([tool('skd-opt'), *args], stdin, fails)
-
-
-def skd_dis(*args, stdin=None, fails=False):
-	return run([tool('skd-dis'), *args], stdin, fails)
-
-
-def skd_link(*args, stdin=None, fails=False):
-	return run([tool('skd-link'), *args], stdin, fails)
+skd_llc, skd_opt, skd_dis, skd_link = (partial(skd, name) for name in ('llc', 'opt', 'dis', 'link'))
 
 
 def bento_test(*args, fails=False):
@@ -141,7 +114,7 @@ def bento_results(text):
 # A part for each of 'names', all run by one bento-test in 'mode'. Each part is given the time
 # bento-test printed for it.
 def bento_tests(mode, names):
-	ran = once(lambda: bento_test(mode, *names, fails=None))
+	ran = cache(lambda: bento_test(mode, *names, fails=None))
 
 	def check(name):
 		result = ran()
@@ -157,13 +130,22 @@ def bento_tests(mode, names):
 		yield name, partial(check, name)
 
 
+# A part named 'case:entry' for each case and entry point of 'listed', checked by 'check'.
+def parts(check, listed, prefix=''):
+	return ((prefix + case + ':' + entry, partial(check, case, entry)) for case, entry in listed)
+
+
 def found(name):
 	return shutil.which(name) is not None
 
 
-def spirv_val(path, env=None, *flags):
+# SPIR-V for 'env' written to 'out' by skd-llc with 'args', checked with spirv-val when it is found
+# for 'valid', or 'env' when not given, with 'checks'.
+def spirv(out, env, *args, valid=None, checks=()):
+	skd_llc('--target=spirv', '--env=' + env, *args, '-o', out)
 	if found('spirv-val'):
-		run(['spirv-val', *(['--target-env', env] if env else []), *flags, path])
+		run(['spirv-val', '--target-env', valid or env, *checks, out])
+	return out
 
 
 def spirv_dis(path):
@@ -175,25 +157,22 @@ def glslang(paths):
 		run(['glslangValidator', *paths])
 
 
-@once
-def dxv_path():
-	local = ROOT / '.dxc' / 'bin' / ('dxv' + EXE)
-	return os.environ.get('DXV') or (local if local.exists() else shutil.which('dxv'))
+@cache
+def dxc_tool(name):
+	local = ROOT / '.dxc' / 'bin' / (name + EXE)
+	return os.environ.get(name.upper()) or (local if local.exists() else shutil.which(name))
 
 
-def dxv(path):
-	if dxv_path():
-		run([dxv_path(), path])
-
-
-@once
-def dxc_path():
-	local = ROOT / '.dxc' / 'bin' / ('dxc' + EXE)
-	return os.environ.get('DXC') or (local if local.exists() else shutil.which('dxc'))
+# DXIL written to 'out' by skd-llc with 'args', checked with dxv when it is found.
+def dxil(out, *args):
+	skd_llc('--target=dxil', *args, '-o', out)
+	if dxc_tool('dxv'):
+		run([dxc_tool('dxv'), out])
+	return out
 
 
 def dxc_dump(path):
-	return run([dxc_path(), '-dumpbin', path]).out if dxc_path() else None
+	return run([dxc_tool('dxc'), '-dumpbin', path]).out if dxc_tool('dxc') else None
 
 
 def llvm():
@@ -207,6 +186,13 @@ def llvm_check(module):
 
 def metallib(*args):
 	return run([sys.executable, ROOT / 'tools' / 'metallib.py', *args]).text
+
+
+# The LLVM assembly of the entry point 'entry' in the AIR skd-llc writes to 'out' with 'args'.
+def air_module(out, entry, *args):
+	skd_llc('--target=air', '--entry=' + entry, *args, '-o', out)
+	metallib('extract', out, out.with_suffix(''))
+	return run(['llvm-dis', '-o', '-', out.with_suffix('') / (entry + '.bc')]).text
 
 
 # Files and expectations
@@ -235,38 +221,26 @@ def scales(name, size, measure):
 		fail('%s took %d ms at %d and %d ms at %d' % (name, small * 1000, size, large * 1000, 4 * size))
 
 
-# The seconds to compile the program made for a size, after 'setup' for that size.
-def compiled(name, program, *flags, setup=None, fails=False):
+# Compiling the program made for a size with 'flags' scales with the size. Making the program is not
+# timed.
+def compiles(program, size, *flags, fails=False):
 	def measure(n):
-		path = write('%s.%d.bento' % (name, n), program(n))
-		if setup:
-			setup(n)
-		start = time.perf_counter()
-		bto_c(*flags, '-o', NULL, path, fails=fails)
-		return time.perf_counter() - start
-	return measure
-
-
-def lsp_frames(*messages):
-	data = b''
-	for message in messages:
-		body = json.dumps(message).encode()
-		data += b'Content-Length: %d\r\n\r\n' % len(body) + body
-	return data
+		path = write('%s.%d.bento' % (program.__name__, n), program(n))
+		return bto_c(*flags, '-o', NULL, path, fails=fails).seconds
+	scales(' '.join(map(str, [program.__name__, *flags])), size, measure)
 
 
 # The symbols the language server gives for a document with 'text'.
 def lsp_symbols(text):
 	uri = 'file://' + str(work('symbols.bento'))
 	opened = {'uri': uri, 'languageId': 'bento', 'version': 1, 'text': text}
-	data = lsp_frames(
-		{'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'capabilities': {}}},
-		{'jsonrpc': '2.0', 'method': 'initialized', 'params': {}},
-		{'jsonrpc': '2.0', 'method': 'textDocument/didOpen', 'params': {'textDocument': opened}},
-		{'jsonrpc': '2.0', 'id': 2, 'method': 'textDocument/documentSymbol',
-			'params': {'textDocument': {'uri': uri}}},
-		{'jsonrpc': '2.0', 'id': 3, 'method': 'shutdown'},
-		{'jsonrpc': '2.0', 'method': 'exit'})
+	messages = [{'id': 1, 'method': 'initialize', 'params': {'capabilities': {}}},
+		{'method': 'initialized', 'params': {}},
+		{'method': 'textDocument/didOpen', 'params': {'textDocument': opened}},
+		{'id': 2, 'method': 'textDocument/documentSymbol', 'params': {'textDocument': {'uri': uri}}},
+		{'id': 3, 'method': 'shutdown'}, {'method': 'exit'}]
+	bodies = [json.dumps({'jsonrpc': '2.0', **message}).encode() for message in messages]
+	data = b''.join(b'Content-Length: %d\r\n\r\n' % len(body) + body for body in bodies)
 	out = run([tool('bto-lsp')], stdin=data).out
 	while out:
 		header, _, out = out.partition(b'\r\n\r\n')
@@ -286,7 +260,7 @@ def values(text):
 	return text.split()
 
 
-class Expect:
+class expect:
 	def __init__(self, text):
 		if isinstance(text, Result):
 			text = text.text + text.err
@@ -311,36 +285,23 @@ class Expect:
 		if have != n:
 			fail("'%s' matches %d lines, not %d" % (pattern, have, n))
 
+	@staticmethod
+	def fails(fn, *args, error, **kwargs):
+		expect(fn(*args, fails=True, **kwargs)).has(error)
 
-def expect(text):
-	return Expect(text)
+	@staticmethod
+	def says(fn, *args, error, **kwargs):
+		expect(fn(*args, fails=None, **kwargs)).has(error)
 
+	@staticmethod
+	def same(a, b, what):
+		if a != b:
+			fail('%s differ' % what)
 
-def expect_fails(fn, *args, error=None, **kwargs):
-	result = fn(*args, fails=True, **kwargs)
-	if error:
-		expect(result).has(error)
-	return result
-
-
-def expect_says(fn, *args, error, **kwargs):
-	expect(fn(*args, fails=None, **kwargs)).has(error)
-
-
-def expect_same(a, b, what):
-	if a != b:
-		fail('%s differ' % what)
-
-
-def expect_equal(have, want, what):
-	if have != want:
-		fail("%s is '%s', not '%s'" % (what, have, want))
-
-
-expect.fails = expect_fails
-expect.says = expect_says
-expect.same = expect_same
-expect.equal = expect_equal
+	@staticmethod
+	def equal(have, want, what):
+		if have != want:
+			fail("%s is '%s', not '%s'" % (what, have, want))
 
 
 def function(ir, name):
@@ -380,13 +341,13 @@ def link(name, *modules):
 	return path
 
 
-@once
+@cache
 def sweep():
 	run([sys.executable, ROOT / 'tools' / 'sweep.py', ROOT / 'std' / 'std.bento',
 		work('sweep.bento')])
 
 
-@once
+@cache
 def modules():
 	path = work('modules')
 	path.mkdir(parents=True, exist_ok=True)
@@ -554,8 +515,7 @@ def diagnostics(path):
 
 CASES = sorted(Path(HERE / 'cases').glob('*.bento')) + [HERE / 'overlay' / 'overlay.bento']
 for case in CASES:
-	path = case.relative_to(HERE)
-	register('test', case.stem, lambda path=path: diagnostics(path))
+	register('test', partial(diagnostics, case.relative_to(HERE)), case.stem)
 
 
 @test
@@ -632,10 +592,8 @@ def glsl_entries():
 		shaders.append(out)
 
 	yield 'sweep', sweep
-	for case, entry in TEST_ENTRIES:
-		yield case + ':' + entry, partial(check, case, entry)
-	for case, entry in ES_ENTRIES:
-		yield 'es ' + case + ':' + entry, partial(check_es, case, entry)
+	yield from parts(check, TEST_ENTRIES)
+	yield from parts(check_es, ES_ENTRIES, 'es ')
 	yield 'glslangValidator', partial(glslang, shaders)
 
 
@@ -669,113 +627,82 @@ def lsp_positions():
 		'the symbol positions')
 
 
-def measure_symbols(n):
-	text = ''.join('const A%d: u32 = %d;\n' % (k, k) for k in range(n))
-	start = time.perf_counter()
-	lsp_symbols(text)
-	return time.perf_counter() - start
-
-
 # The symbols of a document cost the size of the document once, not once per position.
 @test
 def lsp_symbols_scale():
-	scales('symbols', 2000, measure_symbols)
-
-
-def exports(n):
-	text = 'module big;\n' + ''.join('export const B%d: u32 = %d;\n' % (i, i) for i in range(n))
-	bto_c('-o', work('using') / 'big.sbc', write('using/big.bento', text))
-
-
-def usings(n):
-	return ('import big;\n' + 'using module big;\n' * n +
-		'struct Data { [[storage(0)]] v: [array; _]u32 }\n'
-		'[[stage(.Compute), workgroup_size(1)]]\n'
-		'fn main(d: Data) { d.v[0] = B7 + B%d; }\n' % (n - 1))
+	def measure(n):
+		text = ''.join('const A%d: u32 = %d;\n' % (k, k) for k in range(n))
+		start = time.perf_counter()
+		lsp_symbols(text)
+		return time.perf_counter() - start
+	scales('symbols', 2000, measure)
 
 
 # Saying 'using module' again for a module already brought in costs nothing more.
 @test
 def using_modules():
-	scales('using', 500, compiled('using', usings, '-i', work('using'), setup=exports))
-
-
-def copied_array(n):
-	return ('struct Data { [[storage(0)]] v: [array; _][array; %d]u32 }\n'
-		'[[stage(.Compute), workgroup_size(1)]]\n'
-		'fn main(d: Data) { d.v[1] = d.v[0]; }\n' % n)
+	def usings(n):
+		text = 'module big;\n' + ''.join('export const B%d: u32 = %d;\n' % (i, i) for i in range(n))
+		bto_c('-o', work('using') / 'big.sbc', write('using/big.bento', text))
+		return ('import big;\n' + 'using module big;\n' * n +
+			'struct Data { [[storage(0)]] v: [array; _]u32 }\n'
+			'[[stage(.Compute), workgroup_size(1)]]\n'
+			'fn main(d: Data) { d.v[0] = B7 + B%d; }\n' % (n - 1))
+	compiles(usings, 500, '-i', work('using'))
 
 
 # In DXIL, loading an array from a buffer grows with its length.
 @test
 def dxil_array_loads():
-	scales('dxil-loads', 2500, compiled('dxil-loads', copied_array, '--gen=dxil', '--entry=main'))
-
-
-def rotated(n):
-	lets = ''.join('\tlet a%d: u32 = %d;\n' % (i, i) for i in range(1, n + 1))
-	moves = ''.join('\t\ta%d = a%d;\n' % (i, i + 1) for i in range(1, n))
-	return ('struct Data { [[storage(0)]] v: [array; _]u32 }\n'
-		'fn h(x: u32, n: u32) -> u32 {\n%s\tfor let i: u32 = 0; i < n; i += 1 {\n%s\t\ta%d = x;\n'
-		'\t}\n\treturn a1;\n}\n'
-		'[[stage(.Compute), workgroup_size(1)]]\n'
-		'fn main(d: Data) { d.v[0] = h(d.v[1], d.v[2]); }\n' % (lets, moves, n))
+	def copied_array(n):
+		return ('struct Data { [[storage(0)]] v: [array; _][array; %d]u32 }\n'
+			'[[stage(.Compute), workgroup_size(1)]]\n'
+			'fn main(d: Data) { d.v[1] = d.v[0]; }\n' % n)
+	compiles(copied_array, 2500, '--gen=dxil', '--entry=main')
 
 
 # SPIR-V and DXIL find non-uniform values in time that grows with the function, even when values
 # pass it along a chain of loop PHIs.
 @test
 def nonuniform_chains():
+	def rotated(n):
+		lets = ''.join('\tlet a%d: u32 = %d;\n' % (i, i) for i in range(1, n + 1))
+		moves = ''.join('\t\ta%d = a%d;\n' % (i, i + 1) for i in range(1, n))
+		return ('struct Data { [[storage(0)]] v: [array; _]u32 }\n'
+			'fn h(x: u32, n: u32) -> u32 {\n%s\tfor let i: u32 = 0; i < n; i += 1 {\n%s\t\ta%d = x;\n'
+			'\t}\n\treturn a1;\n}\n'
+			'[[stage(.Compute), workgroup_size(1)]]\n'
+			'fn main(d: Data) { d.v[0] = h(d.v[1], d.v[2]); }\n' % (lets, moves, n))
 	for target in ('spirv', 'dxil'):
-		name = 'nonuniform-' + target
-		scales(name, 500, compiled(name, rotated, '--gen=' + target, '--entry=main'))
-
-
-def nested_rows(n):
-	return ('[[layout(.Scalar)]]\nstruct Tight { data: %su32 }\n'
-		'struct Data { [[storage(0)]] out: [array; _]u32, [[constant(1)]] tight: Tight }\n'
-		'[[stage(.Compute), workgroup_size(1)]]\n'
-		'fn main(d: Data) { d.out[0] = d.tight.data%s; }\n' % ('[array; 2]' * n, '[0]' * n))
+		compiles(rotated, 500, '--gen=' + target, '--entry=main')
 
 
 # DXIL checks that constant buffer fields stay within their rows in time that grows with the type,
 # however deep its arrays are nested.
 @test
 def dxil_nested_rows():
-	scales('dxil-rows', 7, compiled('dxil-rows', nested_rows, '--gen=dxil', '--entry=main'))
-
-
-def input_chain(n):
-	lets = ''.join('\tlet a%d: f32 = 0.0;\n' % k for k in range(n + 1))
-	moves = ''.join('\t\ta%d = a%d;\n' % (k, k - 1) for k in range(n, 0, -1))
-	return ('struct Mesh { [[attribute(0)]] position: f32x4, [[attribute(1)]] count: u32 }\n'
-		'struct Out { [[position]] at: f32x4 }\n'
-		'[[stage(.Vertex)]]\n'
-		'fn main(m: Mesh) -> Out {\n%s\tfor let i: u32 = 0; i < m.count; i += 1 {\n%s'
-		'\t\ta0 = m.position.x;\n\t}\n'
-		'\treturn Out { f32x4 { a%d, 0.0, 0.0, 1.0 } };\n}\n' % (lets, moves, n))
+	def nested_rows(n):
+		return ('[[layout(.Scalar)]]\nstruct Tight { data: %su32 }\n'
+			'struct Data { [[storage(0)]] out: [array; _]u32, [[constant(1)]] tight: Tight }\n'
+			'[[stage(.Compute), workgroup_size(1)]]\n'
+			'fn main(d: Data) { d.out[0] = d.tight.data%s; }\n' % ('[array; 2]' * n, '[0]' * n))
+	compiles(nested_rows, 7, '--gen=dxil', '--entry=main')
 
 
 # DXIL finds the inputs each output depends on in time that grows with the entry point, even when
 # an input moves along a chain of loop PHIs.
 @test
 def dxil_input_chains():
-	scales('dxil-inputs', 2000, compiled('dxil-inputs', input_chain, '--gen=dxil', '--entry=main'))
-
-
-def heap_chain(n):
-	lets = ''.join('\tlet t%d = Holder { d.fallback };\n' % k for k in range(n + 1))
-	moves = ''.join('\t\tt%d.t = t%d.t;\n' % (k, k - 1) for k in range(n, 0, -1))
-	return ('struct Holder { t: [texture; 2]f32 }\n'
-		'struct Textures { albedo: [array; 64][texture; 2]f32 }\n'
-		'struct Pixel { [[color(0)]] color: f32x4 }\n'
-		'struct Draw {\n\t[[constant(0), heap]] textures: Textures,\n'
-		'\t[[texture(0)]] fallback: [texture; 2]f32,\n'
-		'\t[[location(0), interpolate(.Flat)]] which: u32,\n}\n'
-		'[[stage(.Fragment)]]\n'
-		'fn main(d: Draw) -> Pixel {\n%s\tfor let i: u32 = 0; i < d.which; i += 1 {\n%s'
-		'\t\tt0.t = d.textures.albedo[i %% 64];\n\t}\n'
-		'\treturn { t%d.t[...i32x2 { 0, 0 }] };\n}\n' % (lets, moves, n))
+	def input_chain(n):
+		lets = ''.join('\tlet a%d: f32 = 0.0;\n' % k for k in range(n + 1))
+		moves = ''.join('\t\ta%d = a%d;\n' % (k, k - 1) for k in range(n, 0, -1))
+		return ('struct Mesh { [[attribute(0)]] position: f32x4, [[attribute(1)]] count: u32 }\n'
+			'struct Out { [[position]] at: f32x4 }\n'
+			'[[stage(.Vertex)]]\n'
+			'fn main(m: Mesh) -> Out {\n%s\tfor let i: u32 = 0; i < m.count; i += 1 {\n%s'
+			'\t\ta0 = m.position.x;\n\t}\n'
+			'\treturn Out { f32x4 { a%d, 0.0, 0.0, 1.0 } };\n}\n' % (lets, moves, n))
+	compiles(input_chain, 2000, '--gen=dxil', '--entry=main')
 
 
 # The handle kinds of a heap lowering are found in time that grows with the function, even when a
@@ -783,82 +710,85 @@ def heap_chain(n):
 # program after lowering.
 @test
 def heap_handle_chains():
+	def heap_chain(n):
+		lets = ''.join('\tlet t%d = Holder { d.fallback };\n' % k for k in range(n + 1))
+		moves = ''.join('\t\tt%d.t = t%d.t;\n' % (k, k - 1) for k in range(n, 0, -1))
+		return ('struct Holder { t: [texture; 2]f32 }\n'
+			'struct Textures { albedo: [array; 64][texture; 2]f32 }\n'
+			'struct Pixel { [[color(0)]] color: f32x4 }\n'
+			'struct Draw {\n\t[[constant(0), heap]] textures: Textures,\n'
+			'\t[[texture(0)]] fallback: [texture; 2]f32,\n'
+			'\t[[location(0), interpolate(.Flat)]] which: u32,\n}\n'
+			'[[stage(.Fragment)]]\n'
+			'fn main(d: Draw) -> Pixel {\n%s\tfor let i: u32 = 0; i < d.which; i += 1 {\n%s'
+			'\t\tt0.t = d.textures.albedo[i %% 64];\n\t}\n'
+			'\treturn { t%d.t[...i32x2 { 0, 0 }] };\n}\n' % (lets, moves, n))
 	for target in ('spirv', 'dxil'):
-		name = 'heap-chain-' + target
-		scales(name, 1000, compiled(name, heap_chain, '--gen=' + target, '--entry=main', fails=True))
-
-
-def domain_table(n):
-	values = ', '.join(str(2 * k) for k in range(n))
-	keys = ', '.join('%d..=%d = %d' % (2 * k, 2 * k, k) for k in range(n))
-	return ('domain D : u32 { %s }\nconst T = [table; D]u32 { %s };\n'
-		'struct Data { [[storage(0)]] v: [array; _]u32 }\n'
-		'[[stage(.Compute), workgroup_size(1)]]\n'
-		'fn main(d: Data) { d.v[0] = T[d.v[1] as D]; }\n' % (values, keys))
+		compiles(heap_chain, 1000, '--gen=' + target, '--entry=main', fails=True)
 
 
 # Range keys of a table over a domain cost the ranges they cover, not every range of the domain.
 @test
 def domain_keys():
-	scales('domain', 2000, compiled('domain', domain_table))
-
-
-def siblings(n):
-	ifs = ['\tif d.v[%d] > %d { d.v[%d] = x * 3; }' % (i % 7, i, i % 11 + 20) for i in range(n)]
-	return ('struct Data { [[storage(0)]] v: [array; _]u32 }\n'
-		'[[stage(.Compute), workgroup_size(1)]]\n'
-		'fn main(d: Data) {\n\tlet x = d.v[0];\n%s\n}\n' % '\n'.join(ifs))
+	def domain_table(n):
+		values = ', '.join(str(2 * k) for k in range(n))
+		keys = ', '.join('%d..=%d = %d' % (2 * k, 2 * k, k) for k in range(n))
+		return ('domain D : u32 { %s }\nconst T = [table; D]u32 { %s };\n'
+			'struct Data { [[storage(0)]] v: [array; _]u32 }\n'
+			'[[stage(.Compute), workgroup_size(1)]]\n'
+			'fn main(d: Data) { d.v[0] = T[d.v[1] as D]; }\n' % (values, keys))
+	compiles(domain_table, 2000)
 
 
 # CSE over sibling blocks that compute the same value grows with the number of blocks.
 @test
 def cse_siblings():
-	scales('cse', 2000, compiled('cse', siblings, '--opt'))
-
-
-def const_chain(n):
-	fns = ['const fn c%d(x: u32) -> u32 { if x == 0 { return 0; } return c%d(x - 1) + 1; }' % (k, k - 1)
-		for k in range(1, n + 1)]
-	consts = ['const K%d = c%d(0);' % (k, k) for k in range(1, n + 1)]
-	return '\n'.join(['const fn c0(x: u32) -> u32 { return x; }'] + fns + consts
-		+ ['fn main() -> u32 { return K%d; }' % n]) + '\n'
+	def siblings(n):
+		ifs = ['\tif d.v[%d] > %d { d.v[%d] = x * 3; }' % (i % 7, i, i % 11 + 20) for i in range(n)]
+		return ('struct Data { [[storage(0)]] v: [array; _]u32 }\n'
+			'[[stage(.Compute), workgroup_size(1)]]\n'
+			'fn main(d: Data) {\n\tlet x = d.v[0];\n%s\n}\n' % '\n'.join(ifs))
+	compiles(siblings, 2000, '--opt')
 
 
 # Each body in a chain of const fns called at compile time, deepest last, is walked once.
 @test
 def const_fn_chain():
-	scales('const-chain', 1000, compiled('const-chain', const_chain))
-
-
-def limited_entries(n):
-	chain = ['fn h%d(i: u32) -> u32 with (group: std::WorkGroup) { '
-		'let w: workgroup [array; 4]u32; w[i %% 4] = i; return w[0]; }' % n]
-	chain += ['fn h%d(i: u32) -> u32 with (group: std::WorkGroup) { return h%d(i) + 1; }' % (k, k + 1)
-		for k in range(n - 1, -1, -1)]
-	entries = ['[[stage(.Compute), workgroup_size(1), workgroup_limit(1024)]] '
-		'fn e%d(cs: D) with (group: std::WorkGroup) { cs.out[0] = h0(%d); }' % (e, e) for e in range(n)]
-	return '\n'.join(['import std;', 'struct D { [[storage(0)]] out: [array; _]u32 }']
-		+ chain + entries) + '\n'
+	def const_chain(n):
+		fns = ['const fn c%d(x: u32) -> u32 { if x == 0 { return 0; } return c%d(x - 1) + 1; }'
+			% (k, k - 1) for k in range(1, n + 1)]
+		consts = ['const K%d = c%d(0);' % (k, k) for k in range(1, n + 1)]
+		return '\n'.join(['const fn c0(x: u32) -> u32 { return x; }'] + fns + consts
+			+ ['fn main() -> u32 { return K%d; }' % n]) + '\n'
+	compiles(const_chain, 1000)
 
 
 # The workgroup memory under many entry points with a limit, all calling one long chain, is summed
 # in time that grows with the program.
 @test
 def workgroup_limits():
-	scales('limits', 2000, compiled('limits', limited_entries))
-
-
-def shared_bindings(n):
-	fields = ''.join('\t[[storage(%d)]] b%d: [array; _]u32,\n' % (k, k) for k in range(n))
-	entries = ''.join('[[stage(.Compute), workgroup_size(1)]] fn e%d(cs: D) { cs.b%d[0] = %d; }\n'
-		% (k, k, k) for k in range(n))
-	return 'struct D {\n%s}\n%s' % (fields, entries)
+	def limited_entries(n):
+		chain = ['fn h%d(i: u32) -> u32 with (group: std::WorkGroup) { '
+			'let w: workgroup [array; 4]u32; w[i %% 4] = i; return w[0]; }' % n]
+		chain += ['fn h%d(i: u32) -> u32 with (group: std::WorkGroup) { return h%d(i) + 1; }'
+			% (k, k + 1) for k in range(n - 1, -1, -1)]
+		entries = ['[[stage(.Compute), workgroup_size(1), workgroup_limit(1024)]] '
+			'fn e%d(cs: D) with (group: std::WorkGroup) { cs.out[0] = h0(%d); }' % (e, e)
+			for e in range(n)]
+		return '\n'.join(['import std;', 'struct D { [[storage(0)]] out: [array; _]u32 }']
+			+ chain + entries) + '\n'
+	compiles(limited_entries, 2000)
 
 
 # The bindings of a struct taken by many entry points are checked and built once.
 @test
 def shared_interface():
-	scales('shared-bindings', 500, compiled('shared-bindings', shared_bindings))
+	def shared_bindings(n):
+		fields = ''.join('\t[[storage(%d)]] b%d: [array; _]u32,\n' % (k, k) for k in range(n))
+		entries = ''.join('[[stage(.Compute), workgroup_size(1)]] fn e%d(cs: D) { cs.b%d[0] = %d; }\n'
+			% (k, k, k) for k in range(n))
+		return 'struct D {\n%s}\n%s' % (fields, entries)
+	compiles(shared_bindings, 500)
 
 
 @test
@@ -1007,13 +937,10 @@ def inline_attributes():
 		controls = re.findall(r'%(\w+) = OpFunction %float (\w+)', spirv_dis(work('inline.spv')))
 		expect.equal(','.join(sorted('%s %s' % control for control in controls)), spirv,
 			'the function controls')
-		skd_llc('--target=dxil', '--entry=main', sbc, '-o', work('inline.dxil'))
-		dxv(work('inline.dxil'))
+		dxil(work('inline.dxil'), '--entry=main', sbc)
 		if not found('llvm-dis'):
 			continue
-		skd_llc('--target=air', '--entry=main', sbc, '-o', work('inline.metallib'))
-		metallib('extract', work('inline.metallib'), work('inline'))
-		module = run(['llvm-dis', '-o', '-', work('inline') / 'main.bc']).text
+		module = air_module(work('inline.metallib'), 'main', sbc)
 		groups = dict(re.findall(r'^attributes (#\d+) = \{ (.*) \}$', module, re.M))
 		defined = re.findall(r'^define internal [^@]*@(\w+)\([^)]*\)(?: (#\d+))?', module, re.M)
 		attributes = sorted(('%s %s' % (name, groups.get(group, ''))).rstrip() for name, group in defined)
@@ -1120,14 +1047,11 @@ def spirv_entries():
 		for opt in RAW_AND_OPT:
 			sbc = compile(case, *opt)
 			for env in SPIRV_ENVIRONMENTS:
-				out = work(name + '.spv')
-				skd_llc('--target=spirv', '--env=' + env, '--entry=' + name, sbc, '-o', out)
 				opengl = env == 'opengl4.5' and (case, entry) in SPIRV_1_3
-				spirv_val(out, 'spv1.3' if opengl else env)
+				spirv(work(name + '.spv'), env, '--entry=' + name, sbc, valid='spv1.3' if opengl else None)
 
 	yield 'sweep', sweep
-	for case, entry in TEST_ENTRIES:
-		yield case + ':' + entry, partial(check, case, entry)
+	yield from parts(check, TEST_ENTRIES)
 
 
 # Atomics, barriers, and simdgroup operations are generated raw and optimized for SPIR-V from 1.3,
@@ -1146,10 +1070,8 @@ def atomics():
 				opengl = env == 'opengl4.5'
 				if opengl and wide:
 					continue
-				out = work(name + '.spv')
-				options = [] if opengl else ATOMIC_OPTIONS
-				skd_llc('--target=spirv', '--env=' + env, *options, '--entry=' + name, sbc, '-o', out)
-				spirv_val(out, 'spv1.3' if opengl else env)
+				spirv(work(name + '.spv'), env, *([] if opengl else ATOMIC_OPTIONS), '--entry=' + name,
+					sbc, valid='spv1.3' if opengl else None)
 			out = 'atomic.%s.%s' % (raw, name)
 			shaders.append(work(out + '.comp'))
 			skd_llc(*GL_ATOMIC_OPTIONS, '--entry=' + name, sbc, '-o', shaders[-1])
@@ -1158,8 +1080,7 @@ def atomics():
 				skd_llc('--entry=' + name, sbc, '-o', shaders[-2])
 				skd_llc('--es', '--entry=' + name, sbc, '-o', shaders[-1])
 
-	for case, name in ATOMIC_ENTRIES:
-		yield case + ':' + name, partial(check, case, name)
+	yield from parts(check, ATOMIC_ENTRIES)
 	yield 'glslangValidator', partial(glslang, shaders)
 
 
@@ -1174,12 +1095,9 @@ def atomics_dxil():
 				expect.says(skd_llc, '--target=dxil', '--entry=' + name, sbc, '-o', NULL,
 					error=r'the DXIL target does not have')
 				continue
-			out = work('atomic.%s.dxil' % name)
-			skd_llc('--target=dxil', '--entry=' + name, sbc, '-o', out)
-			dxv(out)
+			dxil(work('atomic.%s.dxil' % name), '--entry=' + name, sbc)
 
-	for case, name in DXIL_SIMD_ENTRIES:
-		yield case + ':' + name, partial(check, case, name)
+	yield from parts(check, DXIL_SIMD_ENTRIES)
 
 
 # Simdgroup ids and counts are DXIL operations from Shader Model 6.10 and are computed with a
@@ -1188,10 +1106,7 @@ def atomics_dxil():
 def dxil_simdgroup_ids():
 	sbc = compile('simdgroup-ids', name='ids')
 	for env, native in (('sm6.9', False), ('sm6.10', True)):
-		out = work('ids.%s.dxil' % env)
-		skd_llc('--target=dxil', '--env=' + env, '--entry=ids', sbc, '-o', out)
-		dxv(out)
-		dumped = dxc_dump(out)
+		dumped = dxc_dump(dxil(work('ids.%s.dxil' % env), '--env=' + env, '--entry=ids', sbc))
 		if dumped:
 			text = expect(dumped)
 			(text.has if native else text.lacks)(r'dx\.op\.getGroupWaveIndex')
@@ -1207,10 +1122,7 @@ def dxil_simdgroup_ids():
 def dxil_workgroup_limit():
 	sbc = compile('workgroup-limit', name='limit')
 	expect(skd_dis(sbc, '-o', '-')).has(r'^fn @large\(.* workgroup_limit 65536 ')
-	out = work('limit.large.dxil')
-	skd_llc('--target=dxil', '--env=sm6.10', '--entry=large', sbc, '-o', out)
-	dxv(out)
-	dumped = dxc_dump(out)
+	dumped = dxc_dump(dxil(work('limit.large.dxil'), '--env=sm6.10', '--entry=large', sbc))
 	if dumped:
 		expect(dumped).has(r'i32 24, i32 65536\}')
 	out = work('limit.large.sm6.9.dxil')
@@ -1248,8 +1160,7 @@ def atomics_air():
 		expect.says(skd_llc, '--target=air', '--entry=counters', sbc, '-o', NULL,
 			error=r'need Metal 3\.2')
 
-	for case, name in DXIL_SIMD_ENTRIES:
-		yield case + ':' + name, partial(check, case, name)
+	yield from parts(check, DXIL_SIMD_ENTRIES)
 	yield 'atomics:counters', refuse
 
 
@@ -1291,17 +1202,14 @@ def vulkan_entries():
 		through = skd_llc('-', '--target=spirv', '--entry=' + name, '-o', '-', stdin=piped(case)).out
 		for raw, sbc in sbcs.items():
 			for env in VULKAN_ENVIRONMENTS:
-				out = work('%s.%s.%s.spv' % (raw, name, env))
-				skd_llc('--target=spirv', '--env=' + env, '--entry=' + name, sbc, '-o', out)
-				spirv_val(out, env)
+				spirv(work('%s.%s.%s.spv' % (raw, name, env)), env, '--entry=' + name, sbc)
 		expect.same(work('opt.%s.vulkan1.0.spv' % name).read_bytes(), through,
 			'SPIR-V through the tools')
 		skd_llc('--entry=' + name, sbcs['opt'], '-o', NULL, fails=True)
 		skd_llc('--target=spirv', '--env=opengl4.5', '--entry=' + name, sbcs['opt'], '-o', NULL,
 			fails=True)
 
-	for case, name in VULKAN_ENTRIES:
-		yield case + ':' + name, partial(check, case, name)
+	yield from parts(check, VULKAN_ENTRIES)
 
 
 def descriptor_sets(disassembly):
@@ -1337,9 +1245,7 @@ def air_bindings():
 	sbc = compile('spirv-bindings', name='bindings')
 	for name, want in (('every', 'buffer 0,buffer 1,buffer 2,buffer 3,sampler 1,texture 0,texture 1,'
 		'texture 2'), ('joined', 'buffer 2,sampler 0,texture 0')):
-		skd_llc('--target=air', '--entry=' + name, sbc, '-o', work(name + '.metallib'))
-		metallib('extract', work(name + '.metallib'), work('slots'))
-		module = run(['llvm-dis', '-o', '-', work('slots') / (name + '.bc')]).text
+		module = air_module(work(name + '.metallib'), name, sbc)
 		slots = re.findall(r'"air\.(buffer|texture|sampler)"[^}]*"air\.location_index", i32 ([0-9]*)',
 			module)
 		expect.equal(','.join(sorted('%s %s' % slot for slot in slots)), want, 'the slots of ' + name)
@@ -1352,10 +1258,9 @@ def spirv_copies():
 	if not found('spirv-dis'):
 		return
 	sbc = compile('spirv-copies', name='copies')
-	skd_llc('--target=spirv', '--env=vulkan1.3', '--opt', sbc, '-o', work('copies.spv'))
-	spirv = expect(spirv_dis(work('copies.spv')))
-	spirv.count(r'OpCopyLogical', 2)
-	spirv.count(r'OpCompositeConstruct', 0)
+	module = expect(spirv_dis(spirv(work('copies.spv'), 'vulkan1.3', '--opt', sbc)))
+	module.count(r'OpCopyLogical', 2)
+	module.count(r'OpCompositeConstruct', 0)
 
 
 # Handles read through std::nuri and handles passed to a function are the only ones decorated
@@ -1365,8 +1270,7 @@ def bindless_nuri():
 	if not found('spirv-dis'):
 		return
 	sbc = compile('bindless-nuri', name='nuri')
-	skd_llc('--target=spirv', '--env=vulkan1.3', sbc, '-o', work('nuri.spv'))
-	expect(spirv_dis(work('nuri.spv'))).count(r'OpDecorate.*NonUniform', 4)
+	expect(spirv_dis(spirv(work('nuri.spv'), 'vulkan1.3', sbc))).count(r'OpDecorate.*NonUniform', 4)
 
 
 @test
@@ -1376,10 +1280,9 @@ def helper_lanes():
 	sbc = compile('context-samples', name='samples')
 	for name, env, helpers, volatiles in (('shade', 'vulkan1.1', 0, 0), ('fade', 'vulkan1.1', 1, 0),
 		('fade', 'vulkan1.3', 0, 1)):
-		skd_llc('--target=spirv', '--env=' + env, '--entry=' + name, sbc, '-o', work('samples.spv'))
-		spirv = expect(spirv_dis(work('samples.spv')))
-		spirv.count(r'OpIsHelperInvocationEXT', helpers)
-		spirv.count(r'Decorate.*Volatile', volatiles)
+		module = expect(spirv_dis(spirv(work('samples.spv'), env, '--entry=' + name, sbc)))
+		module.count(r'OpIsHelperInvocationEXT', helpers)
+		module.count(r'Decorate.*Volatile', volatiles)
 
 
 # Values are interpolated at the center of a pixel, at the centroid, or at each sample. Each sample
@@ -1394,20 +1297,16 @@ def interpolate_sampling():
 		expect(skd_llc('--es', '--entry=' + entry, sbc, '-o', '-')).has(
 			r'^#extension GL_OES_shader_multisample_interpolation : require')
 	if found('spirv-dis'):
-		skd_llc('--target=spirv', '--entry=shade', sbc, '-o', work('sampling.spv'))
-		spirv = expect(spirv_dis(work('sampling.spv')))
-		spirv.has(r'OpCapability SampleRateShading')
-		spirv.count(r'OpDecorate %\w+ Sample$', 2)
-		spirv.count(r'OpDecorate %\w+ Centroid$', 2)
-	skd_llc('--target=dxil', '--entry=shade', sbc, '-o', work('sampling.dxil'))
-	dumped = dxc_dump(work('sampling.dxil'))
+		module = expect(spirv_dis(spirv(work('sampling.spv'), 'vulkan1.0', '--entry=shade', sbc)))
+		module.has(r'OpCapability SampleRateShading')
+		module.count(r'OpDecorate %\w+ Sample$', 2)
+		module.count(r'OpDecorate %\w+ Centroid$', 2)
+	dumped = dxc_dump(dxil(work('sampling.dxil'), '--entry=shade', sbc))
 	if dumped:
 		expect(dumped).has(r'^; SampleFrequency=1')
 		expect(dumped).has(r'^; TEXCOORD +5 +noperspective sample')
 	if llvm():
-		skd_llc('--target=air', '--entry=shade', sbc, '-o', work('sampling.metallib'))
-		metallib('extract', work('sampling.metallib'), work('sampling'))
-		air = expect(run(['llvm-dis', '-o', '-', work('sampling') / 'shade.bc']))
+		air = expect(air_module(work('sampling.metallib'), 'shade', sbc))
 		air.has(r'"user\(locn5\)", !"air.sample", !"air.no_perspective"')
 		air.has(r'"user\(locn6\)", !"air.flat", !"air.arg_type_name"')
 
@@ -1418,15 +1317,12 @@ def interpolate_sampling():
 def immediate_block():
 	sbc = compile('immediates', name='immediates')
 	if found('spirv-dis'):
-		skd_llc('--target=spirv', '--entry=shade', sbc, '-o', work('immediates.spv'))
-		shade = expect(spirv_dis(work('immediates.spv')))
+		shade = expect(spirv_dis(spirv(work('immediates.spv'), 'vulkan1.0', '--entry=shade', sbc)))
 		shade.has(r'OpVariable %\w+ PushConstant')
 		shade.has(r'OpMemberDecorate %\w+ 3 Offset 96')
-		skd_llc('--target=spirv', '--entry=project', sbc, '-o', work('immediates.spv'))
-		expect(spirv_dis(work('immediates.spv'))).has(r'OpDecorate %\w+ Binding 0')
-		skd_llc('--target=spirv', '--env=opengl4.5', '--entry=project', sbc, '-o',
-			work('immediates.spv'))
-		expect(spirv_dis(work('immediates.spv'))).has(r'OpDecorate %\w+ Binding 1')
+		for env, binding in (('vulkan1.0', 0), ('opengl4.5', 1)):
+			project = spirv(work('immediates.spv'), env, '--entry=project', sbc)
+			expect(spirv_dis(project)).has(r'OpDecorate %%\w+ Binding %d' % binding)
 	shade = expect(skd_llc('--target=glsl', '--entry=shade', sbc, '-o', '-'))
 	shade.has(r'^layout\(std140, binding = 0\) uniform Immediates \{')
 	shade.has(r'^\tlayout\(offset = 80\) Light immediate_80;')
@@ -1434,15 +1330,12 @@ def immediate_block():
 		r'^layout\(std140, binding = 1\) uniform Constant_0')
 	expect.fails(skd_llc, '--es', '--entry=shade', sbc, '-o', NULL,
 		error=r'GLSL ES has no offsets in uniform blocks for immediates')
-	skd_llc('--target=dxil', '--entry=project', sbc, '-o', work('immediates.dxil'))
-	dumped = dxc_dump(work('immediates.dxil'))
+	dumped = dxc_dump(dxil(work('immediates.dxil'), '--entry=project', sbc))
 	if dumped:
 		expect(dumped).has(r'%Immediates\* undef, !"", i32 0, i32 0, i32 1, i32 100,')
 		expect(dumped).has(r'%Constants0\* undef, !"", i32 0, i32 1, i32 1,')
 	if llvm():
-		skd_llc('--target=air', '--entry=project', sbc, '-o', work('immediates.metallib'))
-		metallib('extract', work('immediates.metallib'), work('immediates'))
-		air = expect(run(['llvm-dis', '-o', '-', work('immediates') / 'project.bc']))
+		air = expect(air_module(work('immediates.metallib'), 'project', sbc))
 		air.has(r'"air.location_index", i32 0, i32 1, !"air.read", .*!"uchar", !"air.arg_name", '
 			r'!"immediate0"')
 		air.has(r'"air.location_index", i32 1, i32 1, .*!"air.arg_name", !"constant0"')
@@ -1494,13 +1387,11 @@ def layouts():
 			expect.fails(skd_llc, *target, '--entry=' + entry, sbc, '-o', NULL,
 				error=r'has no .* buffer for')
 	for entry in ('std140', 'std430', 'scalar', 'across', 'bare', 'stored'):
-		skd_llc('--target=spirv', '--env=vulkan1.0', '--vk-scalar-block-layout', '--entry=' + entry,
-			sbc, '-o', work('layouts.spv'))
-		spirv_val(work('layouts.spv'), 'vulkan1.0', '--scalar-block-layout')
+		spirv(work('layouts.spv'), 'vulkan1.0', '--vk-scalar-block-layout', '--entry=' + entry, sbc,
+			checks=['--scalar-block-layout'])
 		skd_llc('--target=air', '--entry=' + entry, sbc, '-o', work('layouts.air'))
 	for entry in ('std140', 'std430', 'scalar', 'bare', 'stored'):
-		skd_llc('--target=dxil', '--entry=' + entry, sbc, '-o', work('layouts.dxil'))
-		dxv(work('layouts.dxil'))
+		dxil(work('layouts.dxil'), '--entry=' + entry, sbc)
 	skd_llc('--target=spirv', '--env=vulkan1.0', '--vk-uniform-buffer-standard-layout',
 		'--entry=std430', sbc, '-o', work('layouts.spv'))
 	expect.fails(skd_llc, '--target=dxil', '--entry=across', sbc, '-o', NULL,
@@ -1526,16 +1417,13 @@ def stored_handles():
 		'opt': compile('spirv-bindless', '--opt', name='opt')}
 	for raw, sbc in sbcs.items():
 		for env in SPIRV_ENVIRONMENTS:
-			out = work('bindless.%s.%s.spv' % (raw, env))
-			skd_llc('--target=spirv', '--env=' + env, '--entry=shade', sbc, '-o', out)
-			spirv_val(out, env)
+			spirv(work('bindless.%s.%s.spv' % (raw, env)), env, '--entry=shade', sbc)
 		for mode in ((), ('--vk-combined-image-samplers',)):
 			for entry in ('shade', 'fetch', 'join'):
 				if mode and entry == 'join':
 					continue
-				out = work('bindless.%s.%s.spv' % (raw, entry))
-				skd_llc('--target=spirv', '--env=vulkan1.2', *mode, '--entry=' + entry, sbc, '-o', out)
-				spirv_val(out, 'vulkan1.2')
+				spirv(work('bindless.%s.%s.spv' % (raw, entry)), 'vulkan1.2', *mode,
+					'--entry=' + entry, sbc)
 		skd_llc('--entry=shade', sbc, '-o', work('bindless.%s.frag' % raw))
 		for target in ('glsl', 'spirv'):
 			skd_llc('--target=' + target, '--entry=bound', sbc, '-o', NULL, fails=True)
@@ -1557,14 +1445,10 @@ def signed_remainders():
 		fails=True)
 	if not found('spirv-dis'):
 		return
-	for flags, native in ((['--env=vulkan1.3'], False), (['--env=opengl4.5'], False),
-		(['--env=vulkan1.3', '--vk-maintenance8'], True)):
-		skd_llc('--target=spirv', *flags, '--entry=rems', sbc, '-o', work('rem.spv'))
-		spirv = expect(spirv_dis(work('rem.spv')))
-		if native:
-			spirv.has(r'OpSRem')
-		else:
-			spirv.lacks(r'OpSRem')
+	for env, flags, native in (('vulkan1.3', [], False), ('opengl4.5', [], False),
+		('vulkan1.3', ['--vk-maintenance8'], True)):
+		module = expect(spirv_dis(spirv(work('rem.spv'), env, *flags, '--entry=rems', sbc)))
+		(module.has if native else module.lacks)(r'OpSRem')
 
 
 # demote is emulated for OpenGL unless the driver is said to have it. Asking for it in Vulkan with
@@ -1582,15 +1466,14 @@ def demote():
 	native.has(r'GL_EXT_demote_to_helper_invocation')
 	if not found('spirv-dis'):
 		return
-	for flags, wanted in ((['--env=opengl4.5'], ()), (['--env=opengl4.5',
-		'--gl-demote-to-helper-invocation'], ('OpDemote',)),
-		(['--env=vulkan1.3'], ('OpDemote', 'OpTerminateInvocation'))):
-		skd_llc('--target=spirv', *flags, '--entry=paint', sbc, '-o', work('demote.spv'))
-		spirv = expect(spirv_dis(work('demote.spv')))
+	for env, flags, wanted in (('opengl4.5', [], ()),
+		('opengl4.5', ['--gl-demote-to-helper-invocation'], ('OpDemote',)),
+		('vulkan1.3', [], ('OpDemote', 'OpTerminateInvocation'))):
+		module = expect(spirv_dis(spirv(work('demote.spv'), env, *flags, '--entry=paint', sbc)))
 		if not wanted:
-			spirv.lacks(r'OpDemote')
+			module.lacks(r'OpDemote')
 		for name in wanted:
-			spirv.has(name)
+			module.has(name)
 
 
 # With --vk-descriptor-heap from SPIR-V 1.2, heaps and stored handles are read straight from the
@@ -1602,9 +1485,8 @@ def heaps():
 		for raw, sbc in sbcs.items():
 			for env in VULKAN_ENVIRONMENTS:
 				for heap in ('', '--vk-descriptor-heap'):
-					out = work('heap.%s.%s.%s%s.spv' % (case, raw, env, heap))
-					skd_llc('--target=spirv', '--env=' + env, *([heap] if heap else []), sbc, '-o', out)
-					spirv_val(out, env)
+					spirv(work('heap.%s.%s.%s%s.spv' % (case, raw, env, heap)), env,
+						*([heap] if heap else []), sbc)
 		if found('spirv-dis'):
 			heap = 'heap.%s.opt.' % case
 			expect(spirv_dis(work(heap + 'vulkan1.0--vk-descriptor-heap.spv'))).lacks('ResourceHeapEXT')
@@ -1621,10 +1503,7 @@ def heaps():
 def heap_samplers():
 	sbc = compile('sampling', '--opt', name='opt')
 	for env in VULKAN_ENVIRONMENTS:
-		out = work('heaped.%s.spv' % env)
-		skd_llc('--target=spirv', '--env=' + env, '--vk-descriptor-heap', '--entry=heaped', sbc,
-			'-o', out)
-		spirv_val(out, env)
+		spirv(work('heaped.%s.spv' % env), env, '--vk-descriptor-heap', '--entry=heaped', sbc)
 	if found('spirv-dis'):
 		expect(spirv_dis(work('heaped.vulkan1.0.spv'))).lacks(r'SamplerHeapEXT')
 		expect(spirv_dis(work('heaped.vulkan1.2.spv'))).has(r'SamplerHeapEXT')
@@ -1662,20 +1541,17 @@ def joins():
 		for env in ('vulkan1.0', 'vulkan1.3'):
 			for mode in ((), ('--vk-combined-image-samplers',), ('--vk-descriptor-heap',)):
 				out = work('joins.%s.%s%s.spv' % (entry, env, ''.join(mode)))
-				skd_llc('--target=spirv', '--env=' + env, *mode, '--entry=' + entry, sbc, '-o', out)
-				spirv_val(out, env)
+				spirv(out, env, *mode, '--entry=' + entry, sbc)
 				if mode == ('--vk-combined-image-samplers',) and found('spirv-dis'):
 					expect(spirv_dis(out)).lacks(r'Binding 3')
-		out = work('joins.%s.dxil' % entry)
-		skd_llc('--target=dxil', '--entry=' + entry, sbc, '-o', out)
-		dxv(out)
+		dxil(work('joins.%s.dxil' % entry), '--entry=' + entry, sbc)
 		if entry not in heaped:
 			out = work('joins.%s.metallib' % entry)
 			skd_llc('--target=air', '--entry=' + entry, sbc, '-o', out)
 			expect(metallib('dump', out)).lacks(r'WRONG')
 
 	for opt in RAW_AND_OPT:
-		compiled = once(partial(compile, 'bindless-joins', *opt, name='joins'))
+		compiled = cache(partial(compile, 'bindless-joins', *opt, name='joins'))
 		for entry in 'bound_bound bound_stored stored_bound stored_stored'.split() + heaped:
 			yield ('opt ' if opt else 'raw ') + entry, partial(check, compiled, entry)
 
@@ -1685,9 +1561,7 @@ def joins():
 def integer_dots():
 	sbc = compile('lower-idot', name='raw')
 	for env in SPIRV_ENVIRONMENTS:
-		out = work('idot.%s.spv' % env)
-		skd_llc('--target=spirv', '--env=' + env, sbc, '-o', out)
-		spirv_val(out, env)
+		spirv(work('idot.%s.spv' % env), env, sbc)
 	if found('spirv-dis'):
 		expect(spirv_dis(work('idot.vulkan1.3.spv'))).has(r'OpSDot')
 		expect(spirv_dis(work('idot.vulkan1.2.spv'))).lacks(r'OpSDot')
@@ -1730,8 +1604,7 @@ def air_entries():
 			llvm_check(work('air') / 'raw' / name)
 			llvm_check(work('air') / name)
 
-	for case, name in AIR_ENTRIES:
-		yield case + ':' + name, partial(check, case, name)
+	yield from parts(check, AIR_ENTRIES)
 
 
 # Every AIR entry point outside DXIL_MISSING is generated as raw and optimized DXIL too and must
@@ -1739,20 +1612,15 @@ def air_entries():
 @test
 def dxil_entries():
 	def check(case, name):
-		raw = work('raw.%s.dxil' % name)
-		opt = work('%s.dxil' % name)
-		skd_llc('--target=dxil', '--entry=' + name, compile(case, name='raw'), '-o', raw)
-		skd_llc('--target=dxil', '--entry=' + name, compile(case, '--opt', name='opt'), '-o', opt)
-		dxv(raw)
-		dxv(opt)
+		dxil(work('raw.%s.dxil' % name), '--entry=' + name, compile(case, name='raw'))
+		dxil(work('%s.dxil' % name), '--entry=' + name, compile(case, '--opt', name='opt'))
 
 	def refuse():
 		sbc = compile('air-kernel', '--opt', name='kernel')
 		skd_llc('--target=dxil', '--entry=mats', sbc, '-o', NULL, fails=True)
 
-	for case, name in AIR_ENTRIES:
-		if not {name, case, case + ':' + name} & DXIL_MISSING:
-			yield case + ':' + name, partial(check, case, name)
+	generated = [item for item in AIR_ENTRIES if not {*item, ':'.join(item)} & DXIL_MISSING]
+	yield from parts(check, generated)
 	yield 'air-kernel:mats', refuse
 
 
@@ -1763,8 +1631,7 @@ def clip_distances():
 	for opt in RAW_AND_OPT:
 		sbc = compile('vertex-clip', *opt, name='clip')
 		for name in ('cover', 'paint'):
-			skd_llc('--target=dxil', '--entry=' + name, sbc, '-o', work('clip.%s.dxil' % name))
-			dxv(work('clip.%s.dxil' % name))
+			dxil(work('clip.%s.dxil' % name), '--entry=' + name, sbc)
 		skd_llc('--target=air', '--entry=paint', sbc, '-o', work('clip.metallib'))
 		expect.says(skd_llc, '--target=air', '--entry=cover', sbc, '-o', NULL,
 			error=r"Metal has no 'cull_distance'")
@@ -1776,9 +1643,7 @@ def dxil_gaps():
 	for opt in RAW_AND_OPT:
 		sbc = compile('dxil-gaps', *opt, name='gaps')
 		for name in ('spaced', 'colored', 'split'):
-			out = work('gaps.%s.dxil' % name)
-			skd_llc('--target=dxil', '--entry=' + name, sbc, '-o', out)
-			dxv(out)
+			dxil(work('gaps.%s.dxil' % name), '--entry=' + name, sbc)
 
 
 # In DXIL, bools in storage buffers are integers of the same width, raw and optimized.
@@ -1786,8 +1651,7 @@ def dxil_gaps():
 def dxil_bools():
 	for opt in RAW_AND_OPT:
 		sbc = compile('dxil-bools', *opt, name='bools')
-		skd_llc('--target=dxil', '--entry=bools', sbc, '-o', work('bools.dxil'))
-		dxv(work('bools.dxil'))
+		dxil(work('bools.dxil'), '--entry=bools', sbc)
 
 
 # Matrices, arrays, tables, bools, and 16-bit and 64-bit lanes in constant buffers are laid out by
@@ -1797,9 +1661,7 @@ def dxil_constants():
 	for opt in RAW_AND_OPT:
 		sbc = compile('dxil-constants', *opt, name='constants')
 		for name in ('constants', 'wide'):
-			out = work('constants.%s.dxil' % name)
-			skd_llc('--target=dxil', '--entry=' + name, sbc, '-o', out)
-			dxv(out)
+			dxil(work('constants.%s.dxil' % name), '--entry=' + name, sbc)
 
 
 # Images, textures, and stored handles are generated as DXIL too, raw and optimized. Stored handles
@@ -1809,16 +1671,13 @@ def dxil_constants():
 def dxil_images():
 	def check(case, name):
 		for opt in RAW_AND_OPT:
-			out = work('images.%s.dxil' % name)
-			skd_llc('--target=dxil', '--entry=' + name, compile(case, *opt, name='images'), '-o', out)
-			dxv(out)
+			dxil(work('images.%s.dxil' % name), '--entry=' + name, compile(case, *opt, name='images'))
 
 	def refuse():
 		sbc = compile('spirv-bindless', '--opt', name='images')
 		skd_llc('--target=dxil', '--entry=bound', sbc, '-o', NULL, fails=True)
 
-	for case, name in DXIL_IMAGE_ENTRIES:
-		yield case + ':' + name, partial(check, case, name)
+	yield from parts(check, DXIL_IMAGE_ENTRIES)
 	yield 'spirv-bindless:bound', refuse
 
 
@@ -1829,10 +1688,7 @@ def air_fast_math():
 	if not found('llvm-dis'):
 		return
 	sbc = compile('air-kernel', '--opt', name='opt')
-	skd_llc('--target=air', '--entry=fast', sbc, '-o', work('fast.metallib'))
-	metallib('extract', work('fast.metallib'), work('air'))
-	run(['llvm-dis', '-o', work('air') / 'fast.ll', work('air') / 'fast.bc'])
-	module = expect((work('air') / 'fast.ll').read_text())
+	module = expect(air_module(work('fast.metallib'), 'fast', sbc))
 	module.has(r'fdiv nnan nsz contract float')
 	module.has(r'fmul reassoc ninf float')
 	module.has(r'fmul float %[0-9]*, 3\.0')
@@ -1844,7 +1700,7 @@ def air_fast_math():
 # environments are refused.
 @test
 def air_environments():
-	compiled = once(partial(compile, 'air-stage', '--opt', name='stage'))
+	compiled = cache(partial(compile, 'air-stage', '--opt', name='stage'))
 
 	def check(env, triple, code):
 		out = work(env + '.metallib')
@@ -1877,8 +1733,7 @@ def linked_program():
 	shader, lib = linked()
 	program = link('program', shader, lib)
 	skd_llc('--entry=main', program, '-o', work('program.frag'))
-	skd_llc('--target=spirv', '--entry=main', program, '-o', work('program.spv'))
-	spirv_val(work('program.spv'))
+	spirv(work('program.spv'), 'vulkan1.0', '--entry=main', program)
 	program = link('program', shader, compile('lib', '--opt', name='lib'))
 	skd_llc('--entry=main', program, '-o', work('program.frag'))
 
@@ -1929,11 +1784,10 @@ def feature_resources():
 			expect.same(renumbered(have), renumbered(want), '%s of %s for set %d' % (target, entry, n))
 		for flags in RAW_AND_OPT:
 			for entry in ('main', 'filtered'):
-				for target in ('dxil', 'air', 'vm'):
-					out = work('resources.%d.%s.%s' % (n, entry, target))
-					skd_llc('--target=' + target, '--entry=' + entry, *flags, *given, sbc, '-o', out)
-					if target == 'dxil':
-						dxv(out)
+				dxil(work('resources.%d.%s.dxil' % (n, entry)), '--entry=' + entry, *flags, *given, sbc)
+				for target in ('air', 'vm'):
+					skd_llc('--target=' + target, '--entry=' + entry, *flags, *given, sbc, '-o',
+						work('resources.%d.%s.%s' % (n, entry, target)))
 
 
 # Compile-time reads of features stay in the module until values are given to skd-llc with
@@ -2012,16 +1866,14 @@ def linked_builtins():
 			for env in SPIRV_ENVIRONMENTS:
 				options = GL_OPTIONS if env == 'opengl4.5' else VK_OPTIONS
 				for extra in ([], options):
-					out = work(name + '.spv')
-					skd_llc('--target=spirv', '--env=' + env, *extra, '--entry=' + name, program, '-o', out)
-					spirv_val(out, env, *(['--allow-vulkan-32-bit-bitwise'] if extra else []))
+					spirv(work(name + '.spv'), env, *extra, '--entry=' + name, program,
+						checks=['--allow-vulkan-32-bit-bitwise'] if extra else [])
 			for env in ('macos13', 'macos14', 'macos26'):
 				skd_llc('--target=air', '--env=' + env, '--entry=' + name, program, '-o',
 					work(name + '.metallib'))
 			skd_llc('--target=dxil', '--entry=' + name, program, '-o', work(name + '.dxil'))
 
-	for case, name in LINKED_ENTRIES:
-		yield case + ':' + name, partial(check, case, name)
+	yield from parts(check, LINKED_ENTRIES)
 
 
 @test
@@ -2516,7 +2368,7 @@ def dx_simdgroup():
 FUZZ = ROOT / '.build' / 'fuzz'
 
 
-@once
+@cache
 def seeds():
 	sources = FUZZ / 'seeds' / 'source'
 	images = FUZZ / 'seeds' / 'ir'
@@ -2547,7 +2399,7 @@ def fuzz(mode):
 
 
 for mode in ('lex', 'parse', 'sema', 'ir', 'sema-fail', 'ir-fail'):
-	register('fuzz', mode, lambda mode=mode: fuzz(mode))
+	register('fuzz', partial(fuzz, mode), mode)
 
 
 def milliseconds(start):
