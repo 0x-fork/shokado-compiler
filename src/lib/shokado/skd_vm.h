@@ -86,9 +86,6 @@ SKDStatus skd_vm_run(SKDVM* vm, SKDUint64 entry);
 SKDString skd_vm_fault_text(SKDVMFaults faults);
 SKDUint32 skd_vm_kernel(SKDIROpcode opcode);
 
-SKDUint32 skd_vm_place(const SKDType* type, SKDUint64* at);
-SKDTypes skd_vm_results(const SKDType* signature);
-SKDUint64 skd_vm_convention(const SKDType* signature, SKDUint32* params, SKDUint32* results);
 SKDBool skd_vm_load_value(const SKDVM* vm, const SKDType* type, const SKDUint8* at,
                           SKDUint64* values, SKDLength* i);
 

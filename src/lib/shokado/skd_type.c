@@ -143,49 +143,6 @@ SKDTypes skd_type_params(const SKDType* type) {
 	return skd_agg(SKDTypes){ skd_slice_addr(type->parts, 1), type->as.signature.arity };
 }
 
-SKDLength skd_type_arguments(const SKDType* signature) {
-	SKDLength n_arguments = 0;
-	for skd_slice_enumerate(i, skd_type_params(signature)) {
-		n_arguments += !skd_type_is_static(signature, i);
-	}
-	return n_arguments;
-}
-
-SKDLength skd_type_constants(const SKDType* signature) {
-	return skd_type_constant_index(signature, skd_slice_length(skd_type_generics(signature)));
-}
-
-SKDLength skd_type_constant_index(const SKDType* signature, SKDLength generic) {
-	const SKDArgs generics = skd_type_generics(signature);
-	SKDLength n_constants = 0;
-	for (SKDLength i = 0; i < generic; i++) {
-		n_constants += skd_type_is_constant(skd_slice_load(generics, i));
-	}
-	return n_constants;
-}
-
-SKDLength skd_type_static_first(const SKDType* signature, SKDLength* functions) {
-	const SKDTypes params = skd_type_params(signature);
-	SKDLength consts = 0;
-	SKDLength passed = 0;
-	for skd_slice_enumerate(i, params) {
-		passed += skd_type_is_function(skd_slice_load(params, i));
-		consts += skd_type_is_const_param_at(signature, i);
-	}
-	*functions = skd_slice_length(signature->args) - passed;
-	return *functions - consts;
-}
-
-SKDBool skd_type_takes_functions(const SKDType* signature) {
-	const SKDTypes params = skd_type_params(signature);
-	for skd_slice_each(const SKDType* const, param, params) {
-		if ((*param)->kind == SKD_TYPE_KIND_SIGNATURE) {
-			return true;
-		}
-	}
-	return false;
-}
-
 const SKDType* skd_type_scalar_part(const SKDType* type) {
 	switch (type->kind) {
 	case SKD_TYPE_KIND_SCALAR: return type;
@@ -221,12 +178,6 @@ SKDBool skd_type_product(const SKDType* lhs, const SKDType* rhs, SKDArg* cols, S
 	*cols = lm && rm ? length : skd_arg_of(SKD_NULLPTR);
 	*rows = lm ? skd_slice_load(skd_slice_data(lhs->parts)[0]->args, 0) : length;
 	return skd_arg_equal(skd_slice_load(lhs->args, 0), inner);
-}
-
-SKDBool skd_type_is_runtime_sized(const SKDType* type) {
-	const SKDLength count = type->kind == SKD_TYPE_KIND_STRUCT ? skd_type_length(type) : 0;
-	return skd_type_unsized(type)
-	    || (count != 0 && skd_type_is_runtime_sized(skd_slice_load(type->parts, count - 1)));
 }
 
 SKDSint32 skd_type_domain_compare(SKDScalarType scalar, SKDUint64 a, SKDUint64 b) {
@@ -309,6 +260,11 @@ static SKDSint32 skd_type_enum_compare(const void* udata, const void* a, const v
 	return SKD_COMPARE(enums[*(const SKDUint32*)a].value, enums[*(const SKDUint32*)b].value);
 }
 
+static SKDBool skd_type_counts_up(SKDEnums enums, SKDLength i) {
+	const SKDUint64 value = (SKDUint64)skd_slice_addr(enums, i)->value;
+	return value - (SKDUint64)skd_slice_addr(enums, i - 1)->value == 1;
+}
+
 SKDBool skd_type_index(SKDContext* ctx, const SKDAllocator* allocator, SKDType* type) {
 	const SKDEnums enums = type->as.enumeration.enums;
 	const SKDLength count = skd_slice_length(enums);
@@ -330,6 +286,27 @@ SKDBool skd_type_index(SKDContext* ctx, const SKDAllocator* allocator, SKDType* 
 	} else if (type->kind != SKD_TYPE_KIND_ENUM || count == 0) {
 		return true;
 	}
+	SKDLength n_runs = 1;
+	for (SKDLength i = 1; i < count; i++) {
+		n_runs += !skd_type_counts_up(enums, i);
+	}
+	SKDRange* const runs = SKD_ALLOC_ARRAY(ctx, allocator, SKDRange, n_runs, false);
+	SKDUint64* const positions = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint64, n_runs + 1, false);
+	if (!runs || !positions) {
+		return false;
+	}
+	for (SKDLength run = 0, i = 0; i < count; i++) {
+		const SKDUint64 value = (SKDUint64)skd_slice_addr(enums, i)->value;
+		if (i != 0 && skd_type_counts_up(enums, i)) {
+			runs[run - 1].high = value;
+			continue;
+		}
+		runs[run] = skd_agg(SKDRange){ value, value };
+		positions[run++] = i;
+	}
+	positions[n_runs] = count;
+	type->as.enumeration.runs = skd_agg(SKDRanges){ runs, n_runs };
+	type->as.enumeration.positions = positions;
 	SKDUint32* const order = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count, false);
 	SKDArena* const scratch = skd_acquire_scratch(ctx);
 	SKDUint32* const spare = SKD_ALLOC_ARRAY(ctx, &scratch->allocator, SKDUint32, count, false);
@@ -677,6 +654,130 @@ static SKDBool skd_type_texels_fit(const SKDType* type) {
 	return texel->as.scalar.bits == 32 && texel->as.scalar.kind != SKD_SCALAR_KIND_BOOL;
 }
 
+static SKDBool skd_type_is_param(const SKDType* type) {
+	return type->kind == SKD_TYPE_KIND_PARAM;
+}
+
+// A type is derived before its parts and args are given, as by skd_type_blank.
+static SKDBool skd_type_is_unsized(const SKDType* type) {
+	return skd_slice_length(type->args) != 0 && skd_type_unsized(type);
+}
+
+static SKDBool skd_type_has_function_param(const SKDType* type) {
+	if (type->kind != SKD_TYPE_KIND_SIGNATURE) {
+		return false;
+	}
+	for skd_slice_each(const SKDType* const, param, skd_type_params(type)) {
+		if ((*param)->kind == SKD_TYPE_KIND_SIGNATURE) {
+			return true;
+		}
+	}
+	return false;
+}
+
+enum SKDTypeCombine {
+	SKD_TYPE_COMBINE_NONE,
+	SKD_TYPE_COMBINE_OR,
+	SKD_TYPE_COMBINE_AND,
+	SKD_TYPE_COMBINE_LAST
+};
+typedef enum SKDTypeCombine SKDTypeCombine;
+
+enum SKDTypeOver {
+	SKD_TYPE_OVER_NONE,
+	SKD_TYPE_OVER_ALL,
+	SKD_TYPE_OVER_PARTS,
+	SKD_TYPE_OVER_MEMBERS,
+	SKD_TYPE_OVER_FIELDS
+};
+typedef enum SKDTypeOver SKDTypeOver;
+
+static SKDTypes skd_type_over(const SKDType* type, SKDTypeOver over) {
+	const SKDTypeKind kind = type->kind;
+	const SKDBool members = kind == SKD_TYPE_KIND_STRUCT || kind == SKD_TYPE_KIND_ARRAY
+	                     || kind == SKD_TYPE_KIND_TABLE || kind == SKD_TYPE_KIND_TUPLE;
+	switch (over) {
+	case SKD_TYPE_OVER_ALL: case SKD_TYPE_OVER_PARTS: return type->parts;
+	case SKD_TYPE_OVER_MEMBERS: return members ? type->parts : skd_agg(SKDTypes){ SKD_NULLPTR, 0 };
+	case SKD_TYPE_OVER_FIELDS:
+		return kind == SKD_TYPE_KIND_STRUCT ? type->parts : skd_agg(SKDTypes){ SKD_NULLPTR, 0 };
+	default: return skd_agg(SKDTypes){ SKD_NULLPTR, 0 };
+	}
+}
+
+// Combine a flag of the parts in 'over', or of the last part for LAST, with the type's own 'test'.
+static SKDUint32 skd_type_derive_bit(const SKDType* type, SKDUint32 bit, SKDTypeCombine combine,
+                                     SKDTypeOver over, SKDBool (*test)(const SKDType*))
+{
+	const SKDTypes parts = skd_type_over(type, over);
+	const SKDLength count = skd_slice_length(parts);
+	const SKDLength first = combine == SKD_TYPE_COMBINE_LAST && count != 0 ? count - 1 : 0;
+	const SKDLength n_args = over == SKD_TYPE_OVER_ALL ? skd_slice_length(type->args) : 0;
+	SKDBool on = test(type);
+	for (SKDLength i = first; i < count; i++) {
+		const SKDBool part = (skd_slice_load(parts, i)->flags & bit) != 0;
+		on = combine == SKD_TYPE_COMBINE_AND ? on && part : on || part;
+	}
+	for (SKDLength i = 0; i < n_args; i++) {
+		on = on || (skd_slice_addr(type->args, i)->type->flags & bit) != 0;
+	}
+	return on ? bit : 0;
+}
+
+static void skd_type_derive_signature(SKDType* type) {
+	SKDSignatureType* const signature = &type->as.signature;
+	const SKDTypes params = skd_type_params(type);
+	const SKDArgs generics = skd_type_generics(type);
+	SKDLength functions = 0;
+	SKDLength statics = 0;
+	SKDLength constants = 0;
+	SKDLength declared = 0;
+	for skd_slice_enumerate(i, params) {
+		const SKDBool function = skd_type_is_function(skd_slice_load(params, i));
+		functions += function;
+		statics += function || skd_type_is_const_param_at(type, i);
+	}
+	signature->functions = (SKDUint8)functions;
+	signature->statics = (SKDUint8)statics;
+	SKDLength ignored = 0;
+	const SKDLength first = skd_type_static_first(type, &ignored);
+	for skd_slice_enumerate(i, generics) {
+		const SKDBool constant = skd_type_is_constant(skd_slice_load(generics, i));
+		constants += constant;
+		declared += constant && i < first;
+	}
+	signature->constants = constants;
+	signature->declared_constants = declared;
+	if (!signature->frame) {
+		return;
+	}
+	const SKDTypes results = skd_type_results(type);
+	SKDUint64 at = 0;
+	for skd_slice_enumerate(i, params) {
+		signature->frame[i] = skd_type_place(skd_slice_load(params, i), &at);
+	}
+	for skd_slice_enumerate(i, results) {
+		signature->frame[signature->arity + i] = skd_type_place(skd_slice_load(results, i), &at);
+	}
+	signature->frame_size = SKD_ALIGN(at, 16);
+}
+
+#define SKD_TYPE_DERIVE_BIT(name, combine, over, source) \
+	SKD_TYPE_DERIVE_##combine(name, over, source)
+#define SKD_TYPE_DERIVE_BIT_OF(name, combine, over, source) \
+	flags |= skd_type_derive_bit(type, SKD_TYPE_##name, SKD_TYPE_COMBINE_##combine, \
+	                             SKD_TYPE_OVER_##over, source);
+#define SKD_TYPE_DERIVE_NONE(name, over, source) SKD_TYPE_DERIVE_BIT_OF(name, NONE, over, source)
+#define SKD_TYPE_DERIVE_OR(name, over, source)   SKD_TYPE_DERIVE_BIT_OF(name, OR, over, source)
+#define SKD_TYPE_DERIVE_AND(name, over, source)  SKD_TYPE_DERIVE_BIT_OF(name, AND, over, source)
+#define SKD_TYPE_DERIVE_LAST(name, over, source) SKD_TYPE_DERIVE_BIT_OF(name, LAST, over, source)
+#define SKD_TYPE_DERIVE_LAYOUT(...)
+#define SKD_TYPE_DERIVE_RULE(...)
+#define SKD_TYPE_DERIVE_ID(...)
+#define SKD_TYPE_DERIVE_COUNT(...)
+#define SKD_TYPE_DERIVE_MASK(...)
+#define SKD_TYPE_DERIVE_SLICE(...)
+
 void skd_type_derive(SKDType* type) {
 	const SKDUint32 most = 0xffffffffu;
 	const SKDTypeKind kind = type->kind;
@@ -684,11 +785,7 @@ void skd_type_derive(SKDType* type) {
 	const SKDBool fields = kind == SKD_TYPE_KIND_STRUCT;
 	const SKDBool array = kind == SKD_TYPE_KIND_ARRAY || kind == SKD_TYPE_KIND_TABLE;
 	const SKDBool repeats = array || kind == SKD_TYPE_KIND_VECTOR || kind == SKD_TYPE_KIND_MATRIX;
-	const SKDUint32 inherited = fields || array || kind == SKD_TYPE_KIND_TUPLE
-		? SKD_TYPE_GENERIC | SKD_TYPE_HANDLES | SKD_TYPE_SAMPLED
-		: SKD_TYPE_GENERIC;
 	const SKDBool handle = skd_type_is_handle(type);
-	const SKDBool sampled = skd_type_is_sampled(type);
 	const SKDBool has_underlying = kind == SKD_TYPE_KIND_ENUM || kind == SKD_TYPE_KIND_DOMAIN;
 	const SKDBool lone = kind == SKD_TYPE_KIND_SCALAR || has_underlying || handle;
 	const SKDLength n_parts = kind == SKD_TYPE_KIND_TABLE ? 2 : 1;
@@ -696,15 +793,14 @@ void skd_type_derive(SKDType* type) {
 		? skd_type_member(type, 0)
 		: SKD_NULLPTR;
 	const SKDUint64 length = member ? skd_type_length(type) : 0;
-	const SKDBool texels = skd_type_texels_fit(type);
-	const SKDBool dense = skd_type_is_dense(type);
 	const SKDUint32 scalar = kind == SKD_TYPE_KIND_SCALAR
 		? type->as.scalar.bits | 1u << (SKD_TYPE_CONTENT_SCALARS + type->as.scalar.kind)
 		: 0;
 	SKDUint32 depth = 1;
-	SKDUint32 flags = (kind == SKD_TYPE_KIND_PARAM ? SKD_TYPE_GENERIC : 0)
-	                | (handle ? SKD_TYPE_HANDLES : 0) | (texels ? SKD_TYPE_TEXELS : 0)
-	                | (dense ? SKD_TYPE_DENSE : 0) | (sampled ? SKD_TYPE_SAMPLED : 0);
+	SKDUint32 flags = 0;
+#define SKD(name, kind, storage, computed, combine, over, source, ...) \
+	SKD_TYPE_DERIVE_##storage(name, combine, over, source)
+#include "tab/analysis_type.inl"
 	SKDUint32 contents = scalar | 1u << (SKD_TYPE_CONTENT_KINDS + kind);
 	SKDUint32 leaves = member
 		? skd_type_saturate(member->leaves, length, true)
@@ -722,13 +818,10 @@ void skd_type_derive(SKDType* type) {
 		: kind == SKD_TYPE_KIND_IMAGE && type->as.image.kind != SKD_IMAGE_SAMPLED;
 	for skd_slice_each(const SKDArg, arg, type->args) {
 		depth = SKD_MAX(depth, arg->type->depth + 1u);
-		flags |= arg->type->flags & SKD_TYPE_GENERIC;
 	}
 	for (SKDLength i = 0; i < count; i++) {
 		const SKDType* const part = skd_slice_load(type->parts, i);
 		depth = SKD_MAX(depth, part->depth + 1u);
-		flags |= part->flags & inherited;
-		flags &= part->flags | ~SKD_TYPE_TEXELS;
 		if (fields || part == member || (has_underlying && i == 0)) {
 			contents |= part->contents;
 		}
@@ -738,6 +831,9 @@ void skd_type_derive(SKDType* type) {
 			const SKDBool input = skd_type_input(type, i, &context);
 			contexts |= (inner ? part->as.structure.contexts : 0) | (input ? 1u << context : 0);
 			data = data || (!input && (!inner || skd_type_data(part)));
+			if (type->as.structure.lanes) {
+				type->as.structure.lanes[i] = leaves;
+			}
 			leaves = skd_type_saturate(leaves, part->leaves, false);
 			nodes = skd_type_saturate(nodes, part->nodes, false);
 			heap = i == 0 || part->heap == heap ? part->heap : 0;
@@ -749,6 +845,11 @@ void skd_type_derive(SKDType* type) {
 	type->heap = array && member ? member->heap : heap;
 	type->leaves = leaves;
 	type->nodes = nodes;
+	if (array && member) {
+		type->as.array.innermost = skd_type_unarray(member);
+	} else if (kind == SKD_TYPE_KIND_SIGNATURE) {
+		skd_type_derive_signature(type);
+	}
 	if (fields) {
 		type->as.structure.contexts = contexts;
 		type->as.structure.flags = (SKDUint8)((type->as.structure.flags & ~SKD_STRUCT_DATA)
@@ -769,7 +870,8 @@ static SKDBool skd_type_own(SKDContext* ctx, const SKDAllocator* allocator, SKDT
 		SKDUint8** const inputs = &type->as.structure.inputs;
 		const SKDLength length = skd_type_length(type);
 		type->as.structure.offsets = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint64, length, true);
-		if (!type->as.structure.offsets
+		type->as.structure.lanes = SKD_ALLOC_ARRAY(ctx, allocator, SKDLength, length, true);
+		if (!type->as.structure.offsets || !type->as.structure.lanes
 		 || !skd_slice_new_(ctx, names, &count, allocator, *names, sizeof **names, length)
 		 || (*inputs && !skd_slice_new_(ctx, inputs, &count, allocator, *inputs, 1, length)))
 		{
@@ -781,6 +883,11 @@ static SKDBool skd_type_own(SKDContext* ctx, const SKDAllocator* allocator, SKDT
 			}
 		}
 		return skd_slice_clone(ctx, &type->as.structure.name, allocator, type->as.structure.name);
+	}
+	case SKD_TYPE_KIND_SIGNATURE: {
+		const SKDLength count = type->as.signature.arity + skd_slice_length(skd_type_results(type));
+		type->as.signature.frame = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count, true);
+		return type->as.signature.frame != SKD_NULLPTR;
 	}
 	case SKD_TYPE_KIND_ENUM: {
 		SKDEnums* const enums = &type->as.enumeration.enums;

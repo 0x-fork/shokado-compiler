@@ -211,14 +211,9 @@ SKDBool skd_const_parse(SKDString text, SKDUint32 radix, const SKDType* type, SK
 }
 
 SKDLength skd_const_offset(const SKDType* type, SKDLength index) {
-	if (type->kind != SKD_TYPE_KIND_STRUCT) {
-		return index * skd_const_count(skd_type_member(type, 0));
-	}
-	SKDLength offset = 0;
-	for (SKDLength i = 0; i < index; i++) {
-		offset += skd_const_count(skd_slice_load(type->parts, i));
-	}
-	return offset;
+	return type->kind == SKD_TYPE_KIND_STRUCT
+		? type->as.structure.lanes[index]
+		: index * skd_const_count(skd_type_member(type, 0));
 }
 
 SKDBool skd_const_init(SKDContext* ctx, SKDConst* constant, const SKDAllocator* allocator,

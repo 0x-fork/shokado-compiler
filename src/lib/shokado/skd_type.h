@@ -18,6 +18,7 @@ typedef struct SKDRange         SKDRange;
 typedef struct SKDDomainType    SKDDomainType;
 typedef struct SKDStructType    SKDStructType;
 typedef struct SKDSignatureType SKDSignatureType;
+typedef struct SKDArrayType     SKDArrayType;
 typedef struct SKDImageType     SKDImageType;
 typedef struct SKDParamType     SKDParamType;
 typedef struct SKDTypeTable     SKDTypeTable;
@@ -102,7 +103,9 @@ struct SKDEnumerator {
 struct SKDEnumType {
 	SKDString  name;
 	SKDEnums   enums;
-	SKDUint32* order; // positions sorted by value, stably, one per enumerator
+	SKDUint32* order;     // positions sorted by value, stably, one per enumerator
+	SKDRanges  runs;      // derived: enumerators whose values count up by one, in declaration order
+	SKDUint64* positions; // derived: position of the first enumerator of each run, then the count
 };
 
 struct SKDRange {
@@ -135,6 +138,7 @@ struct SKDStructType {
 	SKDString* names;
 	SKDUint8*  inputs;
 	SKDUint64* offsets;
+	SKDLength* lanes;    // Derived: lane of a constant where each field starts
 	SKDUint32  contexts; // Derived: context inputs in the fields, nested structs included
 	SKDUint16  operand;
 	SKDUint8   flags;
@@ -142,11 +146,21 @@ struct SKDStructType {
 };
 
 struct SKDSignatureType {
-	SKDUint8  arity;
-	SKDUint8  implicits; // trailing parameters added by lowerings
-	SKDLength contexts;
-	SKDUint64 consts;
-	SKDBool   constant;
+	SKDUint8   arity;
+	SKDUint8   implicits;          // trailing parameters added by lowerings
+	SKDUint8   functions;          // derived: parameters that are functions
+	SKDUint8   statics;            // derived: parameters that are functions or 'const'
+	SKDLength  contexts;
+	SKDLength  constants;          // derived: generics that are constants
+	SKDLength  declared_constants; // derived: constants before the generics of static parameters
+	SKDUint32* frame;              // derived: offset of each parameter, then each result, aligned
+	SKDUint64  frame_size;         // derived: bytes of the frame, a multiple of 16
+	SKDUint64  consts;
+	SKDBool    constant;
+};
+
+struct SKDArrayType {
+	const SKDType* innermost; // derived: the element under every nested array or table
 };
 
 enum SKDImageKind {
@@ -198,13 +212,16 @@ struct SKDArg {
 	SKDValues      value;
 };
 
+// Flags are the BIT rows of tab/analysis_type.inl.
 enum SKDTypeFlag {
-	SKD_TYPE_GENERIC = 1, // A parameter is in the parts or args
-	SKD_TYPE_HANDLES = 2, // A handle is the type or in its fields, elements, or tuple items
-	SKD_TYPE_TEXELS  = 4, // Every image in the parts has f32, i32, or u32 texels
-	SKD_TYPE_DENSE   = 8, // Enums only: each enumerator's value is its position
-	SKD_TYPE_PADDED  = 16,
-	SKD_TYPE_SAMPLED = 32
+	SKD_TYPE_GENERIC   = 1,
+	SKD_TYPE_HANDLES   = 2,
+	SKD_TYPE_TEXELS    = 4,
+	SKD_TYPE_DENSE     = 8,
+	SKD_TYPE_PADDED    = 16,
+	SKD_TYPE_SAMPLED   = 32,
+	SKD_TYPE_RUNTIME   = 64,
+	SKD_TYPE_FUNCTIONS = 128
 };
 typedef enum SKDTypeFlag SKDTypeFlag;
 
@@ -228,6 +245,7 @@ struct SKDType {
 		SKDDomainType    domain;
 		SKDStructType    structure;
 		SKDSignatureType signature;
+		SKDArrayType     array;
 		SKDString        function;
 		SKDSpace         space;
 		SKDImageType     image;
@@ -523,10 +541,8 @@ SKD_API const SKDType* skd_type_elem(const SKDType* type);
 SKD_API const SKDType* skd_type_member(const SKDType* type, SKDLength index);
 
 SKD_INLINE const SKDType* skd_type_unarray(const SKDType* type) {
-	for (const SKDType* elem = skd_type_elem(type); elem; elem = skd_type_elem(elem)) {
-		type = elem;
-	}
-	return type;
+	const SKDBool array = type->kind == SKD_TYPE_KIND_ARRAY || type->kind == SKD_TYPE_KIND_TABLE;
+	return array ? type->as.array.innermost : type;
 }
 SKD_API SKDLength skd_type_name_count(const SKDType* nominal);
 SKD_API SKDString skd_type_name(const SKDType* nominal, SKDLength index);
@@ -535,13 +551,44 @@ SKD_INLINE const SKDType* skd_type_result(const SKDType* signature) {
 	return *skd_slice_data(signature->parts);
 }
 
+// Place a value of 'type' at the next offset after 'at' aligned for it.
+SKD_INLINE SKDUint32 skd_type_place(const SKDType* type, SKDUint64* at) {
+	const SKDUint64 offset = SKD_ALIGN(*at, type->align);
+	*at = offset + type->size;
+	return (SKDUint32)offset;
+}
+
+// Results of a signature: the parts of a tuple result, or the result alone.
+SKD_INLINE SKDTypes skd_type_results(const SKDType* signature) {
+	const SKDType* const result = skd_type_result(signature);
+	return result->kind == SKD_TYPE_KIND_TUPLE
+		? result->parts
+		: skd_agg(SKDTypes){ skd_slice_data(signature->parts), 1 };
+}
+
 SKD_API SKDTypes skd_type_params(const SKDType* type);
-SKD_API SKDLength skd_type_arguments(const SKDType* signature);
-SKD_API SKDBool skd_type_takes_functions(const SKDType* signature);
 SKD_API SKDArgs skd_type_generics(const SKDType* type);
-SKD_API SKDLength skd_type_static_first(const SKDType* signature, SKDLength* functions);
-SKD_API SKDLength skd_type_constants(const SKDType* signature);
-SKD_API SKDLength skd_type_constant_index(const SKDType* signature, SKDLength generic);
+
+SKD_INLINE SKDLength skd_type_arguments(const SKDType* signature) {
+	return signature->as.signature.arity - signature->as.signature.statics;
+}
+
+SKD_INLINE SKDBool skd_type_takes_functions(const SKDType* signature) {
+	return (signature->flags & SKD_TYPE_FUNCTIONS) != 0;
+}
+
+// Give the first generic of a static parameter, and the first generic of a function parameter in
+// 'functions'.
+SKD_INLINE SKDLength skd_type_static_first(const SKDType* signature, SKDLength* functions) {
+	const SKDSignatureType* const sig = &signature->as.signature;
+	const SKDUint64 params = sig->arity >= 64 ? ~0ull : (1ull << sig->arity) - 1;
+	*functions = skd_slice_length(signature->args) - sig->functions;
+	return *functions - skd_popcount(sig->consts & params);
+}
+
+SKD_INLINE SKDLength skd_type_constants(const SKDType* signature) {
+	return signature->as.signature.constants;
+}
 SKD_API SKDBool skd_type_product(const SKDType* lhs, const SKDType* rhs, SKDArg* cols,
                                  SKDArg* rows);
 SKD_API const SKDType* skd_type_scalar_part(const SKDType* type);
@@ -584,7 +631,20 @@ SKD_INLINE SKDBool skd_type_unsized(const SKDType* type) {
 	return skd_arg_has_value(count) && skd_arg_count(count) == 0;
 }
 
-SKD_API SKDBool skd_type_is_runtime_sized(const SKDType* type);
+// Runs of consecutive values of an enum or domain, in the order of their positions.
+SKD_INLINE SKDRanges skd_type_runs(const SKDType* keys) {
+	return keys->kind == SKD_TYPE_KIND_DOMAIN ? keys->as.domain.ranges : keys->as.enumeration.runs;
+}
+
+SKD_INLINE const SKDUint64* skd_type_run_positions(const SKDType* keys) {
+	return keys->kind == SKD_TYPE_KIND_DOMAIN
+		? keys->as.domain.positions
+		: keys->as.enumeration.positions;
+}
+
+SKD_INLINE SKDBool skd_type_is_runtime_sized(const SKDType* type) {
+	return (type->flags & SKD_TYPE_RUNTIME) != 0;
+}
 
 SKD_API SKDUint64 skd_type_hash(SKDUint64 hash, const SKDType* type);
 SKD_API void skd_type_print(SKDStream* stream, const SKDType* type);

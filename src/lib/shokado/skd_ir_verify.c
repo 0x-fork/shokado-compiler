@@ -1006,6 +1006,31 @@ static SKDBool skd_ir_verify_order(const SKDType* enumeration) {
 	return true;
 }
 
+static SKDBool skd_ir_verify_runs(const SKDType* enumeration) {
+	const SKDEnums enums = enumeration->as.enumeration.enums;
+	const SKDRanges runs = enumeration->as.enumeration.runs;
+	const SKDUint64* const positions = enumeration->as.enumeration.positions;
+	const SKDLength n_enums = skd_slice_length(enums);
+	const SKDLength n_runs = skd_slice_length(runs);
+	if (n_runs == 0 || positions[0] != 0 || positions[n_runs] != n_enums) {
+		return n_runs == 0 && n_enums == 0;
+	}
+	for (SKDLength i = 0; i < n_runs; i++) {
+		const SKDRange run = skd_slice_load(runs, i);
+		if (positions[i + 1] <= positions[i] || positions[i + 1] > n_enums
+		 || positions[i + 1] - positions[i] - 1 != run.high - run.low)
+		{
+			return false;
+		}
+		for (SKDUint64 at = positions[i]; at < positions[i + 1]; at++) {
+			if ((SKDUint64)skd_slice_addr(enums, at)->value != run.low + (at - positions[i])) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
 static SKDBool skd_ir_verify_enum_names(const SKDType* enumeration) {
 	for skd_slice_each(const SKDEnumerator, elem, enumeration->as.enumeration.enums) {
 		if (!skd_ir_verify_is_identifier(elem->name)) {
@@ -1051,7 +1076,8 @@ static SKDBool skd_ir_verify_kind(const SKDType* type) {
 	case SKD_TYPE_KIND_TABLE:
 		return (p[0]->kind != SKD_TYPE_KIND_DOMAIN || skd_type_domain_count(p[0]) <= 0xffffffffu)
 		    && skd_type_key_count(p[0]) != 0;
-	case SKD_TYPE_KIND_ENUM: return skd_ir_verify_order(type) && skd_ir_verify_enum_names(type);
+	case SKD_TYPE_KIND_ENUM:
+		return skd_ir_verify_order(type) && skd_ir_verify_runs(type) && skd_ir_verify_enum_names(type);
 	case SKD_TYPE_KIND_DOMAIN:
 		return skd_ir_verify_domain(type) && skd_ir_verify_is_name(type->as.domain.name);
 	case SKD_TYPE_KIND_STRUCT:

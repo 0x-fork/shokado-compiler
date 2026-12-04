@@ -562,6 +562,17 @@ SKD_INLINE SKDUint32 skd_ctz(SKDUint64 value) {
 #endif
 }
 
+SKD_INLINE SKDUint32 skd_popcount(SKDUint64 value) {
+#if defined(SKD_COMPILER_GCC) || defined(SKD_COMPILER_CLANG)
+	return (SKDUint32)__builtin_popcountll(value);
+#else
+	value -= value >> 1 & 0x5555555555555555ull;
+	value = (value & 0x3333333333333333ull) + (value >> 2 & 0x3333333333333333ull);
+	value = (value + (value >> 4)) & 0x0f0f0f0f0f0f0f0full;
+	return (SKDUint32)(value * 0x0101010101010101ull >> 56);
+#endif
+}
+
 SKD_INLINE SKDUint32 skd_clz(SKDUint64 value) {
 #if defined(SKD_COMPILER_GCC) || defined(SKD_COMPILER_CLANG)
 	return (SKDUint32)__builtin_clzll(value);

@@ -12,7 +12,7 @@ typedef struct Mutation Mutation;
 
 enum Field {
 	STAGES, SCOPE, MODES, INPUT, OUTPUT, BINDING, GLOBAL, STORE, OPCODE, OPERAND, ARGUMENT, BLOCK,
-	TUPLE, NAME, TYPE, PRIMITIVE, UNBOUND, EDGE
+	TUPLE, NAME, TYPE, PRIMITIVE, UNBOUND, EDGE, ARITY
 };
 
 enum Fold { LANES, SELECT, LOGIC };
@@ -52,6 +52,7 @@ static const Mutation VERIFY_MUTATIONS[] = {
 	VERIFY_MUTATION(0, "fill", STORE, 2, SKD_IR_BIND_CONSTANT, "store: has operands"),
 	VERIFY_MUTATION(0, "paint", OPCODE, SKD_IR_CONSTRUCT, SKD_IR_FSIN,
 		"fsin: has operands or results its opcode does not allow"),
+	VERIFY_MUTATION(0, "paint", ARITY, 0, 0, "the IR image is damaged"),
 	VERIFY_MUTATION(0, "paint", OPCODE, SKD_IR_GLOBAL, SKD_IR_ALLOCA,
 		"alloca: isn't with the allocas at the top of the body"),
 	VERIFY_MUTATION(0, "soften", OPCODE, SKD_IR_FSMOOTHSTEP, SKD_IR_FSTEP,
@@ -226,6 +227,11 @@ static SKDBool verify_mutate(SKDIRModule* module, SKDContext* ctx, const Mutatio
 	case NAME: fn->symbol.name = SKD_STRING("a\n#error "); return true;
 	case PRIMITIVE: fn->opcode = mutation->value; return true;
 	case EDGE: return verify_take_edge(fn);
+	case ARITY: {
+		SKDType* const signature = (SKDType*)fn->symbol.type;
+		signature->as.signature.arity = (SKDUint8)skd_slice_length(signature->parts);
+		return true;
+	}
 	case UNBOUND: unbound->binding.kind = (SKDUint8)mutation->value; return true;
 	case TYPE:
 		slot = &fn->symbol.type;
@@ -381,6 +387,7 @@ static SKDBool verify_kind_parts(Suite* suite, SKDTypeKind kind) {
 	SKDContext* const ctx = &suite->host.context;
 	SKDString names[1] = { SKD_STRING_INIT("a") };
 	SKDUint64 offsets[1] = { 0 };
+	SKDLength lanes[1] = { 0 };
 	SKDType field = kind == SKD_TYPE_KIND_SCALAR
 		? skd_type_scalar(SKD_SCALAR_KIND_UINT, 32)
 		: skd_type_compose(kind, SKD_NULLPTR, 0);
@@ -395,6 +402,7 @@ static SKDBool verify_kind_parts(Suite* suite, SKDTypeKind kind) {
 	structure.as.structure.name = SKD_STRING("S");
 	structure.as.structure.names = names;
 	structure.as.structure.offsets = offsets;
+	structure.as.structure.lanes = lanes;
 	structure.as.structure.layout = SKD_LAYOUT_STD430;
 	skd_memory_fill(&global, 0, sizeof global);
 	global.symbol.name = SKD_STRING("g");

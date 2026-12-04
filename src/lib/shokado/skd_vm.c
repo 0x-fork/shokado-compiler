@@ -1013,32 +1013,6 @@ SKDStatus skd_vm_run(SKDVM* vm, SKDUint64 entry) {
 #endif
 }
 
-SKDUint32 skd_vm_place(const SKDType* type, SKDUint64* at) {
-	const SKDUint64 offset = SKD_ALIGN(*at, type->align);
-	*at = offset + type->size;
-	return (SKDUint32)offset;
-}
-
-SKDTypes skd_vm_results(const SKDType* signature) {
-	const SKDType* const result = skd_type_result(signature);
-	return result->kind == SKD_TYPE_KIND_TUPLE
-		? result->parts
-		: skd_agg(SKDTypes){ skd_slice_data(signature->parts), 1 };
-}
-
-SKDUint64 skd_vm_convention(const SKDType* signature, SKDUint32* params, SKDUint32* results) {
-	const SKDTypes inputs = skd_type_params(signature);
-	const SKDTypes outputs = skd_vm_results(signature);
-	SKDUint64 at = 0;
-	for skd_slice_enumerate(i, inputs) {
-		params[i] = skd_vm_place(skd_slice_load(inputs, i), &at);
-	}
-	for skd_slice_enumerate(i, outputs) {
-		results[i] = skd_vm_place(skd_slice_load(outputs, i), &at);
-	}
-	return SKD_ALIGN(at, 16);
-}
-
 SKDBool skd_vm_load_value(const SKDVM* vm, const SKDType* type, const SKDUint8* at,
                           SKDUint64* values, SKDLength* i)
 {

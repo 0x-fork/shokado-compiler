@@ -169,6 +169,8 @@ static SKDBool skd_ir_image_fits_payload(const SKDType* object) {
 	case SKD_TYPE_KIND_STRUCT: return object->as.structure.layout < SKD_LAYOUT_COUNT;
 	case SKD_TYPE_KIND_SPACE:  return object->as.space < SKD_SPACE_COUNT;
 	case SKD_TYPE_KIND_PARAM:  return object->as.param.bound < SKD_BOUND_COUNT;
+	case SKD_TYPE_KIND_SIGNATURE:
+		return object->as.signature.arity < skd_slice_length(object->parts);
 	case SKD_TYPE_KIND_IMAGE:
 		return object->as.image.kind < SKD_IMAGE_KIND_COUNT
 		    && skd_type_dimension_row(object->as.image.dimensions) != SKD_IMAGE_NONE;
@@ -217,7 +219,11 @@ static void skd_ir_image_walk_members(SKDIRImage* image, SKDType* type) {
 		SKDEnums* const enums = &type->as.enumeration.enums;
 		skd_ir_image_relocate_string(image, &type->as.enumeration.name);
 		SKD_IR_IMAGE_SLICE(image, *enums, SKDEnumerator);
+		SKDRanges* const runs = &type->as.enumeration.runs;
+		const SKDLength n_positions = skd_slice_length(*runs) != 0 ? skd_slice_length(*runs) + 1 : 0;
 		SKD_IR_IMAGE_ARRAY(image, type->as.enumeration.order, skd_slice_length(*enums), SKDUint32);
+		SKD_IR_IMAGE_SLICE(image, *runs, SKDRange);
+		SKD_IR_IMAGE_ARRAY(image, type->as.enumeration.positions, n_positions, SKDUint64);
 		for skd_slice_each(SKDEnumerator, elem, *enums) {
 			skd_ir_image_relocate_string(image, &elem->name);
 		}
@@ -237,6 +243,7 @@ static void skd_ir_image_walk_members(SKDIRImage* image, SKDType* type) {
 		SKD_IR_IMAGE_ARRAY(image, structure->names, count, SKDString);
 		SKD_IR_IMAGE_ARRAY(image, structure->inputs, structure->inputs ? count : 0, SKDUint8);
 		SKD_IR_IMAGE_ARRAY(image, structure->offsets, count, SKDUint64);
+		SKD_IR_IMAGE_ARRAY(image, structure->lanes, count, SKDLength);
 		for (SKDLength i = 0; i < count; i++) {
 			skd_ir_image_relocate_string(image, &structure->names[i]);
 		}
@@ -247,6 +254,17 @@ static void skd_ir_image_walk_members(SKDIRImage* image, SKDType* type) {
 		SKD_IR_IMAGE_SLICE(image, type->as.param.values, SKDRange);
 		break;
 	case SKD_TYPE_KIND_FUNCTION: skd_ir_image_relocate_string(image, &type->as.function); break;
+	case SKD_TYPE_KIND_SIGNATURE: {
+		const SKDLength count = type->as.signature.arity + skd_slice_length(skd_type_results(type));
+		SKD_IR_IMAGE_ARRAY(image, type->as.signature.frame, count, SKDUint32);
+		break;
+	}
+	case SKD_TYPE_KIND_ARRAY: case SKD_TYPE_KIND_TABLE:
+		// Derived again by skd_type_derive on reading.
+		if (image->writing) {
+			skd_ir_image_fixup(image, &type->as.array.innermost, 0);
+		}
+		break;
 	default: break;
 	}
 }
