@@ -72,6 +72,20 @@ FORMS = {
 }
 
 
+def let_chain(n):
+	lets = ''.join('\tlet x%d = x%d;\n' % (k, k - 1) for k in range(1, n + 1))
+	return ('struct D {\n\t[[storage(0)]] out: [array; _]u32,\n\t[[storage(1)]] other: [array; _]u32,\n}\n'
+		'fn pair(a: &storage [array; _]u32, b: &storage [array; _]u32) { a[0] = b[0]; }\n'
+		'[[stage(.Compute), workgroup_size(1)]]\nfn main(cs: D) {\n\tlet x0 = &cs.out;\n%s'
+		'\tpair(x%d, &cs.other);\n}\n' % (lets, n))
+
+
+# Forms with no limit compile at any length on a 2 MiB stack.
+CHAINS = {
+	'let-chain': (60000, let_chain),
+}
+
+
 def limit(kib):
 	def set():
 		import resource
@@ -119,6 +133,15 @@ def main(argv):
 			if served and served.returncode != 0:
 				print(f'{name} of {n}: bto-lsp status {served.returncode}', file=sys.stderr)
 				failed = True
+	for name, (n, make) in CHAINS.items():
+		with open(scratch, 'w') as f:
+			f.write(make(n))
+		run = subprocess.run([compiler, '-o', '/dev/null', scratch], capture_output=True, text=True,
+			preexec_fn=limit(2048))
+		if run.returncode != 0 or run.stderr:
+			print(f'{name} of {n}: status {run.returncode}', run.stderr.split('\n')[:1],
+				file=sys.stderr)
+			failed = True
 	return 1 if failed else 0
 
 

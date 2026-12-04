@@ -36,6 +36,8 @@ typedef struct BTOSemaTypo      BTOSemaTypo;
 typedef struct BTOSemaPending   BTOSemaPending;
 typedef struct BTOSemaBuffer    BTOSemaBuffer;
 typedef struct BTOSemaSpan      BTOSemaSpan;
+typedef struct BTOSemaTrace     BTOSemaTrace;
+typedef struct BTOSemaPlace     BTOSemaPlace;
 typedef struct BTOSemaCall      BTOSemaCall;
 typedef struct BTOSemaSampler   BTOSemaSampler;
 typedef struct BTOSemaSamplers  BTOSemaSamplers;
@@ -138,6 +140,23 @@ struct BTOSemaPending {
 struct BTOSemaBuffer {
 	SKDUint8        bytes[512];
 	SKDMemoryStream memory;
+};
+
+// Path of a let bound to a reference or handle, recorded when the let is checked: its base and
+// its steps from 'first' in BTOSema::steps.
+struct BTOSemaTrace {
+	const BTOASTNode* base;
+	SKDLength         first;
+	SKDLength         length;
+};
+
+// What a place is, found by one walk down its accesses.
+struct BTOSemaPlace {
+	const SKDType*    space;
+	const BTOASTNode* input; // the field of an entry point's inputs the place is
+	SKDBool           assignable;
+	SKDBool           texel; // the place is in a texel of an image
+	SKDBool           heap;  // the place is in a heap of an entry point's inputs
 };
 
 struct BTOSemaSpan {
@@ -280,43 +299,46 @@ struct BTOSemaLink {
 #define BTO_SEMA_NO_LINK 0xffffffffu
 
 struct BTOSema {
-	SKDContext*                            ctx;
-	BTOAST*                                ast;
-	SKDIRModules                           imports;
-	SKDIRModule*                           module;
-	const SKDAllocator*                    allocator;   // The backing allocator for this sema, from the module arena
-	SKDArena*                              arena;       // the builtin type names, in a scratch arena of the context
-	SKDVec(BTOSemaScope)                   scopes;
-	BTOSemaBody                            body;
-	SKDBool                                failed;
-	SKDUint32                              depth;       // levels nested, at most BTO_SEMA_DEPTH
-	SKDVec(BTOSemaEdge)                    edges;
-	SKDMap(const BTOASTNode*, BTOSemaWalk) walks;
-	SKDMap(const BTOASTNode*, SKDUint8)    bodies;
-	BTOBuild*                              build;
-	BTOEval                                eval;
-	SKDVec(SKDUint32)                      order;
-	SKDVec(BTOSemaVar*)                    vars;
-	SKDVec(BTOSemaLink)                    links;
-	SKDVec(BTOSemaImmediate)               immediates;
-	SKDLength                              n_vars;
-	SKDMap(const BTOASTNode*, BTOAffine)   forms;
-	BTOAffineSpace                         affine;
-	SKDVec(BTOSemaPending)                 pending;
-	SKDVec(SKDArg)                         pended;
-	BTOSemaOptions                         options;
-	SKDBool                                portable;
-	SKDLength                              typo_cost;
-	SKDSet(BTOSemaSignature)               signatures;
-	SKDMap(BTOSemaMember, SKDLength)       members;
-	SKDVec(const SKDType*)                 builtins;
-	SKDMap(SKDString, SKDUint32)           modules;     // host modules by name, the last of each, backed by a scratch arena of the context
-	SKDMap(SKDString, SKDRange)            imported;    // the range of symbols in scope 0 of each import by name, backed by a scratch arena of the context
-	SKDTable                               unqualified; // imported symbols in scope 0, backed by a scratch arena of the context
-	SKDSet(SKDString)                      used;        // modules brought in whole by 'using module', backed by a scratch arena of the context
-	SKDTypeCloner                          cloner;
-	SKDBool                                importing;
-	const SKDType*                         types[BTO_SEMA_TYPE_COUNT];
+	SKDContext*                             ctx;
+	BTOAST*                                 ast;
+	SKDIRModules                            imports;
+	SKDIRModule*                            module;
+	const SKDAllocator*                     allocator;   // The backing allocator for this sema, from the module arena
+	SKDArena*                               arena;       // the builtin type names, in a scratch arena of the context
+	SKDVec(BTOSemaScope)                    scopes;
+	BTOSemaBody                             body;
+	SKDBool                                 failed;
+	SKDUint32                               depth;       // levels nested, at most BTO_SEMA_DEPTH
+	SKDVec(BTOSemaEdge)                     edges;
+	SKDMap(const BTOASTNode*, BTOSemaWalk)  walks;
+	SKDMap(const BTOASTNode*, SKDUint8)     bodies;
+	SKDMap(const BTOASTNode*, SKDUint8)     interfaces;  // bit per stage and direction a struct of bindings is checked for
+	SKDMap(const BTOASTNode*, BTOSemaTrace) traces;      // of each let bound to a reference or handle
+	SKDVec(BTOSemaStep)                     steps;       // of the traces
+	BTOBuild*                               build;
+	BTOEval                                 eval;
+	SKDVec(SKDUint32)                       order;
+	SKDVec(BTOSemaVar*)                     vars;
+	SKDVec(BTOSemaLink)                     links;
+	SKDVec(BTOSemaImmediate)                immediates;
+	SKDLength                               n_vars;
+	SKDMap(const BTOASTNode*, BTOAffine)    forms;
+	BTOAffineSpace                          affine;
+	SKDVec(BTOSemaPending)                  pending;
+	SKDVec(SKDArg)                          pended;
+	BTOSemaOptions                          options;
+	SKDBool                                 portable;
+	SKDLength                               typo_cost;
+	SKDSet(BTOSemaSignature)                signatures;
+	SKDMap(BTOSemaMember, SKDLength)        members;
+	SKDVec(const SKDType*)                  builtins;
+	SKDMap(SKDString, SKDUint32)            modules;     // host modules by name, the last of each, backed by a scratch arena of the context
+	SKDMap(SKDString, SKDRange)             imported;    // the range of symbols in scope 0 of each import by name, backed by a scratch arena of the context
+	SKDTable                                unqualified; // imported symbols in scope 0, backed by a scratch arena of the context
+	SKDSet(SKDString)                       used;        // modules brought in whole by 'using module', backed by a scratch arena of the context
+	SKDTypeCloner                           cloner;
+	SKDBool                                 importing;
+	const SKDType*                          types[BTO_SEMA_TYPE_COUNT];
 };
 
 static const BTOSemaWant BTO_SEMA_ANY_RESULTS = { 0, SKD_NULLPTR, true };
@@ -368,7 +390,7 @@ static void bto_sema_statement(BTOSema* sema, BTOASTNode* node);
 static void bto_sema_statements(BTOSema* sema, BTOASTNodes nodes);
 static const SKDType* bto_sema_evaluate(BTOSema* sema, BTOASTNode* call, BTOASTNode* fn);
 static void bto_sema_save(BTOSema* sema, BTOSemaSaved* saved);
-static void bto_sema_trace_path(const BTOASTNode* node, BTOSemaPath* path);
+static void bto_sema_trace_path(const BTOSema* sema, const BTOASTNode* node, BTOSemaPath* path);
 static const SKDType* bto_sema_range(BTOSema* sema, BTOASTNode* node, const SKDType* elem);
 static const SKDType* bto_sema_check_part(BTOSema* sema, const BTOASTPart* part,
                                           const SKDType* want);
@@ -3536,10 +3558,10 @@ static SKDBool bto_sema_is_access(const BTOASTNode* node) {
 	return node->kind == BTO_AST_INDEX || node->kind == BTO_AST_FIELD_EXPR;
 }
 
-static void bto_sema_trace_part(const BTOASTNode* node, BTOSemaPath* path) {
+static void bto_sema_trace_part(const BTOSema* sema, const BTOASTNode* node, BTOSemaPath* path) {
 	const BTOASTNode* const base = bto_ast_child(node, 0);
 	const SKDType* const type = skd_type_nonref(base->resolved);
-	bto_sema_trace_path(base, path);
+	bto_sema_trace_path(sema, base, path);
 	if (node->kind == BTO_AST_INDEX) {
 		const BTOASTNode* const idx = bto_ast_child(node, 1);
 		const BTOASTNode* const target = bto_ast_named(idx);
@@ -3573,37 +3595,56 @@ static SKDBool bto_sema_is_pattern_item(const BTOASTNode* node) {
 	return pattern && pattern->kind == BTO_AST_PATTERN;
 }
 
-static void bto_sema_trace_item(const BTOASTNode* item, BTOSemaPath* path) {
+static void bto_sema_trace_item(const BTOSema* sema, const BTOASTNode* item, BTOSemaPath* path) {
 	const BTOASTNode* const pattern = bto_ast_expr(item)->target;
 	const BTOASTNode* const source = bto_ast_expr(pattern)->target;
 	const SKDBool keyed = skd_type_nonref(pattern->resolved)->kind == SKD_TYPE_KIND_TABLE;
 	if (source->kind == BTO_AST_PATTERN) {
-		bto_sema_trace_item(pattern, path);
+		bto_sema_trace_item(sema, pattern, path);
 	} else {
-		bto_sema_trace_path(source, path);
+		bto_sema_trace_path(sema, source, path);
 	}
 	bto_sema_add_step(path, keyed, bto_ast_ref(item)->index);
 }
 
-static void bto_sema_trace_path(const BTOASTNode* node, BTOSemaPath* path) {
+static void bto_sema_trace_path(const BTOSema* sema, const BTOASTNode* node, BTOSemaPath* path) {
 	const BTOASTNode* const target = bto_ast_named(node);
+	SKDUint32 found = 0;
 	if (node->kind == BTO_AST_COMPOUND && skd_type_is_sampled(node->resolved) && node->count == 2) {
-		bto_sema_trace_path(bto_ast_child(node, 1), path);
+		bto_sema_trace_path(sema, bto_ast_child(node, 1), path);
 	} else if (node->kind == BTO_AST_INDEX && skd_type_is_handle(node->resolved)) {
-		bto_sema_trace_path(bto_ast_child(node, 0), path);
+		bto_sema_trace_path(sema, bto_ast_child(node, 0), path);
 	} else if (node->kind == BTO_AST_REF || node->kind == BTO_AST_DEREF) {
-		bto_sema_trace_path(bto_ast_child(node, 0), path);
+		bto_sema_trace_path(sema, bto_ast_child(node, 0), path);
 	} else if (bto_sema_is_access(node)) {
-		bto_sema_trace_part(node, path);
+		bto_sema_trace_part(sema, node, path);
 	} else if (node->kind != BTO_AST_IDENT) {
 		path->base = node;
 	} else if (bto_sema_is_pattern_item(target)) {
-		bto_sema_trace_item(target, path);
-	} else if (target->kind == BTO_AST_DECL && bto_ast_expr(target)->target) {
-		bto_sema_trace_path(bto_ast_expr(target)->target, path);
+		bto_sema_trace_item(sema, target, path);
+	} else if (skd_map_find(skd_pointer, &sema->traces, target, &found)) {
+		const BTOSemaTrace trace = sema->traces.values[found];
+		path->base = trace.base;
+		for (SKDLength i = 0; i < trace.length; i++) {
+			const BTOSemaStep step = sema->steps[trace.first + i];
+			bto_sema_add_step(path, step.dynamic, step.value);
+		}
 	} else {
 		path->base = target;
 	}
+}
+
+// Record the path of a let bound to a reference or handle, for the lets and uses after it.
+static void bto_sema_record_trace(BTOSema* sema, const BTOASTNode* binding, const BTOASTNode* value)
+{
+	BTOSemaPath path = { SKD_NULLPTR, { { { 0, false } }, 0 } };
+	bto_sema_trace_path(sema, value, &path);
+	const SKDLength first = skd_vec_length(sema->steps);
+	const BTOSemaTrace trace = { path.base, first, skd_array_length(path.steps) };
+	for (SKDLength i = 0; i < trace.length; i++) {
+		skd_vec_push(sema->ctx, sema->steps, skd_array_load(path.steps, i));
+	}
+	skd_map_insert(sema->ctx, skd_pointer, &sema->traces, binding, trace);
 }
 
 static SKDBool bto_sema_overlap(const BTOSemaPath* a, const BTOSemaPath* b) {
@@ -3627,25 +3668,27 @@ SKD_NOINLINE static const SKDType* bto_sema_check_overlap(BTOSema* sema, const B
                                                           const SKDType* fn)
 {
 	const SKDTypes params = bto_sema_params(fn);
+	SKDArena* const scratch = skd_acquire_scratch(sema->ctx);
+	BTOSemaPath* const paths = BTO_SEMA_TEMP(sema, scratch, BTOSemaPath, c->count + 1);
+	const SKDType* result = sema->types[BTO_SEMA_TYPE_VOID];
 	for (SKDLength i = 0; i < c->count; i++) {
-		BTOSemaPath first = { SKD_NULLPTR, { { { 0, false } }, 0 } };
-		if (skd_slice_load(params, i)->kind != SKD_TYPE_KIND_REFERENCE) {
-			continue;
+		paths[i].base = SKD_NULLPTR;
+		skd_array_init(paths[i].steps);
+		if (skd_slice_load(params, i)->kind == SKD_TYPE_KIND_REFERENCE) {
+			bto_sema_trace_path(sema, c->args[i].item, &paths[i]);
 		}
-		bto_sema_trace_path(c->args[i].item, &first);
-		for (SKDLength n = skd_slice_length(params), j = i + 1; j < n; j++) {
-			BTOSemaPath second = { SKD_NULLPTR, { { { 0, false } }, 0 } };
-			if (skd_slice_load(params, j)->kind != SKD_TYPE_KIND_REFERENCE) {
-				continue;
-			}
-			bto_sema_trace_path(c->args[j].item, &second);
-			if (bto_sema_overlap(&first, &second)) {
-				return bto_sema_error(sema, c->args[j].item,
+	}
+	for (SKDLength i = 0; i < c->count && bto_sema_ok(result); i++) {
+		for (SKDLength j = i + 1; paths[i].base && j < c->count; j++) {
+			if (paths[j].base && bto_sema_overlap(&paths[i], &paths[j])) {
+				result = bto_sema_error(sema, c->args[j].item,
 					"this reference may overlap another one given to the same call");
+				break;
 			}
 		}
 	}
-	return sema->types[BTO_SEMA_TYPE_VOID];
+	bto_sema_release(sema, scratch);
+	return result;
 }
 
 static const SKDString BTO_SEMA_STAGE_LISTS[] = {
@@ -3966,7 +4009,7 @@ static void bto_sema_check_caller(BTOSemaSamplers* samplers, const BTOASTNode* f
 		        || uncompared == SKD_IR_GATHER)
 		{
 			BTOSemaPath path = { SKD_NULLPTR, { { { 0, false } }, 0 } };
-			bto_sema_trace_path(bto_ast_find_arg(call, 0).item, &path);
+			bto_sema_trace_path(sema, bto_ast_find_arg(call, 0).item, &path);
 			bto_sema_add_sampler(samplers, &path, kinds, call, fn);
 			continue;
 		} else if (!skd_map_find(skd_pointer, &samplers->summaries, callee, &index)) {
@@ -3976,7 +4019,7 @@ static void bto_sema_check_caller(BTOSemaSamplers* samplers, const BTOASTNode* f
 		for bto_ast_each_arg(it, call) {
 			const BTOASTNode* const param = bto_ast_child(callee, it.slot);
 			BTOSemaPath path = { SKD_NULLPTR, { { { 0, false } }, 0 } };
-			bto_sema_trace_path(it.item, &path);
+			bto_sema_trace_path(sema, it.item, &path);
 			for (SKDLength k = summary.low; k < summary.high; k++) {
 				const BTOSemaSampler sampler = samplers->samplers[k];
 				if (sampler.base != param) {
@@ -6313,15 +6356,6 @@ static SKDBool bto_sema_is_texel(const BTOASTNode* node) {
 
 // Check whether a place is inside a texel. Texels are read and written whole and references cannot
 // be bound to part of one.
-static SKDBool bto_sema_in_texel(const BTOASTNode* place) {
-	for (; bto_sema_is_access(place); place = bto_ast_child(place, 0)) {
-		if (bto_sema_is_texel(place)) {
-			return true;
-		}
-	}
-	return false;
-}
-
 static const BTOASTNode* bto_sema_input(const BTOASTNode* node) {
 	const BTOASTNode* const base = node->kind == BTO_AST_FIELD_EXPR
 		? bto_ast_child(node, 0)
@@ -6351,68 +6385,66 @@ static const SKDType* bto_sema_check_whole(BTOSema* sema, const BTOASTNode* node
 		"an entry point parameter can't be used whole");
 }
 
-static SKDBool bto_sema_assignable(const BTOASTNode* node) {
-	const BTOASTNode* base = SKD_NULLPTR;
-	switch (node->kind) {
-	case BTO_AST_IDENT:
-		base = bto_ast_expr(node)->target;
-		return (base->kind == BTO_AST_DECL
-		     || (base->kind == BTO_AST_PARAM && !bto_ast_is_const_param(base)))
-		    && !bto_sema_is(node, SKD_TYPE_KIND_REFERENCE);
-	case BTO_AST_DEREF: return true;
-	case BTO_AST_INDEX:
-		base = bto_ast_child(node, 0);
-		// Images can be written wherever they came from. References cannot be bound again but the
-		// memory behind them is writable.
-		return bto_sema_is(base, SKD_TYPE_KIND_IMAGE)
-			? bto_sema_is_texel(node) && base->resolved->as.image.kind == SKD_IMAGE_STORAGE
-			: bto_sema_is(base, SKD_TYPE_KIND_REFERENCE) || bto_sema_assignable(base);
-	case BTO_AST_FIELD_EXPR: {
-		base = bto_ast_child(node, 0);
-		const SKDType* const type = skd_type_nonref(base->resolved);
+// Walk down the accesses of a place once and find what it is.
+static BTOSemaPlace bto_sema_classify(BTOSema* sema, const BTOASTNode* place) {
+	BTOSemaPlace facts = { SKD_NULLPTR, bto_sema_input(place), true, false, false };
+	SKDBool decided = false;
+	const BTOASTNode* node = place;
+	for (; bto_sema_is_access(node); node = bto_ast_child(node, 0)) {
+		const BTOASTNode* const base = bto_ast_child(node, 0);
 		const BTOASTNode* const input = bto_sema_input(node);
-		// Storage and constant inputs are places since they are memory rather than copied values.
-		// Writes to constant memory are rejected later.
-		if (input) {
-			return skd_ir_bind_row(bto_ast_bind(input))->space != SKD_SPACE_THREAD;
+		const SKDBool reference = bto_sema_is(base, SKD_TYPE_KIND_REFERENCE);
+		const SKDType* const type = skd_type_nonref(base->resolved);
+		facts.texel = facts.texel || bto_sema_is_texel(node);
+		facts.heap = facts.heap || (input && bto_ast_attr(input, BTO_ATTR_HEAP));
+		if (!facts.space && input) {
+			facts.space = bto_sema_space_type(sema, skd_ir_bind_row(bto_ast_bind(input))->space);
+		} else if (!facts.space && reference) {
+			facts.space = skd_type_space_of(base->resolved);
 		}
-		return type->kind != SKD_TYPE_KIND_ENUM
-		    && (type->kind != SKD_TYPE_KIND_VECTOR || bto_sema_swizzle_writable(node))
-		    && (bto_sema_is(base, SKD_TYPE_KIND_REFERENCE) || bto_sema_assignable(base));
-	}
-	default: return false;
-	}
-}
-
-static const SKDType* bto_sema_space(BTOSema* sema, const BTOASTNode* place) {
-	SKDSpace space = SKD_SPACE_THREAD;
-	for (; bto_sema_is_access(place); place = bto_ast_child(place, 0)) {
-		const SKDType* const base = bto_ast_child(place, 0)->resolved;
-		const BTOASTNode* const input = bto_sema_input(place);
-		if (input) {
-			return bto_sema_space_type(sema, skd_ir_bind_row(bto_ast_bind(input))->space);
-		} else if (base->kind == SKD_TYPE_KIND_REFERENCE) {
-			return skd_type_space_of(base);
+		// Images can be written wherever they came from. References cannot be bound again but the
+		// memory behind them is writable. Storage and constant inputs are places since they are
+		// memory rather than copied values, and writes to constant memory are refused later.
+		if (decided) {
+			continue;
+		} else if (node->kind == BTO_AST_INDEX && bto_sema_is(base, SKD_TYPE_KIND_IMAGE)) {
+			facts.assignable =
+				bto_sema_is_texel(node) && base->resolved->as.image.kind == SKD_IMAGE_STORAGE;
+			decided = true;
+		} else if (input) {
+			facts.assignable = skd_ir_bind_row(bto_ast_bind(input))->space != SKD_SPACE_THREAD;
+			decided = true;
+		} else if (node->kind == BTO_AST_FIELD_EXPR) {
+			facts.assignable = type->kind != SKD_TYPE_KIND_ENUM
+			                && (type->kind != SKD_TYPE_KIND_VECTOR || bto_sema_swizzle_writable(node));
+			decided = !facts.assignable || reference;
+		} else {
+			decided = reference;
 		}
 	}
-	if (place->kind == BTO_AST_DEREF) {
-		return skd_type_space_of(bto_ast_child(place, 0)->resolved);
-	} else if (place->kind == BTO_AST_IDENT) {
-		const BTOASTNode* const target = bto_ast_expr(place)->target;
+	if (!decided && node->kind == BTO_AST_IDENT) {
+		const BTOASTNode* const target = bto_ast_expr(node)->target;
+		facts.assignable = (target->kind == BTO_AST_DECL
+		                 || (target->kind == BTO_AST_PARAM && !bto_ast_is_const_param(target)))
+		                && !bto_sema_is(node, SKD_TYPE_KIND_REFERENCE);
+	} else if (!decided) {
+		facts.assignable = node->kind == BTO_AST_DEREF;
+	}
+	if (facts.space) {
+		return facts;
+	} else if (node->kind == BTO_AST_DEREF) {
+		facts.space = skd_type_space_of(bto_ast_child(node, 0)->resolved);
+	} else if (node->kind == BTO_AST_IDENT) {
+		const BTOASTNode* const target = bto_ast_expr(node)->target;
 		const SKDBool workgroup = bto_ast_declared(target, SKD_SPACE_WORKGROUP);
-		space = workgroup ? SKD_SPACE_WORKGROUP : skd_ir_bind_row(bto_ast_bind(target))->space;
+		const SKDSpace space = workgroup
+			? SKD_SPACE_WORKGROUP
+			: skd_ir_bind_row(bto_ast_bind(target))->space;
+		facts.space = bto_sema_space_type(sema, space);
+	} else {
+		facts.space = bto_sema_space_type(sema, SKD_SPACE_THREAD);
 	}
-	return bto_sema_space_type(sema, space);
-}
-
-static SKDBool bto_sema_heap(const BTOASTNode* place) {
-	for (; bto_sema_is_access(place); place = bto_ast_child(place, 0)) {
-		const BTOASTNode* const input = bto_sema_input(place);
-		if (input) {
-			return bto_ast_attr(input, BTO_ATTR_HEAP);
-		}
-	}
-	return false;
+	return facts;
 }
 
 static const SKDType* bto_sema_refer(BTOSema* sema, const BTOASTNode* node, const BTOASTNode* place,
@@ -6420,14 +6452,15 @@ static const SKDType* bto_sema_refer(BTOSema* sema, const BTOASTNode* node, cons
 {
 	const SKDBool reference = target->kind == SKD_TYPE_KIND_REFERENCE;
 	const SKDBool handle = skd_type_is_handle(target);
-	const SKDBool texel = bto_sema_in_texel(place);
-	const SKDBool assignable = bto_sema_assignable(place);
+	const BTOSemaPlace facts = bto_sema_classify(sema, place);
+	const SKDBool texel = facts.texel;
+	const SKDBool assignable = facts.assignable;
 	const SKDBool lanes = place->kind == BTO_AST_FIELD_EXPR
 	                   && skd_string_length(bto_ast_ref(place)->name) > 1
 	                   && skd_type_nonref(bto_ast_child(place, 0)->resolved)->kind
 	                      == SKD_TYPE_KIND_VECTOR;
 	if (!reference && !handle && !texel && assignable && !lanes) {
-		return bto_sema_reference_type(sema, target, bto_sema_space(sema, place));
+		return bto_sema_reference_type(sema, target, facts.space);
 	} else if (!complain) {
 		return &SKD_TYPE_POISON;
 	} else if (reference) {
@@ -6966,16 +6999,18 @@ SKD_NOINLINE static const SKDType* bto_sema_assign(BTOSema* sema, BTOASTNode* no
 	} else if (ident && (skd_type_is_handle(type) || type->kind == SKD_TYPE_KIND_SIGNATURE)) {
 		const SKDString name = bto_ast_ref(target)->name;
 		return bto_sema_error(sema, target, "'{}' is a '{}' and cannot be bound again", name, type);
-	} else if (!bto_sema_assignable(target)) {
+	}
+	const BTOSemaPlace facts = bto_sema_classify(sema, target);
+	const SKDType* const space = facts.space;
+	if (!facts.assignable) {
 		SKDString message = SKD_STRING("this cannot be assigned to");
-		if (bto_sema_input(target)) {
+		if (facts.input) {
 			message = SKD_STRING("an entry point's inputs can only be read");
-		} else if (bto_sema_in_texel(target)) {
+		} else if (facts.texel) {
 			message = SKD_STRING("a texture can only be read");
 		}
 		return bto_sema_error(sema, target, "{}", message);
 	}
-	const SKDType* const space = bto_sema_space(sema, target);
 	const SKDBool writable = skd_type_writable(space)
 	                      || (target->kind == BTO_AST_INDEX
 	                       && bto_sema_is(bto_ast_child(target, 0), SKD_TYPE_KIND_IMAGE));
@@ -6984,7 +7019,7 @@ SKD_NOINLINE static const SKDType* bto_sema_assign(BTOSema* sema, BTOASTNode* no
 	} else if (!writable && space->kind == SKD_TYPE_KIND_PARAM) {
 		return bto_sema_error(sema, target, "Readable memory cannot be written to");
 	} else if (!writable) {
-		const SKDString message = bto_sema_heap(target)
+		const SKDString message = facts.heap
 			? SKD_STRING("cannot assign to a heap")
 			: SKD_STRING("constant memory can only be read");
 		return bto_sema_error(sema, target, "{}", message);
@@ -7062,6 +7097,9 @@ static const SKDType* bto_sema_let_value(BTOSema* sema, BTOASTNode* node, const 
 	bto_sema_annotate(sema, binding, type);
 	// Record the value a reference or handle is bound to for the overlap and sampler checks.
 	bto_ast_expr(binding)->target = bto_sema_is_reference_or_handle(type) ? value : SKD_NULLPTR;
+	if (bto_ast_expr(binding)->target) {
+		bto_sema_record_trace(sema, binding, value);
+	}
 	return type;
 }
 
@@ -8272,6 +8310,16 @@ static void bto_sema_check_bindings(BTOSema* sema, const BTOASTNode* type, SKDIR
 		bto_sema_error(sema, type, "{}", message);
 		return;
 	}
+	SKD_STATIC_ASSERT(SKD_IR_STAGE_COUNT * 2 <= 8, SKD_IR_STAGE_COUNT);
+	const SKDUint8 checked = (SKDUint8)(1u << (stage * 2 + output));
+	SKDUint32 found = 0;
+	if (!skd_map_find(skd_pointer, &sema->interfaces, structure, &found)) {
+		skd_map_insert(sema->ctx, skd_pointer, &sema->interfaces, structure, checked);
+	} else if ((sema->interfaces.values[found] & checked) != 0) {
+		return;
+	} else {
+		sema->interfaces.values[found] |= checked;
+	}
 	SKDTable slots = skd_acquire_scratch_table(sema->ctx);
 	const BTOASTNodes fields = bto_ast_fields(structure);
 	const BTOASTNode* last = SKD_NULLPTR;
@@ -9374,8 +9422,9 @@ static void bto_sema_reserve_imports(BTOSema* sema) {
 }
 
 #define BTO_SEMA_SCRATCH(o, V, H, M, S) \
-	S(o, signatures, 64) M(o, members, 64) M(o, walks, 16) \
-	M(o, forms, 64) M(o, bodies, 16) M(o, modules, 8) M(o, imported, 8) H(o, unqualified) \
+	S(o, signatures, 64) M(o, members, 64) M(o, walks, 16) M(o, forms, 64) M(o, bodies, 16) \
+	M(o, interfaces, 8) M(o, traces, 16) V(o, steps, BTOSemaStep, 16) M(o, modules, 8) \
+	M(o, imported, 8) H(o, unqualified) \
 	S(o, used, 4) V(o, scopes, BTOSemaScope, 8) V(o, edges, BTOSemaEdge, 64) \
 	V(o, builtins, const SKDType*, 64) V(o, pending, BTOSemaPending, 8) V(o, pended, SKDArg, 16) \
 	V(o, order, SKDUint32, 16) V(o, vars, BTOSemaVar*, 64) \

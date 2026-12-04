@@ -773,6 +773,19 @@ def const_fn_chain():
 	scales('const-chain', 1000, compiled('const-chain', const_chain))
 
 
+def shared_bindings(n):
+	fields = ''.join('\t[[storage(%d)]] b%d: [array; _]u32,\n' % (k, k) for k in range(n))
+	entries = ''.join('[[stage(.Compute), workgroup_size(1)]] fn e%d(cs: D) { cs.b%d[0] = %d; }\n'
+		% (k, k, k) for k in range(n))
+	return 'struct D {\n%s}\n%s' % (fields, entries)
+
+
+# The bindings of a struct taken by many entry points are checked and built once.
+@test
+def shared_interface():
+	scales('shared-bindings', 500, compiled('shared-bindings', shared_bindings))
+
+
 @test
 def algebra_numbers():
 	ir = expect(opt_ir('optalgebra-numbers'))

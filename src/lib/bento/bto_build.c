@@ -14,6 +14,7 @@ typedef struct BTOBuild         BTOBuild;
 typedef struct BTOBuildVariable BTOBuildVariable;
 typedef struct BTOBuildLoop     BTOBuildLoop;
 typedef struct BTOBuildRuns     BTOBuildRuns;
+typedef struct BTOBuildInterface BTOBuildInterface;
 typedef struct BTOBuildFill     BTOBuildFill;
 
 enum BTOBuildLocal {
@@ -37,6 +38,15 @@ struct BTOBuildLoop {
 	SKDIROperand      cursor;
 };
 
+// Shader interface of a struct of bindings: the operand of each field, a bound global or a
+// parameter, from 'first' in BTOBuild::inputs, and the field of each parameter from 'params' in
+// BTOBuild::params.
+struct BTOBuildInterface {
+	SKDLength first;
+	SKDLength params;
+	SKDLength arity;
+};
+
 // Runs of the keys of a 'for in' source, each with the position of its first key, then the count.
 struct BTOBuildRuns {
 	SKDRange         range;     // of a range source
@@ -56,26 +66,29 @@ typedef SKDMap(const SKDType*, const BTOASTNode*) BTOBuildScope;
 typedef SKDIROperand (*BTOBuildRule)(BTOBuild* build, BTOASTNode* node);
 
 struct BTOBuild {
-	SKDContext*                                 ctx;
-	SKDStatus                                   status;          // set by an error while building
-	BTOAST*                                     ast;
-	SKDIRBuilder                                builder;
-	SKDMap(const BTOASTNode*, BTOBuildVariable) variables;       // backed by a scratch arena of the context
-	BTOBuildNodes                               functions;       // in the order declared, backed by a scratch arena of the context
-	BTOBuildNodes                               templates;       // in the order declared, backed by a scratch arena of the context
-	BTOBuildNodes                               indexed;
-	SKDMap(const BTOASTNode*, SKDIROperand)     keys;            // backed by a scratch arena of the context
-	SKDBool                                     memoizing;
-	SKDVec(BTOBuildLoop)                        loops;           // backed by a scratch arena of the context
-	SKDVec(SKDBool)                             branches;        // backed by a scratch arena of the context
-	SKDVec(SKDIROperand)                        values;          // backed by a scratch arena of the context
-	SKDVec(SKDIROperand)                        inputs;          // backed by a scratch arena of the context
-	SKDVec(BTOBuildScope)                       scopes;          // contexts given in each open block, backed by a scratch arena of the context
-	SKDVec(SKDIRArgOperand)                     call_operands;   // operands of the opcode being called, backed by a scratch arena of the context
-	SKDTable                                    globals_by_node; // backed by a scratch arena of the context
-	SKDTable                                    bound;           // bound globals by name, type, and binding, backed by a scratch arena of the context
-	SKDLength                                   first;           // the generic of the function's first value argument
-	SKDBool                                     unreachable;
+	SKDContext*                                  ctx;
+	SKDStatus                                    status;          // set by an error while building
+	BTOAST*                                      ast;
+	SKDIRBuilder                                 builder;
+	SKDMap(const BTOASTNode*, BTOBuildVariable)  variables;       // backed by a scratch arena of the context
+	BTOBuildNodes                                functions;       // in the order declared, backed by a scratch arena of the context
+	BTOBuildNodes                                templates;       // in the order declared, backed by a scratch arena of the context
+	BTOBuildNodes                                indexed;
+	SKDMap(const BTOASTNode*, SKDIROperand)      keys;            // backed by a scratch arena of the context
+	SKDBool                                      memoizing;
+	SKDVec(BTOBuildLoop)                         loops;           // backed by a scratch arena of the context
+	SKDVec(SKDBool)                              branches;        // backed by a scratch arena of the context
+	SKDVec(SKDIROperand)                         values;          // backed by a scratch arena of the context
+	SKDMap(const BTOASTNode*, BTOBuildInterface) interfaces;      // of each struct of bindings, backed by a scratch arena of the context
+	SKDVec(SKDIROperand)                         inputs;          // of the fields of every interface, backed by a scratch arena of the context
+	SKDVec(SKDLength)                            params;          // of every interface, backed by a scratch arena of the context
+	SKDLength                                    fields;          // where the operands of the entry point's fields start in 'inputs'
+	SKDVec(BTOBuildScope)                        scopes;          // contexts given in each open block, backed by a scratch arena of the context
+	SKDVec(SKDIRArgOperand)                      call_operands;   // operands of the opcode being called, backed by a scratch arena of the context
+	SKDTable                                     globals_by_node; // backed by a scratch arena of the context
+	SKDTable                                     bound;           // bound globals by name, type, and binding, backed by a scratch arena of the context
+	SKDLength                                    first;           // the generic of the function's first value argument
+	SKDBool                                      unreachable;
 };
 
 static SKDIROperand bto_build_expression(BTOBuild* build, BTOASTNode* node);
@@ -611,7 +624,7 @@ static SKDBool bto_build_find_input(BTOBuild* build, const BTOASTNode* node, SKD
 	if (!var || var->kind != BTO_BUILD_LOCAL_INPUTS) {
 		return false;
 	}
-	*value = build->inputs[bto_ast_ref(node)->index];
+	*value = build->inputs[build->fields + bto_ast_ref(node)->index];
 	return true;
 }
 
@@ -2090,6 +2103,29 @@ static SKDUint32 bto_build_bound(BTOBuild* build, const BTOASTNode* field, SKDIR
 	return id;
 }
 
+static BTOBuildInterface bto_build_interface(BTOBuild* build, const BTOASTNode* structure) {
+	SKDContext* const ctx = build->ctx;
+	BTOBuildInterface layout = { skd_vec_length(build->inputs), skd_vec_length(build->params), 0 };
+	SKDUint32 found = 0;
+	if (!structure) {
+		return layout;
+	} else if (skd_map_find(skd_pointer, &build->interfaces, structure, &found)) {
+		return build->interfaces.values[found];
+	}
+	for skd_slice_enumerate(i, bto_ast_fields(structure)) {
+		const BTOASTNode* const field = skd_slice_load(bto_ast_fields(structure), i);
+		const SKDIRBinding binding = bto_build_binding(field);
+		if (skd_ir_bind_row((SKDIRBind)binding.kind)->set != SKD_IR_SET_NONE) {
+			skd_vec_push(ctx, build->inputs, skd_ir_literal(bto_build_bound(build, field, binding)));
+		} else {
+			skd_vec_push(ctx, build->inputs, skd_ir_value((SKDIRValue)++layout.arity));
+			skd_vec_push(ctx, build->params, i);
+		}
+	}
+	skd_map_insert(ctx, skd_pointer, &build->interfaces, structure, layout);
+	return layout;
+}
+
 static const SKDType* bto_build_signature(BTOBuild* build, const BTOASTNode* fn,
                                           SKDIRBindings* inputs)
 {
@@ -2097,29 +2133,22 @@ static const SKDType* bto_build_signature(BTOBuild* build, const BTOASTNode* fn,
 	const BTOASTNode* const written = bto_ast_param_count(fn) != 0
 		? bto_ast_expr(bto_ast_child(fn, 0))->type
 		: SKD_NULLPTR;
+	const BTOASTNode* const structure = written ? bto_ast_struct_of(written) : SKD_NULLPTR;
 	const BTOASTNodes fields = bto_build_fields(written);
-	const SKDLength count = skd_slice_length(fields);
+	const BTOBuildInterface layout = bto_build_interface(build, structure);
+	const SKDLength arity = layout.arity;
 	SKDArena* const scratch = skd_acquire_scratch(ctx);
 	const SKDType** const params =
-		SKD_ALLOC_ARRAY(ctx, &scratch->allocator, const SKDType*, count + 1, false);
+		SKD_ALLOC_ARRAY(ctx, &scratch->allocator, const SKDType*, arity + 1, false);
 	const SKDType* type = SKD_NULLPTR;
-	SKDLength arity = 0;
 	params[0] = skd_type_result(fn->resolved);
-	skd_slice_new(ctx, inputs, build->builder.allocator, SKD_NULLPTR, count);
-	skd_vec_clear(build->inputs);
-	for (SKDLength i = 0; i < count; i++) {
-		const BTOASTNode* const field = skd_slice_load(fields, i);
-		const SKDIRBinding binding = bto_build_binding(field);
-		if (skd_ir_bind_row((SKDIRBind)binding.kind)->set != SKD_IR_SET_NONE) {
-			const SKDUint32 global = bto_build_bound(build, field, binding);
-			skd_vec_push(ctx, build->inputs, skd_ir_literal(global));
-		} else {
-			skd_vec_push(ctx, build->inputs, skd_ir_value((SKDIRValue)arity + 1));
-			skd_slice_store(*inputs, arity, binding);
-			params[++arity] = field->resolved;
-		}
+	skd_slice_new(ctx, inputs, build->builder.allocator, SKD_NULLPTR, arity);
+	for (SKDLength i = 0; i < arity; i++) {
+		const BTOASTNode* const field = skd_slice_load(fields, build->params[layout.params + i]);
+		skd_slice_store(*inputs, i, bto_build_binding(field));
+		params[i + 1] = field->resolved;
 	}
-	*inputs = skd_agg(SKDIRBindings){ skd_slice_data(*inputs), arity };
+	build->fields = layout.first;
 	SKDType value = skd_type_compose(SKD_TYPE_KIND_SIGNATURE, params, arity + 1);
 	value.as.signature.arity = arity;
 	skd_type_intern(&build->builder.module->types, ctx, value, &type);
@@ -2299,7 +2328,8 @@ static void bto_build_files(BTOBuild* build) {
 #define BTO_BUILD_SCRATCH(o, V, H, M, S) \
 	S(o, functions, 64) S(o, templates, 16) S(o, indexed, 16) M(o, keys, 16) H(o, globals_by_node) \
 	H(o, bound) M(o, variables, 64) V(o, loops, BTOBuildLoop, 16) V(o, branches, SKDBool, 16) \
-	V(o, values, SKDIROperand, 256) V(o, inputs, SKDIROperand, 16) V(o, scopes, BTOBuildScope, 8) \
+	V(o, values, SKDIROperand, 256) V(o, inputs, SKDIROperand, 16) V(o, params, SKDLength, 16) \
+	M(o, interfaces, 16) V(o, scopes, BTOBuildScope, 8) \
 	V(o, call_operands, SKDIRArgOperand, SKD_IR_LIMIT)
 
 BTOBuild* bto_build_new(BTOAST* ast, SKDIRModule* module, SKDContext* ctx) {
