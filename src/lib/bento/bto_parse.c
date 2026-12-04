@@ -40,14 +40,13 @@ static const SKDString BTO_AST_ATTR_NAMES[] = {
 SKD_STATIC_ASSERT(BTO_ATTR_BUILTINS + SKD_IR_BUILTIN_COUNT <= BTO_ATTR_UNKNOWN, BTOAttr);
 
 static BTOAttr bto_ast_attr_id(SKDString name, SKDIRBind* kind) {
+	const SKDLength row =
+		skd_string_search(BTO_AST_ATTR_NAMES, BTO_ATTR_BUILTINS, sizeof(SKDString), name);
 	SKDIRBuiltin builtin = SKD_IR_BUILTIN_POSITION;
 	const SKDBool bound = skd_ir_bind_find(name, kind, &builtin);
-	for (SKDLength i = 0; i < BTO_ATTR_BUILTINS; i++) {
-		if (skd_string_equal(BTO_AST_ATTR_NAMES[i], name)) {
-			return (BTOAttr)i;
-		}
-	}
-	return bound ? (BTOAttr)(BTO_ATTR_BUILTINS + builtin) : BTO_ATTR_UNKNOWN;
+	return row != BTO_ATTR_BUILTINS
+		? (BTOAttr)row
+		: (bound ? (BTOAttr)(BTO_ATTR_BUILTINS + builtin) : BTO_ATTR_UNKNOWN);
 }
 
 static SKDUint8 bto_ast_stage_of(const BTOASTNode* fn) {
@@ -207,23 +206,19 @@ static const BTOASTKind BTO_AST_TRAILERS[] = {
 	BTO_AST_BLOCK, BTO_AST_REQUIRES, BTO_AST_WITH, BTO_AST_GENERICS, BTO_AST_PARAMS
 };
 
-// Find the trailing children of 'node' in one pass from its last child, a bit per trailer.
-static SKDUint32 bto_ast_trailers(const BTOASTNode* node) {
-	SKDUint32 trailers = 0;
+// Count the children of 'node' before its first 'n' trailers, found from its last child.
+static SKDLength bto_ast_before(const BTOASTNode* node, SKDLength n) {
 	SKDLength at = node->count;
-	for (SKDLength i = 0; i < SKD_COUNTOF(BTO_AST_TRAILERS) && at != 0; i++) {
-		if (bto_ast_child(node, at - 1)->kind == BTO_AST_TRAILERS[i]) {
-			trailers |= 1u << i;
-			at--;
-		}
+	for (SKDLength i = 0; i < n && at != 0; i++) {
+		at -= bto_ast_child(node, at - 1)->kind == BTO_AST_TRAILERS[i];
 	}
-	return trailers;
+	return at;
 }
 
-static BTOASTNode* bto_ast_trailer(const BTOASTNode* node, SKDUint32 i) {
-	const SKDUint32 trailers = bto_ast_trailers(node);
-	const SKDLength after = skd_popcount(trailers & ((1u << i) - 1));
-	return (trailers >> i & 1u) != 0 ? bto_ast_child(node, node->count - 1 - after) : SKD_NULLPTR;
+static BTOASTNode* bto_ast_trailer(const BTOASTNode* node, SKDLength i) {
+	const SKDLength at = bto_ast_before(node, i);
+	BTOASTNode* const last = at != 0 ? bto_ast_child(node, at - 1) : SKD_NULLPTR;
+	return last && last->kind == BTO_AST_TRAILERS[i] ? last : SKD_NULLPTR;
 }
 
 BTOASTNode* bto_ast_body(const BTOASTNode* fn) {
@@ -247,7 +242,7 @@ BTOASTNode* bto_ast_params(const BTOASTNode* structure) {
 }
 
 SKDLength bto_ast_param_count(const BTOASTNode* fn) {
-	return fn->count - skd_popcount(bto_ast_trailers(fn));
+	return bto_ast_before(fn, SKD_COUNTOF(BTO_AST_TRAILERS));
 }
 
 SKDBool bto_ast_is_type(const BTOASTNode* node) {
@@ -671,7 +666,7 @@ static BTOASTNode* bto_parse_list(BTOParser* parser, BTOASTNode* first, BTOToken
 	if (first) {
 		skd_vec_push(ctx, list, first);
 	}
-	bto_parse_items(parser, &list, close, rule, separated, BTO_AST_KINDS[kind].items);
+	bto_parse_items(parser, &list, close, rule, separated, (BTOASTKind)BTO_AST_KINDS[kind].items);
 	BTOASTNode* const node = bto_parse_node(parser, kind, loc, list, skd_vec_length(list), spare);
 	skd_release_scratch_vec(ctx, list);
 	return node;
@@ -818,15 +813,12 @@ static void bto_parse_type_rule(BTOParser* parser, BTOASTNode** type) {
 
 BTO_PARSE_GUARDED(type, bto_parse_type_rule(parser, node))
 
-static void bto_parse_number(BTOASTLiteral* literal) {
+static void bto_parse_number(BTOASTLiteral* literal, SKDBool real) {
 	const SKDString text = literal->text;
 	SKDUint64 bits = 0;
-	if (skd_const_parse_integer(text, SKD_CONST_RADIX_ANY, &literal->integer)) {
-		literal->parsed |= BTO_LITERAL_INTEGER;
-	}
-	if (skd_const_truncate(text, false, &literal->truncated)) {
-		literal->parsed |= BTO_LITERAL_TRUNCATED;
-	}
+	literal->fits = real
+		? skd_const_truncate(text, false, &literal->truncated)
+		: skd_const_parse_integer(text, SKD_CONST_RADIX_ANY, &literal->integer);
 	skd_const_parse(text, SKD_CONST_RADIX_ANY, &SKD_TYPE_F32, &bits);
 	literal->single = (SKDUint32)bits;
 	skd_const_parse(text, SKD_CONST_RADIX_ANY, &SKD_TYPE_F16, &bits);
@@ -837,10 +829,8 @@ static void bto_parse_atom(BTOParser* parser, BTOASTKind kind, BTOASTNode** atom
 	*atom = bto_parse_make_node(parser, kind);
 	(*atom)->op = parser->token.kind;
 	bto_ast_literal(*atom)->text = parser->token.text;
-	if (kind == BTO_AST_LITERAL
-	 && (parser->token.kind == BTO_TOKEN_LIT_INT || parser->token.kind == BTO_TOKEN_LIT_FLOAT))
-	{
-		bto_parse_number(bto_ast_literal(*atom));
+	if (parser->token.kind == BTO_TOKEN_LIT_INT || parser->token.kind == BTO_TOKEN_LIT_FLOAT) {
+		bto_parse_number(bto_ast_literal(*atom), parser->token.kind == BTO_TOKEN_LIT_FLOAT);
 	}
 	bto_parse_advance(parser);
 }

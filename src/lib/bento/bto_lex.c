@@ -1,5 +1,4 @@
 #include "bto_lex.h"
-#include "skd_math.h"
 
 // Token names are indexed by kind.
 //	Keywords span FN up to LPAREN.

@@ -671,9 +671,7 @@ static SKDBool bto_sema_fits(const BTOASTNode* literal, const SKDType* type, SKD
 		return kinds != 0;
 	} else if (literal->op == BTO_TOKEN_LIT_FLOAT) {
 		return type->kind == SKD_TYPE_KIND_SCALAR && type->as.scalar.kind == SKD_SCALAR_KIND_FLOAT;
-	} else if (type->kind != SKD_TYPE_KIND_SCALAR
-	        || (bto_ast_literal(literal)->parsed & BTO_LITERAL_INTEGER) == 0)
-	{
+	} else if (type->kind != SKD_TYPE_KIND_SCALAR || !bto_ast_literal(literal)->fits) {
 		return false;
 	}
 	value = bto_ast_literal(literal)->integer;
@@ -704,7 +702,7 @@ SKD_NOINLINE static const SKDType* bto_sema_report_literal(BTOSema* sema, BTOAST
 			? BTO_SEMA_LITERALS[SKD_SCALAR_KIND_FLOAT]
 			: BTO_SEMA_LITERALS[SKD_SCALAR_KIND_BOOL];
 		return bto_sema_error(sema, literal, "expected '{}' but found a {}", type, found);
-	} else if ((bto_ast_literal(number)->parsed & BTO_LITERAL_INTEGER) == 0) {
+	} else if (!bto_ast_literal(number)->fits) {
 		return bto_sema_error(sema, literal, "integer '{}{}' is too large", sign, text);
 	} else if (!bto_sema_scalar_like(type, SKD_KINDS_NUMBER)) {
 		return bto_sema_error(sema, literal, "expected '{}' but found an integer literal", type);
@@ -1706,7 +1704,7 @@ SKD_NOINLINE static SKDUint8 bto_sema_derive_constancy(const BTOASTNode* node) {
 		const SKDBool later = folds && !node->constant;
 		const SKDBool through = !target || target->kind != BTO_AST_FN;
 		const SKDType* const callee = bto_ast_child(node, 0)->resolved;
-		constant &= folds ? every : BTO_SEMA_CONST_SYNTAX;
+		constant &= folds ? every : (SKDUint8)BTO_SEMA_CONST_SYNTAX;
 		if (later && through) {
 			instanced = known ? BTO_SEMA_INSTANCED : 0;
 		} else if (!later || through || skd_type_is_generic(callee)) {
@@ -2625,9 +2623,7 @@ static void bto_sema_check_buffer(BTOSema* sema, const BTOASTNode* field) {
 	const BTOASTNode* const written = bto_ast_expr(field)->type;
 	const SKDType* const leaf = skd_type_unarray(field->resolved);
 	const SKDString name = BTO_SEMA_LAYOUTS[layout];
-	if (layout == SKD_LAYOUT_NONE || bto_ast_attr(field, BTO_ATTR_HEAP)
-	 || !bto_sema_ok(leaf))
-	{
+	if (layout == SKD_LAYOUT_NONE || bto_ast_attr(field, BTO_ATTR_HEAP) || !bto_sema_ok(leaf)) {
 		return;
 	} else if (leaf->kind == SKD_TYPE_KIND_STRUCT && skd_type_layout(leaf) == SKD_LAYOUT_NONE) {
 		const SKDLocation at = written->location[0];
@@ -3574,8 +3570,7 @@ static void bto_sema_trace_part(const BTOSema* sema, const BTOASTNode* node, BTO
 			const SKDSint64 value = skd_slice_addr(enums, bto_ast_ref(idx)->index)->value;
 			bto_sema_add_step(path, false, (SKDUint64)value);
 		} else {
-			const SKDBool parsed =
-				literal && (bto_ast_literal(idx)->parsed & BTO_LITERAL_INTEGER) != 0;
+			const SKDBool parsed = literal && bto_ast_literal(idx)->fits;
 			bto_sema_add_step(path, !parsed, parsed ? bto_ast_literal(idx)->integer : 0);
 		}
 	} else if (type->kind == SKD_TYPE_KIND_STRUCT) {
@@ -3949,7 +3944,7 @@ static void bto_sema_check_caller(BTOSemaSamplers* samplers, const BTOASTNode* f
 	for (const BTOSemaEdge* edge = &sema->edges[first]; edge != end && edge->caller == fn; edge++) {
 		const BTOASTNode* const call = edge->site;
 		const BTOASTNode* const callee = edge->callee;
-		const SKDUint32 raw = callee ? bto_ast_opcode(callee) : SKD_IR_NOP;
+		const SKDUint32 raw = callee ? bto_ast_opcode(callee) : (SKDUint32)SKD_IR_NOP;
 		const SKDIROpcode opcode = skd_ir_dense((SKDIROpcode)raw);
 		const SKDIROpcode uncompared = skd_ir_uncompared(opcode);
 		const SKDUint8 kinds = uncompared == opcode ? 1 : 2;
@@ -6337,9 +6332,9 @@ SKD_NOINLINE static const SKDType* bto_sema_cast(BTOSema* sema, BTOASTNode* node
 	{
 		const SKDBool integral = (skd_type_kinds(target) & SKD_KINDS_INT) != 0;
 		const BTOASTLiteral* const number = bto_ast_literal(literal);
-		const SKDBool truncates = (number->parsed & BTO_LITERAL_TRUNCATED) != 0
+		const SKDBool truncates = number->fits
 		                       && (literal == operand || number->truncated <= 1ull << 63);
-		if (!real && (number->parsed & BTO_LITERAL_INTEGER) == 0) {
+		if (!real && !number->fits) {
 			return bto_sema_error(sema, literal, "{} does not fit in 'u64'", number->text);
 		} else if (real && integral && !truncates) {
 			return bto_sema_error(sema, operand, "this float is out of range for an integer");
@@ -6824,9 +6819,7 @@ static const SKDType* bto_sema_fold_kind(BTOSema* sema, BTOASTNode* node) {
 		const SKDIROpcode opcode = bto_sema_folding_opcode(node);
 		if (node->constant) {
 			return sema->types[BTO_SEMA_TYPE_VOID];
-		} else if (!intrinsic && fn && fn->kind == BTO_AST_FN
-		        && bto_ast_attr(fn, BTO_ATTR_CONST))
-		{
+		} else if (!intrinsic && fn && fn->kind == BTO_AST_FN && bto_ast_attr(fn, BTO_ATTR_CONST)) {
 			return bto_sema_evaluate(sema, node, (BTOASTNode*)fn);
 		} else if (!intrinsic && bto_sema_is_const_fn(callee->resolved)) {
 			const SKDString name = bto_ast_ref(callee)->name;

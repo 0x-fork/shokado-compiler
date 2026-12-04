@@ -86,12 +86,7 @@ struct BTOASTLiteral {
 	SKDUint64  truncated; // magnitude of a float literal truncated toward zero
 	SKDUint32  single;    // f32 bits of a number literal
 	SKDUint32  half;      // f32 bits of a number literal rounded to f16
-	SKDUint8   parsed;    // BTOLiteralForm bits of the forms that fit 64 bits
-};
-
-enum BTOLiteralForm {
-	BTO_LITERAL_INTEGER   = 1,
-	BTO_LITERAL_TRUNCATED = 2
+	SKDBool    fits;      // the value or the magnitude fits 64 bits
 };
 
 struct BTOASTStmt {
@@ -444,8 +439,7 @@ SKD_API SKDBool bto_ast_endless(const BTOASTNode* loop);
 SKD_API SKDBool bto_ast_declared(const BTOASTNode* node, SKDSpace space);
 
 SKD_INLINE SKDBool bto_ast_primitive(const BTOASTNode* fn) {
-	return bto_ast_attr(fn, BTO_ATTR_OPCODE)
-	    || bto_ast_attr(fn, BTO_ATTR_INTRINSIC);
+	return bto_ast_attr(fn, BTO_ATTR_OPCODE) || bto_ast_attr(fn, BTO_ATTR_INTRINSIC);
 }
 
 SKD_INLINE SKDUint32 bto_ast_opcode(const BTOASTNode* fn) {
