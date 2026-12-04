@@ -121,7 +121,7 @@ struct BTOASTDecl {
 	SKDUint8    stage;      // SKDIRStage of an entry point, SKD_IR_STAGE_COUNT for a bad stage
 	SKDUint8    bind;       // SKDIRBind of a field's first binding attribute
 	SKDUint8    binding;    // BTOAttr of a field's first binding attribute
-	SKDUint8    bindings;   // binding attributes of a field, saturated
+	SKDUint32   second;     // position of a field's second binding attribute plus 1, or 0
 };
 
 struct BTOASTPart {
@@ -311,6 +311,23 @@ SKD_INLINE SKDBool bto_ast_fixed_index(const BTOASTNode* index) {
 		return true;
 	}
 	return target && target->kind == BTO_AST_CONST && !bto_ast_per_instance(target);
+}
+
+// A texel is an index of an image without layers. A sample is an index of a texel of a multisampled
+// image. Sema and build both read this rule.
+SKD_INLINE SKDBool bto_ast_is_texel(const BTOASTNode* node) {
+	const SKDType* const image = node->kind == BTO_AST_INDEX
+		? skd_type_nonref(bto_ast_child(node, 0)->resolved)
+		: SKD_NULLPTR;
+	return image && image->kind == SKD_TYPE_KIND_IMAGE && !image->as.image.layered;
+}
+
+SKD_INLINE SKDBool bto_ast_is_sample(const BTOASTNode* node) {
+	const BTOASTNode* const texel = node->kind == BTO_AST_INDEX
+		? bto_ast_child(node, 0)
+		: SKD_NULLPTR;
+	return texel && bto_ast_is_texel(texel)
+	    && skd_type_nonref(bto_ast_child(texel, 0)->resolved)->as.image.multisampled;
 }
 
 SKD_INLINE SKDBool bto_ast_is_placeholder(const BTOASTNode* binding) {

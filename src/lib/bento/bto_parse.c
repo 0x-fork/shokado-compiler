@@ -39,17 +39,15 @@ static const SKDString BTO_AST_ATTR_NAMES[] = {
 
 SKD_STATIC_ASSERT(BTO_ATTR_BUILTINS + SKD_IR_BUILTIN_COUNT <= BTO_ATTR_UNKNOWN, BTOAttr);
 
-static BTOAttr bto_ast_attr_id(SKDString name) {
-	SKDIRBind kind = SKD_IR_BIND_NONE;
+static BTOAttr bto_ast_attr_id(SKDString name, SKDIRBind* kind) {
 	SKDIRBuiltin builtin = SKD_IR_BUILTIN_POSITION;
+	const SKDBool bound = skd_ir_bind_find(name, kind, &builtin);
 	for (SKDLength i = 0; i < BTO_ATTR_BUILTINS; i++) {
 		if (skd_string_equal(BTO_AST_ATTR_NAMES[i], name)) {
 			return (BTOAttr)i;
 		}
 	}
-	return skd_ir_bind_find(name, &kind, &builtin)
-		? (BTOAttr)(BTO_ATTR_BUILTINS + builtin)
-		: BTO_ATTR_UNKNOWN;
+	return bound ? (BTOAttr)(BTO_ATTR_BUILTINS + builtin) : BTO_ATTR_UNKNOWN;
 }
 
 static SKDUint8 bto_ast_stage_of(const BTOASTNode* fn) {
@@ -83,23 +81,25 @@ SKDUint64 bto_ast_literal_value(const BTOASTNode* node, const SKDType* type, SKD
 
 void bto_ast_mark_attrs(BTOASTNode* node) {
 	const SKDBool decl = BTO_AST_KINDS[node->kind].cls == BTO_AST_CLASS_DECL;
+	const BTOASTNodes attrs = bto_ast_attrs(node);
 	SKDUint64 attributes = 0;
-	for skd_slice_each(BTOASTNode* const, elem, bto_ast_attrs(node)) {
+	for skd_slice_enumerate(i, attrs) {
+		BTOASTNode* const elem = skd_slice_load(attrs, i);
 		SKDIRBind kind = SKD_IR_BIND_NONE;
-		SKDIRBuiltin builtin = SKD_IR_BUILTIN_POSITION;
-		if ((*elem)->kind != BTO_AST_ATTR) {
+		if (elem->kind != BTO_AST_ATTR) {
 			continue;
 		}
-		const BTOAttr id = bto_ast_attr_id(bto_ast_text(*elem));
-		bto_ast_ref(*elem)->index = id;
+		const BTOAttr id = bto_ast_attr_id(bto_ast_text(elem), &kind);
+		bto_ast_ref(elem)->index = id;
 		attributes |= (SKDUint64)1 << id;
-		if (!decl || !skd_ir_bind_find(bto_ast_text(*elem), &kind, &builtin)) {
+		if (!decl || kind == SKD_IR_BIND_NONE) {
 			continue;
-		} else if (bto_ast_decl(node)->bindings == 0) {
+		} else if (bto_ast_decl(node)->bind == SKD_IR_BIND_NONE) {
 			bto_ast_decl(node)->bind = (SKDUint8)kind;
 			bto_ast_decl(node)->binding = (SKDUint8)id;
+		} else if (bto_ast_decl(node)->second == 0) {
+			bto_ast_decl(node)->second = (SKDUint32)i + 1;
 		}
-		bto_ast_decl(node)->bindings += bto_ast_decl(node)->bindings != 0xff;
 	}
 	if (decl) {
 		bto_ast_decl(node)->attributes = attributes;

@@ -512,25 +512,9 @@ static SKDIROperand bto_build_coordinate(BTOBuild* build, BTOASTNode* node) {
 	return coordinate;
 }
 
-static SKDBool bto_build_is_texel(const BTOASTNode* node) {
-	if (node->kind != BTO_AST_INDEX) {
-		return false;
-	}
-	const SKDType* const base = skd_type_nonref(bto_ast_child(node, 0)->resolved);
-	return base->kind == SKD_TYPE_KIND_IMAGE && !base->as.image.layered;
-}
-
-static SKDBool bto_build_is_sample(const BTOASTNode* node) {
-	const BTOASTNode* const texel = node->kind == BTO_AST_INDEX
-		? bto_ast_child(node, 0)
-		: SKD_NULLPTR;
-	return texel && bto_build_is_texel(texel)
-	    && skd_type_nonref(bto_ast_child(texel, 0)->resolved)->as.image.multisampled;
-}
-
 static SKDIROperand bto_build_texel(BTOBuild* build, BTOASTNode* node, SKDIROperand texel) {
 	SKDIRBuilder* const builder = &build->builder;
-	const SKDBool sampled = bto_build_is_sample(node);
+	const SKDBool sampled = bto_ast_is_sample(node);
 	BTOASTNode* const at = sampled ? bto_ast_child(node, 0) : node;
 	SKDArray(SKDIROperand, 4) operands;
 	skd_array_init(operands);
@@ -663,7 +647,7 @@ static SKDBool bto_build_addressed(BTOBuild* build, const BTOASTNode* target) {
 	{
 		const SKDType* const base = bto_ast_child(target, 0)->resolved;
 		const SKDBool image = skd_type_nonref(base)->kind == SKD_TYPE_KIND_IMAGE;
-		if ((target->kind == BTO_AST_INDEX && image) || bto_build_is_sample(target)) {
+		if ((target->kind == BTO_AST_INDEX && image) || bto_ast_is_sample(target)) {
 			return false;
 		}
 		// Swizzles of two or more lanes are stored by rebuilding the vector and storing it whole.
@@ -875,11 +859,6 @@ static SKDIROperand bto_build_operand(BTOBuild* build, const BTOASTNode* call,
 	return skd_ir_build_folded(&build->builder, type, bto_ast_part_values(&arg) + offset, &at);
 }
 
-static SKDUint32 bto_build_results(const BTOASTNode* call) {
-	const SKDType* const result = skd_type_result(bto_ast_child(call, 0)->resolved);
-	return result->kind == SKD_TYPE_KIND_TUPLE ? (SKDUint32)skd_slice_length(result->parts) : 1;
-}
-
 static const SKDType* bto_build_bind_functions(BTOBuild* build, const SKDType* generic,
                                                const SKDType* callee,
                                                const SKDType* const* functions)
@@ -985,10 +964,9 @@ static SKDIROperand bto_build_call(BTOBuild* build, BTOASTNode* call, SKDLength 
 	const SKDType* const type = callee->resolved;
 	bto_build_contexts(build, call, type);
 	const SKDType* const result = skd_type_result(type);
-	const SKDType* const* const types = result->kind == SKD_TYPE_KIND_TUPLE
-		? skd_slice_data(result->parts)
-		: &result;
-	const SKDUint32 results = bto_build_results(call);
+	const SKDTypes returned = skd_type_results(type);
+	const SKDType* const* const types = skd_slice_data(returned);
+	const SKDUint32 results = (SKDUint32)skd_slice_length(returned);
 	const SKDLength count = skd_vec_length(build->values) - start;
 	const BTOASTNode* const target = bto_ast_expr(call)->target;
 	SKDIROperand operands[SKD_IR_LIMIT];
@@ -1047,8 +1025,8 @@ static void bto_build_arguments(BTOBuild* build, BTOASTNode* call, SKDLength at,
 		return;
 	}
 	const SKDIROperand first = bto_build_call(build, call, start);
-	for (SKDUint32 n = bto_build_results(call), i = 0; i < n; i++) {
-		bto_build_store(build, slots[i], skd_ir_value(first.word + i));
+	for skd_slice_enumerate(i, skd_type_results(bto_ast_child(call, 0)->resolved)) {
+		bto_build_store(build, slots[i], skd_ir_value(first.word + (SKDUint32)i));
 	}
 }
 
@@ -1099,8 +1077,7 @@ static SKDBool bto_build_has_choice_arg(const BTOASTNode* call) {
 
 static SKDIROperand bto_build_call_expr(BTOBuild* build, BTOASTNode* call) {
 	BTOASTNode* const callee = bto_ast_child(call, 0);
-	const SKDType* const result = skd_type_result(callee->resolved);
-	const SKDUint32 results = bto_build_results(call);
+	const SKDTypes results = skd_type_results(callee->resolved);
 	const SKDLength start = skd_vec_length(build->values);
 	SKDIROperand slots[SKD_IR_LIMIT];
 	SKDIROperand value = SKD_IR_NONE;
@@ -1125,14 +1102,11 @@ static SKDIROperand bto_build_call_expr(BTOBuild* build, BTOASTNode* call) {
 		skd_vec_resize(build->ctx, build->values, start);
 		return value;
 	}
-	for (SKDUint32 i = 0; i < results; i++) {
-		const SKDType* const type = result->kind == SKD_TYPE_KIND_TUPLE
-			? skd_type_member(result, i)
-			: result;
-		slots[i] = bto_build_alloca(build, type);
+	for skd_slice_enumerate(i, results) {
+		slots[i] = bto_build_alloca(build, skd_slice_load(results, i));
 	}
 	bto_build_arguments(build, call, 1, start, slots);
-	for (SKDUint32 i = 0; i < results; i++) {
+	for skd_slice_enumerate(i, results) {
 		const SKDIROperand loaded = bto_build_load(build, slots[i]);
 		if (i == 0) {
 			value = loaded;
@@ -1463,7 +1437,7 @@ static SKDIROperand bto_build_expression(BTOBuild* build, BTOASTNode* node) {
 	case BTO_AST_LITERAL:
 		return bto_build_literal(build, node, false);
 	default:
-		if (bto_build_is_texel(node) || bto_build_is_sample(node)) {
+		if (bto_ast_is_texel(node) || bto_ast_is_sample(node)) {
 			return bto_build_texel(build, node, SKD_IR_NONE);
 		} else if (bto_build_addressed(build, node)) {
 			return bto_build_load(build, bto_build_place(build, node));
@@ -1492,7 +1466,7 @@ static SKDIROperand bto_build_swizzle_store(BTOBuild* build, const BTOASTNode* n
 }
 
 static void bto_build_store_place(BTOBuild* build, BTOASTNode* target, SKDIROperand value) {
-	if (bto_build_is_texel(target) || bto_build_is_sample(target)) {
+	if (bto_ast_is_texel(target) || bto_ast_is_sample(target)) {
 		bto_build_texel(build, target, value);
 	} else if (bto_build_addressed(build, target) || target->kind == BTO_AST_IDENT) {
 		bto_build_store(build, bto_build_place(build, target), value);
@@ -2029,7 +2003,7 @@ static SKDIRBinding bto_build_binding(const BTOASTNode* node) {
 	const BTOASTDecl* const decl = bto_ast_decl(node);
 	SKDIRBinding binding;
 	skd_memory_fill(&binding, 0, sizeof binding);
-	if (decl->bindings != 0) {
+	if (decl->bind != SKD_IR_BIND_NONE) {
 		const BTOASTNode* const attr = bto_ast_attr(node, (BTOAttr)decl->binding);
 		binding.kind = decl->bind;
 		binding.number = decl->bind == SKD_IR_BIND_BUILTIN
@@ -2053,8 +2027,7 @@ static SKDIRBinding bto_build_binding(const BTOASTNode* node) {
 	return binding;
 }
 
-static BTOASTNodes bto_build_fields(const BTOASTNode* type) {
-	const BTOASTNode* const structure = bto_ast_struct_of(type);
+static BTOASTNodes bto_build_fields(const BTOASTNode* structure) {
 	return structure ? bto_ast_fields(structure) : skd_agg(BTOASTNodes){ SKD_NULLPTR, 0 };
 }
 
@@ -2118,8 +2091,8 @@ static const SKDType* bto_build_signature(BTOBuild* build, const BTOASTNode* fn,
 	const BTOASTNode* const written = bto_ast_param_count(fn) != 0
 		? bto_ast_expr(bto_ast_child(fn, 0))->type
 		: SKD_NULLPTR;
-	const BTOASTNode* const structure = written ? bto_ast_struct_of(written) : SKD_NULLPTR;
-	const BTOASTNodes fields = bto_build_fields(written);
+	const BTOASTNode* const structure = bto_ast_struct_of(written);
+	const BTOASTNodes fields = bto_build_fields(structure);
 	const BTOBuildInterface layout = bto_build_interface(build, structure);
 	const SKDLength arity = layout.arity;
 	SKDArena* const scratch = skd_acquire_scratch(ctx);
@@ -2185,7 +2158,7 @@ static void bto_build_function(BTOBuild* build, const BTOASTNode* fn) {
 		}
 		result->workgroup_limit = limit ? bto_build_attribute_number(limit, 0) : 0;
 		result->inputs = inputs;
-		const BTOASTNodes outputs = bto_build_fields(bto_ast_expr(fn)->type);
+		const BTOASTNodes outputs = bto_build_fields(bto_ast_struct_of(bto_ast_expr(fn)->type));
 		const SKDLength count = skd_slice_length(outputs);
 		skd_slice_new(build->ctx, &result->outputs, builder->allocator, SKD_NULLPTR, count);
 		for (SKDLength i = 0; i < count; i++) {
