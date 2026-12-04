@@ -618,6 +618,22 @@ static SKDBool skd_ir_verify_is_compile_time(const SKDIRVerifier* verifier, cons
 	return !skd_type_is_generic(type) && skd_ir_verify_is_constant(verifier, inst, 0, count);
 }
 
+// A CONSTRUCT of literals and of such CONSTRUCTs is marked as it is defined, from the marks of its
+// operands.
+static void skd_ir_verify_construct(SKDIRVerifier* verifier, const SKDIRInst* inst) {
+	if (skd_ir_opcode(inst) != SKD_IR_CONSTRUCT) {
+		return;
+	}
+	for skd_slice_enumerate(i, skd_ir_operands(inst)) {
+		if (!skd_ir_is_literal_at(inst, i)
+		 && !skd_bitset_test(&verifier->constructs, skd_ir_index(inst, i)))
+		{
+			return;
+		}
+	}
+	skd_bitset_mark(&verifier->constructs, skd_ir_result(inst));
+}
+
 static void skd_ir_verify_constant(SKDIRVerifier* verifier, const SKDIRInst* inst) {
 	const SKDIRValue result = skd_ir_result(inst);
 	if (!verifier->generic && !verifier->has_const_ops) {
@@ -664,8 +680,8 @@ static SKDBool skd_ir_verify_offsets(const SKDIRVerifier* verifier, const SKDIRI
 	for (SKDLength i = 0; i < SKD_IR_IMAGE_OPERAND_COUNT; i++) {
 		const SKDIRImageOperandRow* const row = &SKD_IR_IMAGE_OPERANDS[i];
 		const SKDLength operand = skd_ir_image_operand(inst, (SKDIRImageOperand)row->bit);
-		if (row->constant && operand != count
-		 && !skd_ir_is_constant_operand(verifier->function, inst, operand))
+		if (row->constant && operand != count && !skd_ir_is_literal_at(inst, operand)
+		 && !skd_bitset_test(&verifier->constructs, skd_ir_index(inst, operand)))
 		{
 			return false;
 		}
@@ -762,6 +778,7 @@ static void skd_ir_verify_insts(SKDIRVerifier* verifier, const SKDIRBlock* block
 		skd_ir_verify_nested(verifier, inst, owners, after);
 		skd_ir_verify_defines(verifier, inst);
 		skd_ir_verify_constant(verifier, inst);
+		skd_ir_verify_construct(verifier, inst);
 		prev = inst;
 	}
 }
@@ -1553,6 +1570,7 @@ static void skd_ir_verify_body(SKDIRVerifier* verifier, const SKDIRFunction* fn)
 	skd_bitset_init(ctx, &verifier->owned, verifier->allocator, blocks);
 	skd_bitset_init(ctx, &verifier->reached, verifier->allocator, blocks);
 	skd_bitset_init(ctx, &verifier->constant, verifier->allocator, count);
+	skd_bitset_init(ctx, &verifier->constructs, verifier->allocator, count);
 	skd_ir_verify_encodings(verifier);
 	skd_ir_verify_args(verifier);
 	skd_ir_verify_block(verifier, skd_ir_body(fn), owners);

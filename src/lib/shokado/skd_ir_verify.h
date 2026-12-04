@@ -21,6 +21,7 @@ struct SKDIRVerifier {
 	SKDBitset                       owned;        // blocks some if or loop names, backed by the same arena as defined
 	SKDBitset                       reached;      // blocks walked, backed by the same arena as defined
 	SKDBitset                       constant;
+	SKDBitset                       constructs;   // CONSTRUCTs of literals and of such CONSTRUCTs
 	SKDVec(SKDIRValue)              scope;        // backed by a scratch arena of the context
 	SKDVec(SKDUint32)               calls;
 	SKDVec(SKDLength)               starts;

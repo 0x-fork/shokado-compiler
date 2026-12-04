@@ -15,29 +15,27 @@ void skd_ir_pass_fini(SKDIRPass* pass) {
 	skd_ir_editor_fini(&pass->editor);
 }
 
-static void skd_ir_pass_rewrite_block(const SKDIRPass* pass, SKDIRBlock* block, SKDLength* folded) {
+// The values read are marked in 'read', when it is given, as each instruction is rewritten. The
+// last round folds nothing. Its marks are those of the function as it is left.
+static void skd_ir_pass_rewrite_block(const SKDIRPass* pass, SKDIRBlock* block, SKDLength* folded,
+                                      SKDBitset* read)
+{
 	for (; block; block = skd_ir_next(pass->function, block)) {
 		for skd_slice_each(SKDIRSlot, elem, block->insts) {
 			const SKDIRInst* const inst = elem->inst;
 			const SKDBool live = skd_ir_opcode(inst) != SKD_IR_NOP;
 			skd_ir_pass_rewrite(pass, elem);
 			*folded += live && skd_ir_opcode(elem->inst) == SKD_IR_NOP;
+			for skd_slice_enumerate(i, skd_ir_operands(elem->inst)) {
+				if (read && !skd_ir_is_literal_at(elem->inst, i)) {
+					skd_bitset_mark(read, skd_ir_index(elem->inst, i));
+				}
+			}
 			for (SKDUint32 m = skd_ir_opcode_blocks(skd_ir_opcode(inst)), j = 0; j < m; j++) {
-				skd_ir_pass_rewrite_block(pass, skd_ir_block(pass->function, inst, j), folded);
+				skd_ir_pass_rewrite_block(pass, skd_ir_block(pass->function, inst, j), folded, read);
 			}
 		}
 	}
-}
-
-static SKDBool skd_ir_pass_mark_reads(void* udata, SKDIRInst* inst) {
-	SKDBitset* const read = (SKDBitset*)udata;
-	const SKDIRValues operands = skd_ir_operands(inst);
-	for skd_slice_enumerate(i, operands) {
-		if (!skd_ir_is_literal_at(inst, i)) {
-			skd_bitset_mark(read, skd_slice_load(operands, i));
-		}
-	}
-	return true;
 }
 
 // Nops are dropped, and so are undefs nothing reads when read is given.
@@ -88,13 +86,15 @@ void skd_ir_pass_run_function(SKDIRPass* pass, SKDIRFunction* function, SKDIRPas
 	skd_ir_edited(pass->module, function);
 	pass->values = skd_slice_length(function->values);
 	skd_vec_resize(ctx, pass->replace, pass->values);
-	while (folded != 0) {
-		folded = 0;
-		skd_ir_pass_rewrite_block(pass, body, &folded);
-	}
 	if (pass->drop_undefs) {
 		skd_bitset_init(ctx, &read, &pass->scratch->allocator, pass->values);
-		skd_ir_visit(function, body, skd_ir_pass_mark_reads, &read);
+	}
+	while (folded != 0) {
+		folded = 0;
+		if (pass->drop_undefs) {
+			skd_bitset_clear_range(&read, 0, read.size);
+		}
+		skd_ir_pass_rewrite_block(pass, body, &folded, pass->drop_undefs ? &read : SKD_NULLPTR);
 	}
 	skd_ir_pass_tidy(pass, pass->drop_undefs ? &read : SKD_NULLPTR, body);
 	skd_ir_compact(ctx, function, &pass->scratch->allocator);

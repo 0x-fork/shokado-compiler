@@ -166,7 +166,6 @@ struct SKDIROpcodeRow {
 	SKDBool     commutes;
 	SKDUint8    effect;
 	SKDOperator op;
-	SKDUint8    pick;
 	SKDUint8    results;
 	SKDUint8    least;
 	SKDUint8    most;
@@ -538,7 +537,7 @@ enum SKDIRSummaryFlag {
 };
 typedef enum SKDIRSummaryFlag SKDIRSummaryFlag;
 
-// Results of a function's body, computed in one walk and kept until the function is edited or the
+// Results of a function's body, computed in one walk and stored until the function is edited or the
 // ids of the module are renumbered, with a bit per opcode in the body.
 struct SKDIRSummary {
 	SKDUint64  opcodes[SKD_IR_OPCODE_WORDS];
@@ -903,8 +902,6 @@ SKD_API SKDBool skd_ir_is_constant(const SKDIRFunction* function, const SKDIRIns
                                    SKDLength index);
 SKD_API const SKDIRInst* skd_ir_operand_def(const SKDIRFunction* function, const SKDIRInst* inst,
                                             SKDLength index);
-SKD_API SKDBool skd_ir_is_constant_operand(const SKDIRFunction* function, const SKDIRInst* inst,
-                                           SKDLength index);
 SKD_API SKDUint32 skd_ir_result_count(const SKDIRModule* module, const SKDIRFunction* function,
                                       const SKDIRInst* inst);
 SKD_API SKDString skd_ir_stage_name(SKDIRStage stage);
@@ -926,8 +923,8 @@ SKD_API SKDLength skd_ir_merge_immediates(SKDContext* ctx, void* items, SKDLengt
 SKD_API SKDBool skd_ir_immediates(const SKDIRModule* module, SKDContext* ctx,
                                   SKDVec(SKDIRImmediate)* members);
 SKD_API SKDLength skd_ir_immediate_member(const SKDVec(SKDIRImmediate) members, SKDUint64 offset);
-SKD_API void skd_ir_reach(const SKDIRModule* module, const SKDIRFunction* fn, SKDUint8* marks,
-                          SKDUint32* stack);
+SKD_API SKDStatus skd_ir_reach(SKDIRModule* module, const SKDIRFunction* fn, SKDUint8* marks,
+                               SKDUint32* stack, SKDContext* ctx);
 SKD_API void skd_ir_handles(const SKDIRModule* module, const SKDIRFunction* fn, SKDUint8* kinds,
                             SKDContext* ctx);
 SKD_API SKDIRValue skd_ir_trace(const SKDIRFunction* function, SKDIRValue value,

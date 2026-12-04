@@ -297,15 +297,15 @@ static void main_mark_samples(const SKDIRModule* module, const SKDUint8* reached
 	}
 }
 
-static const SKDUint8* main_reach(Suite* suite, const SKDIRModule* module, const SKDIRFunction* fn)
-{
+static const SKDUint8* main_reach(Suite* suite, SKDIRModule* module, const SKDIRFunction* fn) {
 	const SKDLength count = skd_slice_length(module->functions) + skd_slice_length(module->globals);
 	SKDUint8* const marks =
 		(SKDUint8*)skd_alloc(SKD_NULLPTR, &suite->arena.allocator, count + 1, 1, true);
 	const SKDLength size = sizeof(SKDUint32) * (skd_slice_length(module->functions) + 1);
 	SKDUint32* const stack = (SKDUint32*)skd_arena_alloc(&suite->arena, size, SKD_ALIGNOF(SKDUint32));
-	if (marks && stack) {
-		skd_ir_reach(module, fn, marks, stack);
+	SKDContext* const ctx = &suite->host.context;
+	if (!marks || !stack || skd_ir_reach(module, fn, marks, stack, ctx) != SKD_STATUS_OK) {
+		return SKD_NULLPTR;
 	}
 	return marks;
 }
@@ -313,7 +313,7 @@ static const SKDUint8* main_reach(Suite* suite, const SKDIRModule* module, const
 static SKDBool main_reflect(Suite* suite, MainShaders* shaders, const SKDIRFunction* fn,
                             enum MainUse use)
 {
-	const SKDIRModule* const module = shaders->module;
+	SKDIRModule* const module = shaders->module;
 	const SKDIRBindCounts counts = skd_ir_bind_counts(module);
 	const SKDUint8* const marks = main_reach(suite, module, fn);
 	const SKDUint8* const reached = marks ? marks + skd_slice_length(module->functions) : marks;
@@ -966,7 +966,7 @@ static void main_graphics(Suite* suite, const MainOptions* options, SKDString pa
 	SKDBool ok = suite_load(suite, &modules, path) == SKD_STATUS_OK
 	          && main_shaders(suite, &modules.linked, MAIN_RASTER, &raster);
 	raster.first = options->first;
-	const SKDIRModule* const module = &modules.linked;
+	SKDIRModule* const module = &modules.linked;
 	const SKDIRFunction* const entry = ok ? main_entry(module, RHI_STAGE_COMPUTE) : SKD_NULLPTR;
 	const SKDUint8* const marks = entry ? main_reach(suite, module, entry) : SKD_NULLPTR;
 	const SKDUint8* const reached = marks ? marks + skd_slice_length(module->functions) : marks;

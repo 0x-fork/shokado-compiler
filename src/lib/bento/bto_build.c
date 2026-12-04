@@ -62,7 +62,6 @@ struct BTOBuildFill {
 };
 
 typedef SKDSet(const BTOASTNode*) BTOBuildNodes;
-typedef SKDMap(const SKDType*, const BTOASTNode*) BTOBuildScope;
 typedef SKDIROperand (*BTOBuildRule)(BTOBuild* build, BTOASTNode* node);
 
 struct BTOBuild {
@@ -83,7 +82,8 @@ struct BTOBuild {
 	SKDVec(SKDIROperand)                         inputs;          // of the fields of every interface, backed by a scratch arena of the context
 	SKDVec(SKDLength)                            params;          // of every interface, backed by a scratch arena of the context
 	SKDLength                                    fields;          // where the operands of the entry point's fields start in 'inputs'
-	SKDVec(BTOBuildScope)                        scopes;          // contexts given in each open block, backed by a scratch arena of the context
+	SKDMap(const BTOASTNode*, SKDLength)         provided;        // first of the providers of each call in 'providers', backed by a scratch arena of the context
+	SKDVec(const BTOASTNode*)                    providers;       // backed by a scratch arena of the context
 	SKDVec(SKDIRArgOperand)                      call_operands;   // operands of the opcode being called, backed by a scratch arena of the context
 	SKDTable                                     globals_by_node; // backed by a scratch arena of the context
 	SKDTable                                     bound;           // bound globals by name, type, and binding, backed by a scratch arena of the context
@@ -938,43 +938,43 @@ const SKDType* bto_build_instance_of(BTOBuild* build, const BTOASTNode* call) {
 	return bto_build_instance(build, call, callee, SKD_NULLPTR, SKD_NULLPTR, &arity);
 }
 
-static void bto_build_enter(BTOBuild* build) {
-	BTOBuildScope scope;
-	skd_acquire_scratch_map(build->ctx, &scope, 4);
-	skd_vec_push(build->ctx, build->scopes, scope);
-}
-
-static void bto_build_leave(BTOBuild* build) {
-	BTOBuildScope scope = skd_vec_pop(build->scopes);
-	skd_release_scratch_map(build->ctx, &scope);
-}
-
-static void bto_build_with(BTOBuild* build, const BTOASTNode* node) {
-	BTOBuildScope* const scope = &skd_vec_last(build->scopes);
+void bto_build_provide(BTOBuild* build, const BTOASTNode* call, const BTOASTNode* const* providers,
+                       SKDLength count)
+{
+	const SKDLength first = skd_vec_length(build->providers);
 	SKDUint32 found = 0;
-	if (skd_map_find(skd_pointer, scope, node->resolved, &found)) {
-		scope->values[found] = node;
+	for (SKDLength i = 0; i < count; i++) {
+		skd_vec_push(build->ctx, build->providers, providers[i]);
+	}
+	if (skd_map_find(skd_pointer, &build->provided, call, &found)) {
+		build->provided.values[found] = first;
 	} else {
-		skd_map_insert(build->ctx, skd_pointer, scope, node->resolved, node);
+		skd_map_insert(build->ctx, skd_pointer, &build->provided, call, first);
 	}
 }
 
-static SKDIROperand bto_build_find_context(BTOBuild* build, const SKDType* context) {
-	SKDUint32 found = 0;
-	for (SKDLength i = skd_vec_length(build->scopes); i-- > 0;) {
-		if (skd_map_find(skd_pointer, &build->scopes[i], context, &found)) {
-			const BTOASTNode* const node = build->scopes[i].values[found];
-			return bto_build_use(build, bto_build_find_variable(build, node));
-		}
+static SKDIROperand bto_build_find_context(BTOBuild* build, const BTOASTNode* provider,
+                                           const SKDType* context)
+{
+	if (provider) {
+		return bto_build_use(build, bto_build_find_variable(build, provider));
 	}
 	return bto_build_value(build, SKD_IR_UNDEF, context, SKD_NULLPTR, 0);
 }
 
-static void bto_build_contexts(BTOBuild* build, const SKDType* callee) {
+// The declaration giving each context of a call is found by sema.
+static void bto_build_contexts(BTOBuild* build, const BTOASTNode* call, const SKDType* callee) {
 	const SKDType* const signature = skd_type_signature(callee);
 	const SKDLength first = 1 + skd_type_contexts_first(signature);
+	SKDUint32 found = 0;
+	const BTOASTNode* const* const providers =
+		skd_map_find(skd_pointer, &build->provided, call, &found)
+		? build->providers + build->provided.values[found]
+		: SKD_NULLPTR;
 	for (SKDLength n = 1 + signature->as.signature.arity, i = first; i < n; i++) {
-		bto_build_push(build, bto_build_find_context(build, skd_slice_load(signature->parts, i)));
+		const SKDType* const context = skd_slice_load(signature->parts, i);
+		const BTOASTNode* const provider = providers ? providers[i - first] : SKD_NULLPTR;
+		bto_build_push(build, bto_build_find_context(build, provider, context));
 	}
 }
 
@@ -984,7 +984,7 @@ static SKDIROperand bto_build_call(BTOBuild* build, BTOASTNode* call, SKDLength 
 	SKDIRBuilder* const builder = &build->builder;
 	BTOASTNode* const callee = bto_ast_child(call, 0);
 	const SKDType* const type = callee->resolved;
-	bto_build_contexts(build, type);
+	bto_build_contexts(build, call, type);
 	const SKDType* const result = skd_type_result(type);
 	const SKDType* const* const types = result->kind == SKD_TYPE_KIND_TUPLE
 		? skd_slice_data(result->parts)
@@ -1603,20 +1603,15 @@ static void bto_build_let(BTOBuild* build, BTOASTNode* node) {
 	if (!bto_ast_is_placeholder(binding)) {
 		bto_build_destructure(build, binding, value);
 	}
-	if (node->op == BTO_TOKEN_WITH) {
-		bto_build_with(build, binding);
-	}
 }
 
 static void bto_build_statements(BTOBuild* build, BTOASTNodes stmts) {
-	bto_build_enter(build);
 	for (SKDLength n = skd_slice_length(stmts), i = 0; i < n; i++) {
 		if (build->unreachable) {
 			break;
 		}
 		bto_build_statement(build, skd_slice_load(stmts, i));
 	}
-	bto_build_leave(build);
 }
 
 static void bto_build_if(BTOBuild* build, BTOASTNode* node) {
@@ -2223,17 +2218,14 @@ static void bto_build_function(BTOBuild* build, const BTOASTNode* fn) {
 		}
 	}
 	const BTOASTNode* const with = bto_ast_with(fn);
-	bto_build_enter(build);
 	for (SKDLength n = with ? with->count : 0, i = 0; i < n; i++) {
 		const BTOASTNode* const param = bto_ast_child(with, i);
 		const SKDIROperand value = entry
 			? bto_build_value(build, SKD_IR_UNDEF, param->resolved, SKD_NULLPTR, 0)
 			: skd_ir_value(next++);
 		bto_build_bind(build, param, value);
-		bto_build_with(build, param);
 	}
 	bto_build_statements(build, bto_ast_children(body));
-	bto_build_leave(build);
 	bto_build_terminate(build, SKD_IR_RETURN);
 	skd_ir_function_end(builder);
 }
@@ -2320,7 +2312,7 @@ static void bto_build_files(BTOBuild* build) {
 	S(o, functions, 64) S(o, templates, 16) S(o, indexed, 16) M(o, keys, 16) H(o, globals_by_node) \
 	H(o, bound) M(o, variables, 64) V(o, loops, BTOBuildLoop, 16) V(o, branches, SKDBool, 16) \
 	V(o, values, SKDIROperand, 256) V(o, inputs, SKDIROperand, 16) V(o, params, SKDLength, 16) \
-	M(o, interfaces, 16) V(o, scopes, BTOBuildScope, 8) \
+	M(o, interfaces, 16) M(o, provided, 16) V(o, providers, const BTOASTNode*, 16) \
 	V(o, call_operands, SKDIRArgOperand, SKD_IR_LIMIT)
 
 BTOBuild* bto_build_new(BTOAST* ast, SKDIRModule* module, SKDContext* ctx) {
@@ -2336,9 +2328,6 @@ BTOBuild* bto_build_new(BTOAST* ast, SKDIRModule* module, SKDContext* ctx) {
 void bto_build_delete(BTOBuild* build) {
 	SKDContext* const ctx = build->ctx;
 	skd_ir_builder_fini(&build->builder);
-	while (skd_vec_length(build->scopes) != 0) {
-		bto_build_leave(build);
-	}
 	skd_release_scratch_members(BTO_BUILD_SCRATCH, build)
 }
 

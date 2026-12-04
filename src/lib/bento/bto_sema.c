@@ -4283,6 +4283,7 @@ static const SKDType* bto_sema_choose(BTOSema* sema, const BTOSemaCall* c, const
 	const BTOSemaSymbol* chosen = SKD_NULLPTR;
 	const BTOSemaSymbol* lone = SKD_NULLPTR;
 	const SKDType* fit = SKD_NULLPTR;
+	const SKDType* fitted = SKD_NULLPTR;
 	SKDLength best = SKD_LENGTH_MAX;
 	SKDLength matches = 0;
 	SKDBool poisoned = false;
@@ -4310,12 +4311,14 @@ static const SKDType* bto_sema_choose(BTOSema* sema, const BTOSemaCall* c, const
 		if (cost < best) {
 			matches = 1;
 			chosen = symbol;
+			fitted = fit;
 			best = cost;
 		} else if (cost == best) {
 			matches++;
 		}
 	}
 	*found = chosen;
+	*instance = fitted;
 	// Pointing at the wrong argument is only possible for a name with a single overload.
 	if (matches == 0 && !poisoned && count == 1 && complain) {
 		if (!bto_sema_receive(c, lone->type)) {
@@ -4361,17 +4364,25 @@ static SKDBool bto_sema_with_equal(const void* udata, SKDUint32 idx, const void*
 	return skd_string_length(symbol->name) == 0 && symbol->type == (const SKDType*)key;
 }
 
-static SKDBool bto_sema_find_with(const BTOSema* sema, const SKDType* context) {
+// The declaration giving a context, the last given in the innermost scope giving one.
+static const BTOASTNode* bto_sema_find_with(const BTOSema* sema, const SKDType* context) {
 	const SKDUint64 key = skd_hash_key(context);
 	for (SKDLength n = skd_vec_length(sema->scopes), i = n - 1; i > 0 && i < n; i--) {
 		const BTOSemaLookup lookup = { sema, SKD_STRING_INIT(""), i };
 		const SKDTable* const names = &sema->scopes[i].names;
+		SKDLength cursor = SKD_TABLE_START;
 		SKDUint32 found = 0;
-		if (skd_table_find(names, key, bto_sema_with_equal, &lookup, context, &found)) {
-			return true;
+		SKDUint32 last = 0;
+		SKDBool any = false;
+		while (skd_table_next(names, key, bto_sema_with_equal, &lookup, context, &cursor, &found)) {
+			last = any && last > found ? last : found;
+			any = true;
+		}
+		if (any) {
+			return sema->scopes[i].symbols[last].node;
 		}
 	}
-	return false;
+	return SKD_NULLPTR;
 }
 
 SKD_NOINLINE static const SKDType* bto_sema_check_contexts(BTOSema* sema, const BTOASTNode* call,
@@ -4382,9 +4393,12 @@ SKD_NOINLINE static const SKDType* bto_sema_check_contexts(BTOSema* sema, const 
 	const SKDIRStage stage = caller ? (SKDIRStage)bto_ast_stage(caller) : SKD_IR_STAGE_NONE;
 	const SKDBool entry = bto_sema_is_entry(stage);
 	const SKDLength first = 1 + skd_type_contexts_first(signature);
-	for (SKDLength n = caller ? 1 + signature->as.signature.arity : 0, i = first; i < n; i++) {
+	const SKDLength n = caller ? 1 + signature->as.signature.arity : 0;
+	const BTOASTNode* providers[SKD_IR_LIMIT];
+	for (SKDLength i = first; i < n; i++) {
 		const SKDType* const needed = skd_slice_load(signature->parts, i);
-		if (bto_sema_find_with(sema, needed)
+		providers[i - first] = bto_sema_find_with(sema, needed);
+		if (providers[i - first]
 		 || (entry && !skd_type_data(needed) && bto_sema_has_stage_inputs(stage, needed)))
 		{
 			continue;
@@ -4403,6 +4417,9 @@ SKD_NOINLINE static const SKDType* bto_sema_check_contexts(BTOSema* sema, const 
 			bto_sema_note(sema, call->location[0], "'.{}' entry points do not have it", shader);
 		}
 		return error;
+	}
+	if (n > first) {
+		bto_build_provide(sema->build, call, providers, n - first);
 	}
 	return sema->types[BTO_SEMA_TYPE_VOID];
 }
@@ -4481,14 +4498,18 @@ SKD_NOINLINE static const SKDType* bto_sema_check_const_call(BTOSema* sema, cons
 			"'{}' cannot be called in a 'const fn'", c->name);
 }
 
+// The count of arguments and the results of an overload chosen are matched when it is chosen, and
+// its untyped arguments are bound here.
 SKD_NOINLINE static const SKDType* bto_sema_check_call(BTOSema* sema, const BTOSemaCall* c,
                                                        const BTOASTNode* fn,
-                                                       const SKDType* instance)
+                                                       const SKDType* instance, SKDBool chosen)
 {
 	if (!bto_sema_nest(sema, c->node)) {
 		return c->node->resolved;
 	}
-	const SKDType* result = bto_sema_match_overload(sema, c, instance, true);
+	const SKDType* result = chosen
+		? bto_sema_match_args(sema, c, bto_sema_params(instance), true)
+		: bto_sema_match_overload(sema, c, instance, true);
 	result = bto_sema_then(result, bto_sema_check_contexts(sema, c->node, c->name, instance));
 	result = bto_sema_then(result, bto_sema_check_const_call(sema, c, fn, instance));
 	result = bto_sema_then(result, bto_sema_check_overlap(sema, c, instance));
@@ -4551,10 +4572,10 @@ static const SKDType* bto_sema_bind_failed_args(BTOSema* sema, const BTOSemaCall
 // type of 'fn' when 'const' parameters are specialized from the arguments and null otherwise.
 static const SKDType* bto_sema_apply(BTOSema* sema, const BTOSemaCall* c, BTOASTNode* fn,
                                      const SKDType* type, const SKDType* signature,
-                                     const SKDType* instance)
+                                     const SKDType* instance, SKDBool chosen)
 {
 	bto_ast_expr(c->node)->target = fn;
-	const SKDType* result = bto_sema_check_call(sema, c, fn, signature);
+	const SKDType* result = bto_sema_check_call(sema, c, fn, signature, chosen);
 	if (type) {
 		result = bto_sema_then(result, bto_sema_specialize_const_args(sema, c, fn, type, &instance));
 	}
@@ -4563,7 +4584,7 @@ static const SKDType* bto_sema_apply(BTOSema* sema, const BTOSemaCall* c, BTOAST
 	return bto_sema_record_call(sema, c, fn, instance);
 }
 
-// Choose the overload of 'refs' that fits the arguments of 'c' and apply it.
+// Choose the overload of 'refs' that fits the arguments of 'c' and apply its instance.
 SKD_NOINLINE static const SKDType* bto_sema_resolve_call(BTOSema* sema, const BTOSemaCall* c,
                                                          const BTOSemaRef* refs, SKDLength count)
 {
@@ -4577,10 +4598,7 @@ SKD_NOINLINE static const SKDType* bto_sema_resolve_call(BTOSema* sema, const BT
 		result = bto_sema_bind_failed_args(sema, c, result);
 	} else {
 		bto_ast_expr(bto_ast_child(c->node, 0))->target = chosen->node;
-		result = bto_sema_instantiate(sema, c, chosen->type, bto_ast_primitive(chosen->node), true,
-			&instance);
-		result = bto_sema_then(result,
-			bto_sema_apply(sema, c, chosen->node, chosen->type, instance, instance));
+		result = bto_sema_apply(sema, c, chosen->node, chosen->type, instance, instance, true);
 	}
 	sema->depth--;
 	return result;
@@ -4888,7 +4906,7 @@ SKD_NOINLINE static const SKDType* bto_sema_call(BTOSema* sema, BTOASTNode* call
 		BTOASTNode* const fn = reference ? bto_ast_expr(reference)->target : SKD_NULLPTR;
 		const SKDType* const specialized = designated ? fn->resolved : SKD_NULLPTR;
 		const SKDType* const known = reference ? bto_sema_instance_of(sema, reference) : signature;
-		result = bto_sema_apply(sema, &c, fn, specialized, signature, known);
+		result = bto_sema_apply(sema, &c, fn, specialized, signature, known, false);
 	} else if (bto_sema_ok(result)) {
 		result = bto_sema_resolve_call(sema, &c, refs, skd_vec_length(refs));
 	}

@@ -48,8 +48,8 @@ const SKDIROpcodeRow SKD_IR_OPCODES[] = {
 #define SKD(name, text, commutes, effect, results, least, most, typing, kinds, op, bools, sints, \
             uints, floats, spirv, std450, glsl, llvm, fixed, dxil, air, extension, phase, eval, \
             demand, dense, uncompared, scope, stages, image, decided) \
-	{ SKD_STRING_INIT(text), commutes, effect, SKD_OPERATOR_##op, \
-	  bools | sints << 1 | uints << 2 | floats << 3, results, least, most, SKD_IR_TYPING_##typing, \
+	{ SKD_STRING_INIT(text), commutes, effect, SKD_OPERATOR_##op, results, least, most, \
+	  SKD_IR_TYPING_##typing, \
 	  SKD_KINDS_##kinds, SKD_IR_FIXED_##fixed, SKD_IR_PHASE_##phase, SKD_IR_DEMAND_##demand, \
 	  SKD_IR_##dense, SKD_IR_##uncompared, SKD_IR_SCOPE_##scope, (stages) << 1, image, decided },
 #include "tab/ir_opcode.inl"
@@ -414,25 +414,6 @@ const SKDIRInst* skd_ir_operand_def(const SKDIRFunction* function, const SKDIRIn
 	return skd_ir_is_literal_at(inst, index)
 		? SKD_NULLPTR
 		: skd_slice_addr(function->values, value)->def;
-}
-
-static SKDBool skd_ir_is_constant_construct(const SKDIRFunction* function, const SKDIRInst* inst) {
-	if (skd_ir_opcode(inst) != SKD_IR_CONSTRUCT) {
-		return false;
-	}
-	for skd_slice_enumerate(i, skd_ir_operands(inst)) {
-		if (!skd_ir_is_constant_operand(function, inst, i)) {
-			return false;
-		}
-	}
-	return true;
-}
-
-SKDBool skd_ir_is_constant_operand(const SKDIRFunction* function, const SKDIRInst* inst,
-                                   SKDLength index)
-{
-	const SKDIRInst* const def = skd_ir_operand_def(function, inst, index);
-	return def ? skd_ir_is_constant_construct(function, def) : skd_ir_is_literal_at(inst, index);
 }
 
 static SKDLength skd_ir_encoded_size(SKDUint32 opcode, const SKDIROperand* operands,
@@ -3264,44 +3245,43 @@ SKDLength skd_ir_immediate_member(const SKDVec(SKDIRImmediate) members, SKDUint6
 typedef struct SKDIRReach SKDIRReach;
 
 struct SKDIRReach {
-	const SKDIRModule* module;
-	SKDUint8*          marks;
-	SKDUint32*         stack;
-	SKDLength          depth;
+	SKDIRModule*         module;
+	const SKDIRFunction* fn;
+	SKDUint8*            marks;
+	SKDUint32*           stack;
+	SKDContext*          ctx;
 };
 
-static SKDBool skd_ir_reach_inst(void* udata, SKDIRInst* inst) {
-	SKDIRReach* const reach = (SKDIRReach*)udata;
-	const SKDLength n_functions = skd_slice_length(reach->module->functions);
-	const SKDIROpcode opcode = skd_ir_opcode(inst);
-	if (opcode != SKD_IR_GLOBAL && !skd_ir_names_function(opcode)) {
-		return true;
+static void skd_ir_reach_execute(void* udata) {
+	const SKDIRReach* const reach = (const SKDIRReach*)udata;
+	SKDIRModule* const module = reach->module;
+	const SKDLength n_functions = skd_slice_length(module->functions);
+	SKDLength depth = 0;
+	for skd_slice_enumerate(i, module->functions) {
+		if (skd_slice_load(module->functions, i) == reach->fn) {
+			reach->marks[i] = 1;
+			reach->stack[depth++] = (SKDUint32)i;
+		}
 	}
-	const SKDUint32 id = skd_ir_index(inst, 0);
-	if (opcode == SKD_IR_GLOBAL) {
-		reach->marks[n_functions + id] = 1;
-	} else if (!reach->marks[id]) {
-		reach->marks[id] = 1;
-		reach->stack[reach->depth++] = id;
+	while (depth != 0) {
+		const SKDIRFunction* const next = skd_slice_load(module->functions, reach->stack[--depth]);
+		const SKDIRSummary* const summary = skd_ir_summary(module, next, reach->ctx);
+		for (SKDLength i = 0; i < summary->count; i++) {
+			const SKDUint32 id = summary->names[i];
+			const SKDLength mark = i < summary->calls ? id : n_functions + id;
+			if (i < summary->calls && !reach->marks[mark]) {
+				reach->stack[depth++] = id;
+			}
+			reach->marks[mark] = 1;
+		}
 	}
-	return true;
 }
 
-void skd_ir_reach(const SKDIRModule* module, const SKDIRFunction* fn, SKDUint8* marks,
-                  SKDUint32* stack)
+SKDStatus skd_ir_reach(SKDIRModule* module, const SKDIRFunction* fn, SKDUint8* marks,
+                       SKDUint32* stack, SKDContext* ctx)
 {
-	SKDIRReach reach = { module, marks, stack, 0 };
-	for skd_slice_enumerate(i, module->functions) {
-		if (skd_slice_load(module->functions, i) != fn) {
-			continue;
-		}
-		marks[i] = 1;
-		stack[reach.depth++] = (SKDUint32)i;
-	}
-	while (reach.depth != 0) {
-		const SKDIRFunction* const next = skd_slice_load(module->functions, stack[--reach.depth]);
-		skd_ir_visit(next, skd_ir_body(next), skd_ir_reach_inst, &reach);
-	}
+	SKDIRReach reach = { module, fn, marks, stack, ctx };
+	return skd_context_execute(ctx, skd_ir_reach_execute, &reach);
 }
 
 SKDBool skd_ir_bind_takes(SKDIRBind kind, const SKDType* type) {

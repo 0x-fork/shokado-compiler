@@ -184,6 +184,7 @@ struct SKDSPIRVIndex {
 	SKDUint32 literal; // set when value is the index itself
 	SKDUint32 value;
 	SKDUint32 type;    // type of the value ID
+	SKDUint32 parent;  // the index before it in its chain, plus 1, or 0 for the first
 };
 
 // The base of every pointer value is recorded.
@@ -191,7 +192,7 @@ struct SKDSPIRVValue {
 	SKDUint32 id;
 	SKDUint32 base;     // variable or parameter the pointer starts from
 	SKDUint32 sampler;
-	SKDUint32 first;    // into SKDSPIRV::indexes
+	SKDUint32 last;     // index of the chain in SKDSPIRV::indexes, linked back to the first
 	SKDUint32 count;
 	SKDUint8  space;    // storage class of the pointer
 	SKDUint8  layout;
@@ -1214,7 +1215,7 @@ static SKDSPIRVIndex skd_spirv_index_of(SKDSPIRV* spirv, const SKDIRInst* inst, 
 	const SKDIRValue value = skd_ir_index(inst, at);
 	if (!skd_ir_is_literal_at(inst, at)) {
 		const SKDUint32 type = skd_spirv_value_type(spirv, value);
-		return skd_agg(SKDSPIRVIndex){ 0, spirv->values[value].id, type };
+		return skd_agg(SKDSPIRVIndex){ 0, spirv->values[value].id, type, 0 };
 	}
 	const SKDType* const type = skd_type_nonref(skd_spirv_operand_type(spirv, inst, 0));
 	const SKDUint64 length = skd_type_unsized(type) ? 0x100000000u : skd_type_length(type);
@@ -1223,10 +1224,10 @@ static SKDSPIRVIndex skd_spirv_index_of(SKDSPIRV* spirv, const SKDIRInst* inst, 
 	SKDScalarType scalar = skd_type_underlying(literal.type)->as.scalar;
 	scalar.kind = SKD_SCALAR_KIND_UINT;
 	if (literal.imm < length) {
-		return skd_agg(SKDSPIRVIndex){ 1, (SKDUint32)literal.imm, 0 };
+		return skd_agg(SKDSPIRVIndex){ 1, (SKDUint32)literal.imm, 0, 0 };
 	}
 	const SKDUint32 id = skd_spirv_imm(spirv, scalar, literal.imm);
-	return skd_agg(SKDSPIRVIndex){ 0, id, skd_spirv_scalar(spirv, scalar, SKD_SPV_NO_LAYOUT) };
+	return skd_agg(SKDSPIRVIndex){ 0, id, skd_spirv_scalar(spirv, scalar, SKD_SPV_NO_LAYOUT), 0 };
 }
 
 static void skd_spirv_block(SKDSPIRV* spirv, const SKDIRBlock* block, SKDLength from);
@@ -1491,7 +1492,8 @@ static SKDUint32 skd_spirv_global(SKDSPIRV* spirv, SKDUint32 index, SKDUint32* s
 }
 
 // Write the access chain of a pointer. Its indexes can be written as they are made since constants
-// go to a section of their own.
+// go to a section of their own. The chain is followed from the last index back to the first, and
+// the IDs are made from the first on.
 static void skd_spirv_chain(SKDSPIRV* spirv, SKDIRValue value) {
 	SKDSPIRVValue* const record = &spirv->values[value];
 	const SKDType* const type = skd_type_nonref(skd_spirv_type_of(spirv, value));
@@ -1500,12 +1502,19 @@ static void skd_spirv_chain(SKDSPIRV* spirv, SKDIRValue value) {
 	const SKDUint32 chain = skd_spirv_id(spirv);
 	const SKDUint32 head[3] = { pointer, chain, record->base };
 	const SKDUint32 opcode = (record->count + 4) << 16 | SKD_SPV_OP_ACCESS_CHAIN;
+	SKDUint32 at = record->last;
 	skd_spirv_push_word(spirv, SKD_SPIRV_BODY, opcode);
 	skd_spirv_push_words(spirv, SKD_SPIRV_BODY, head, 3);
+	const SKDLength start = skd_vec_length(spirv->sections[SKD_SPIRV_BODY]);
+	skd_vec_resize(spirv->base.ctx, spirv->sections[SKD_SPIRV_BODY], start + record->count);
+	for (SKDUint32 i = record->count; i-- > 0;) {
+		spirv->sections[SKD_SPIRV_BODY][start + i] = at;
+		at = spirv->indexes[at].parent - 1;
+	}
 	for (SKDUint32 n = record->count, i = 0; i < n; i++) {
-		const SKDSPIRVIndex index = spirv->indexes[record->first + i];
+		const SKDSPIRVIndex index = spirv->indexes[spirv->sections[SKD_SPIRV_BODY][start + i]];
 		const SKDUint32 id = index.literal ? skd_spirv_constant_u32(spirv, index.value) : index.value;
-		skd_spirv_push_word(spirv, SKD_SPIRV_BODY, id);
+		spirv->sections[SKD_SPIRV_BODY][start + i] = id;
 	}
 	record->id = chain;
 }
@@ -1520,17 +1529,15 @@ static void skd_spirv_access(SKDSPIRV* spirv, const SKDIRInst* inst) {
 		skd_spirv_operand(spirv, inst, 0);
 		return;
 	}
-	const SKDSPIRVIndex index = skd_spirv_index_of(spirv, inst, 1);
+	SKDSPIRVIndex index = skd_spirv_index_of(spirv, inst, 1);
 	const SKDSPIRVValue record = {
 		0, pointer.base, 0, (SKDUint32)skd_vec_length(spirv->indexes), pointer.count + 1,
 		pointer.space, pointer.layout, 0, spirv->values[result].chain, spirv->values[result].read, 0, 0,
 		0
 	};
+	// The access links its index to the chain of its pointer, in place of copying the chain.
+	index.parent = pointer.count != 0 ? pointer.last + 1 : 0;
 	spirv->values[result] = record;
-	for (SKDUint32 n = pointer.count, i = 0; i < n; i++) {
-		const SKDSPIRVIndex copy = spirv->indexes[pointer.first + i];
-		skd_vec_push(ctx, spirv->indexes, copy);
-	}
 	skd_vec_push(ctx, spirv->indexes, index);
 	if (record.chain) {
 		skd_spirv_chain(spirv, result);
@@ -2700,7 +2707,7 @@ static void skd_spirv_buffer(SKDSPIRV* spirv, SKDUint32 index, SKDIRValue value)
 	const SKDBool modern = (spirv->environment->vulkan && spirv->version >= 130) || int8;
 	const SKDUint32 space = storage && modern ? SKD_SPV_STORAGE_BUFFER : SKD_SPV_UNIFORM;
 	const SKDBool chain = spirv->values[value].chain;
-	const SKDSPIRVIndex member = { 1, 0, 0 };
+	const SKDSPIRVIndex member = { 1, 0, 0, 0 };
 	if (!spirv->variable_of[index]) {
 		const SKDUint32 block = skd_spirv_id(spirv);
 		const SKDUint32 decoration = storage && !modern ? SKD_SPV_BUFFER_BLOCK : SKD_SPV_BLOCK;
@@ -2756,7 +2763,7 @@ static void skd_spirv_immediate(SKDSPIRV* spirv, SKDUint32 index, SKDIRValue val
 		skd_vec_push(ctx, spirv->globals, spirv->immediate_block);
 	}
 	const SKDLength at = skd_ir_immediate_member(spirv->immediates, global->binding.number);
-	const SKDSPIRVIndex member = { 1, (SKDUint32)at, 0 };
+	const SKDSPIRVIndex member = { 1, (SKDUint32)at, 0, 0 };
 	skd_spirv_record_base(spirv, value, spirv->immediate_block, space, layout)->count = 1;
 	skd_vec_push(ctx, spirv->indexes, member);
 	if (chain) {
@@ -2905,6 +2912,7 @@ static void skd_spirv_scan(void* udata, SKDIRInst* inst) {
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
 	const SKDBool simdgroup = opcode == SKD_IR_INPUT
 	                       && skd_ir_index(inst, 0) >= SKD_IR_CONTEXT_LANEID;
+	spirv->demotes |= opcode == SKD_IR_DEMOTE;
 	if (simdgroup || skd_spirv_is_subgroup(opcode)) {
 		spirv->subgroups = true;
 	} else if (opcode == SKD_IR_TEXEL) {
@@ -3020,30 +3028,6 @@ static void skd_spirv_write(SKDSPIRV* spirv, SKDStream* stream) {
 	V(o, blocks, SKDUint32, 16) V(o, access, SKDUint8, 16) V(o, samples, SKDUint8, 16) \
 	V(o, formats, SKDUint8, 16) V(o, immediates, SKDIRImmediate, 8)
 
-static void skd_spirv_find_demotes(SKDSPIRV* spirv) {
-	SKDContext* const ctx = spirv->base.ctx;
-	const SKDIRFunctions functions = spirv->base.module->functions;
-	SKDVec(SKDUint32) pending = skd_acquire_scratch_vec(ctx, SKDUint32, 16);
-	SKDBitset reached = skd_acquire_scratch_bitset(ctx, skd_slice_length(functions));
-	const SKDIRFunction* fn = spirv->base.entry;
-	for (;;) {
-		const SKDIRSummary* const summary = skd_ir_summary(spirv->base.module, fn, ctx);
-		spirv->demotes |= (summary->effects & SKD_IR_PASS_EFFECT_DEMOTES) != 0;
-		for (SKDLength i = 0; i < summary->calls; i++) {
-			if (!skd_bitset_test(&reached, summary->names[i])) {
-				skd_bitset_mark(&reached, summary->names[i]);
-				skd_vec_push(ctx, pending, summary->names[i]);
-			}
-		}
-		if (skd_vec_length(pending) == 0) {
-			break;
-		}
-		fn = skd_slice_load(functions, skd_vec_pop(pending));
-	}
-	skd_release_scratch_bitset(ctx, &reached);
-	skd_release_scratch_vec(ctx, pending);
-}
-
 static void skd_spirv_init(SKDSPIRV* spirv) {
 	SKDGenerator* const base = &spirv->base;
 	SKDContext* const ctx = base->ctx;
@@ -3062,7 +3046,6 @@ static void skd_spirv_init(SKDSPIRV* spirv) {
 	skd_vec_resize(ctx, spirv->formats, n_globals);
 	skd_vec_resize(ctx, spirv->functions, skd_slice_length(base->module->functions));
 	skd_generator_find_entry(base, SKD_STRING("SPIR-V"), SKD_STATUS_INVALID);
-	skd_spirv_find_demotes(spirv);
 }
 
 static void skd_spirv_fini(SKDSPIRV* spirv) {
