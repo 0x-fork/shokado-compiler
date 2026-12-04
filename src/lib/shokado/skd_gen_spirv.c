@@ -245,6 +245,8 @@ struct SKDSPIRV {
 	SKDUint32                         immediate_block;
 	SKDUint32                         version;                           // as 100 to 160
 	SKDUint32                         bound;
+	SKDUint32                         io_first;                          // first id of the stage's interface variables
+	SKDUint32                         io_count;                          // interface variables given an id from that block
 	SKDUint32                         imports[SKD_GEN_EXT_COUNT];        // extended instruction sets, once made
 	SKDUint32                         label;                             // label of the block being written
 	SKDUint64                         n_constituents;
@@ -343,6 +345,8 @@ void skd_gen_spirv_environment(const SKDGenOptions* options, SKDGenEnvironment* 
 	skd_release_scratch((spirv)->base.ctx, (scratch))
 
 #define skd_spirv_fail(spirv, ...) skd_fail((spirv)->base.ctx, SKD_STATUS_INVALID, __VA_ARGS__)
+
+#define SKD_SPIRV_INTERFACES 128
 
 static SKDUint32 skd_spirv_id(SKDSPIRV* spirv) {
 	return spirv->bound++;
@@ -1462,7 +1466,10 @@ static SKDUint32 skd_spirv_initializer(SKDSPIRV* spirv, const SKDType* type, SKD
 static SKDUint32 skd_spirv_variable(SKDSPIRV* spirv, SKDUint32 space, SKDUint32 pointee,
                                     SKDUint32 initializer)
 {
-	const SKDUint32 id = skd_spirv_id(spirv);
+	const SKDBool io = space == SKD_SPV_INPUT || space == SKD_SPV_OUTPUT;
+	const SKDUint32 id = io && spirv->io_count < SKD_SPIRV_INTERFACES
+		? spirv->io_first + spirv->io_count++
+		: skd_spirv_id(spirv);
 	const SKDUint32 words[4] = { skd_spirv_pointer(spirv, space, pointee), id, space, initializer };
 	skd_spirv_emit(spirv, SKD_SPIRV_GLOBALS, SKD_SPV_OP_VARIABLE, words, initializer ? 4 : 3);
 	return id;
@@ -2960,6 +2967,9 @@ static void skd_spirv_resolve_environment(SKDSPIRV* spirv) {
 	if (!supported) {
 		skd_spirv_fail(spirv, "that environment does not support this SPIR-V version");
 	}
+	const SKDBool fragment = spirv->base.entry->stage == SKD_IR_STAGE_FRAGMENT;
+	spirv->io_first = spirv->bound + (fragment ? SKD_SPIRV_INTERFACES : 0);
+	spirv->bound += 2 * SKD_SPIRV_INTERFACES;
 }
 
 static void skd_spirv_declare_float_controls(SKDSPIRV* spirv) {
