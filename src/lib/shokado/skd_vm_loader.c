@@ -1,5 +1,7 @@
 #include "skd_vm_loader.h"
 #include "skd_context.h"
+#include "skd_gen.h"
+#include "skd_opt.h"
 
 #define SKD_VM_LOADER_START 16u
 
@@ -70,6 +72,10 @@ static void skd_vm_loader_load_execute(void* udata) {
 		skd_report(ctx, skd_vm_loader_at(loader, load->from), "out of memory");
 		return;
 	}
+	// The entries are copied out of the image, which is freed once loaded.
+	SKDUint32* const entries =
+		SKD_ALLOC_ARRAY(ctx, &loader->arena.allocator, SKDUint32, header->functions, false);
+	skd_memory_copy(entries, words, header->functions * sizeof *entries);
 	skd_memory_copy(skd_slice_data(vm->memory) + header->origin, image, header->image);
 	vm->stack_limit = limit;
 	if (loader->checked) {
@@ -80,7 +86,7 @@ static void skd_vm_loader_load_execute(void* udata) {
 		skd_vec_push(ctx, loader->line_starts, skd_slice_load(lines, i));
 		skd_vec_push(ctx, loader->line_locations, skd_slice_load(locations, i));
 	}
-	*load->entries = skd_agg(SKDWords){ words, header->functions };
+	*load->entries = skd_agg(SKDWords){ entries, header->functions };
 	loader->image_end = SKD_ALIGN(header->origin + header->image, 16);
 	load->loaded = true;
 }
@@ -193,12 +199,29 @@ void skd_vm_loader_fini(SKDVMLoader* loader) {
 	skd_arena_fini(&loader->arena);
 }
 
-SKDStatus skd_vm_loader_load(SKDVMLoader* loader, SKDString image, SKDWords* entries,
-                             SKDLocation from)
+SKDStatus skd_vm_loader_compile(SKDVMLoader* loader, SKDIRModule* module, SKDWords externs,
+                                SKDWords* entries, SKDLocation from)
 {
-	SKDVMLoaderLoad load = { loader, image, entries, from, false };
-	const SKDStatus status = skd_context_execute(loader->ctx, skd_vm_loader_load_execute, &load);
-	return status != SKD_STATUS_OK || load.loaded ? status : SKD_STATUS_INVALID;
+	SKDContext* const ctx = loader->ctx;
+	SKDBufferStream image;
+	SKDStream* const stream = skd_acquire_scratch_stream(ctx, &image);
+	SKDGenOptions options = skd_gen_default_options();
+	SKDVMLoaderLoad load = { loader, { SKD_NULLPTR, 0 }, entries, from, false };
+	options.opt = SKD_OPT_MEM2REG;
+	options.origin = loader->image_end;
+	options.externs = externs;
+	SKDStatus status = stream
+		? skd_gen(SKD_STRING("VM"), module, &options, stream, ctx)
+		: SKD_STATUS_OOM;
+	if (status == SKD_STATUS_OK) {
+		status = skd_buffer_stream_result(&image, &load.image);
+	}
+	if (status == SKD_STATUS_OK) {
+		status = skd_context_execute(ctx, skd_vm_loader_load_execute, &load);
+		status = status != SKD_STATUS_OK || load.loaded ? status : SKD_STATUS_INVALID;
+	}
+	skd_release_scratch_stream(ctx, &image);
+	return status;
 }
 
 SKDStatus skd_vm_loader_call(SKDVMLoader* loader, SKDUint32 entry, const SKDType* type,

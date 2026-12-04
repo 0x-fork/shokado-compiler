@@ -1,12 +1,5 @@
 #include "skd_host.h"
-#include "skd_ir_verify.h"
 #include "skd_opt.h"
-
-static int usage(void) {
-	return host_print_usage(SKD_STRING("usage: skd-opt [options] file.sbc\n"
-		"  -o PATH\n"
-		"  --profile=PATH\n"));
-}
 
 static void print_stat(SKDString name, SKDUint64 count) {
 	SKDStream* const err = host_stderr();
@@ -15,27 +8,12 @@ static void print_stat(SKDString name, SKDUint64 count) {
 	skd_fmt(err, " {}\n", count);
 }
 
-int main(int argc, char** argv) {
-	Host host;
-	SKDString path;
-	SKDString output;
-	host_init(&host);
-	if (!host_parse_arguments(&host, argc, argv, &path, &output)) {
-		host_fini(&host);
-		return usage();
-	}
-	SKDIRModule module;
+static SKDStatus optimize(Host* host, SKDIRModule* module) {
+	const SKDString output = skd_slice_data(host->output) ? host->output : host->paths[0];
 	SKDOptStats stats;
-	SKDStatus status = bytecode_read(&host, path, &module);
-	// Verify the module first because passes depend on what the verifier guarantees.
+	SKDStatus status = skd_opt(module, SKD_OPT_ALL, &stats, &host->context);
 	if (status == SKD_STATUS_OK) {
-		status = skd_ir_verify(&module, &host.context);
-	}
-	if (status == SKD_STATUS_OK) {
-		status = skd_opt(&module, SKD_OPT_ALL, &stats, &host.context);
-	}
-	if (status == SKD_STATUS_OK) {
-		status = bytecode_write(&host, &module, skd_slice_data(output) ? output : path);
+		status = bytecode_write(host, module, output);
 	}
 	if (status == SKD_STATUS_OK) {
 		const SKDLength counts[SKD_OPT_PASSES] = {
@@ -49,8 +27,9 @@ int main(int argc, char** argv) {
 		}
 		print_stat(SKD_STRING("total"), total);
 	}
-	skd_ir_module_fini(&module);
-	const SKDStatus profiled = host_write_profile(&host);
-	host_fini(&host);
-	return status == SKD_STATUS_OK && profiled == SKD_STATUS_OK ? 0 : 1;
+	return status;
+}
+
+int main(int argc, char** argv) {
+	return host_main(argc, argv, SKD_STRING("skd-opt"), optimize);
 }

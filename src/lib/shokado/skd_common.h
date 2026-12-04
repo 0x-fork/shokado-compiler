@@ -498,6 +498,7 @@ SKD_API void skd_lines_find(const SKDLines* lines, SKDLength offset, SKDUint32* 
 SKD_API SKDDiagnostic skd_diagnostic_make(SKDStatus status, SKDString file, const SKDLines* lines,
                                           SKDOffset offset);
 SKD_API SKDDiagnostic skd_diagnostic_bare(SKDStatus status);
+SKD_API SKDDiagnostic skd_diagnostic_locate_none(const void* udata, SKDLocation at);
 
 typedef SKDSint32 (*SKDCompare)(const void* udata, const void* a, const void* b);
 

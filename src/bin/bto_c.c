@@ -1,41 +1,9 @@
 #include "bto_host.h"
 #include "skd_stream.h"
-#include "bto_parse.h"
-#include "bto_sema.h"
 #include "skd_ir.h"
-#include "skd_ir_image.h"
 #include "skd_opt.h"
 #include "skd_gen.h"
 #include "skd_const.h"
-
-static SKDStatus source_parse(Host* host, SKDString path, BTOAST* ast, SKDString* source) {
-	BTOParser parser;
-	bto_ast_init(ast, &host->context);
-	const SKDStatus status = host_load(&host->system, path, host->system.allocator, source);
-	if (status != SKD_STATUS_OK) {
-		*source = skd_string_make(SKD_NULLPTR, 0);
-		return host_report(host, host->file, status);
-	}
-	bto_parse_init(&parser, ast);
-	return bto_parse(&parser, host->file, *source, &host->context);
-}
-
-static SKDStatus round_trip(Host* host, SKDIRModule* module) {
-	SKDBufferStream buffer;
-	SKDString bytes;
-	SKDStream* const stream = skd_acquire_scratch_stream(&host->context, &buffer);
-	SKDStatus status = skd_ir_image_write(module, stream, &host->context);
-	if (status == SKD_STATUS_OK) {
-		status = skd_buffer_stream_result(&buffer, &bytes);
-	}
-	skd_ir_module_fini(module);
-	skd_ir_module_init(module, &host->context);
-	if (status == SKD_STATUS_OK) {
-		status = bytecode_read_memory(module, bytes, &host->context);
-	}
-	skd_release_scratch_stream(&host->context, &buffer);
-	return status;
-}
 
 static void override_math_flags(SKDIRModule* module, SKDUint32 flags) {
 	for skd_slice_each(SKDIRFunction* const, elem, module->functions) {
@@ -157,55 +125,55 @@ int main(int argc, char** argv) {
 	}
 	const SKDAllocator* const heap = host.system.allocator;
 	SKDContext* const ctx = &host.context;
-	SKDIRModule module;
-	skd_ir_module_init(&module, ctx);
+	SKDIRModule built;
+	SKDIRModule copy;
+	skd_ir_module_init(&built, ctx);
+	skd_ir_module_init(&copy, ctx);
 	BTOAST tree;
 	SKDString source;
-	const SKDStatus parsed = source_parse(&host, path, &tree, &source);
-	SKDStatus status = tree.root ? host_read_imports(&host, &imports, &tree) : parsed;
-	if (status == SKD_STATUS_OK) {
-		const SKDIRModules given = { imports.given, imports.n_modules };
-		status = bto_sema(&tree, given, &module, &limits, ctx);
-		status = parsed != SKD_STATUS_OK ? parsed : status;
-	}
+	bto_ast_init(&tree, ctx);
+	SKDStatus status = skd_file_load(SKD_NULLPTR, &host.filesystem, path, heap, &source);
+	status = status == SKD_STATUS_OK
+		? host_compile(&host, &imports, &tree, source, &built, &limits)
+		: host_report(&host, host.file, status);
 	if (status == SKD_STATUS_OK && ast) {
 		bto_ast_print(host_stdout(), &tree);
 	}
 	bto_ast_fini(&tree);
 	skd_free(heap, (void*)skd_slice_data(source), skd_string_length(source), 1);
 	if (status == SKD_STATUS_OK && math) {
-		override_math_flags(&module, flags);
+		override_math_flags(&built, flags);
 	}
 	if (status == SKD_STATUS_OK && optimize) {
 		SKDOptStats stats;
-		status = skd_opt(&module, SKD_OPT_ALL, &stats, ctx);
+		status = skd_opt(&built, SKD_OPT_ALL, &stats, ctx);
 	}
 	if (status == SKD_STATUS_OK && image) {
-		status = round_trip(&host, &module);
+		status = bytecode_copy(&copy, &built, ctx);
 	}
+	SKDIRModule* const module = image ? &copy : &built;
 	if (status == SKD_STATUS_OK) {
-		status = bytecode_write(&host, &module, skd_slice_data(output) ? output : derived);
+		status = bytecode_write(&host, module, skd_slice_data(output) ? output : derived);
 	}
 	if (status == SKD_STATUS_OK) {
 		SKDStream* const out = host_stdout();
 		if (ir) {
-			skd_ir_print(out, &module);
+			skd_ir_print(out, module);
 		}
 		if (skd_slice_data(target)) {
 			SKDGenOptions options = skd_gen_default_options();
 			options.entry = entry;
 			options.opt = optimize ? SKD_OPT_ALL : 0;
-			status = generate(&host, &module, target, &options, out);
+			status = generate(&host, module, target, &options, out);
 		}
 		if (status == SKD_STATUS_OK) {
 			status = skd_stream_status(out);
 		}
 	}
 
-	skd_ir_module_fini(&module);
+	skd_ir_module_fini(&copy);
+	skd_ir_module_fini(&built);
 	host_imports_fini(&imports);
-	const SKDStatus profiled = host_write_profile(&host);
-	host_fini(&host);
-	host_free_output_name(derived);
-	return status == SKD_STATUS_OK && profiled == SKD_STATUS_OK ? 0 : 1;
+	host_free_string(derived);
+	return host_exit(&host, status);
 }

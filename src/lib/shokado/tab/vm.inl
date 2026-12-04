@@ -71,7 +71,7 @@ SKD(FLDEXP,         fldexp,         SCALE,     FLOAT,  SAME,  2, made = skd_vm_a
 SKD(ILSB,           ilsb,           LANES,     INT,    SAME,  1, made = p == 0 ? (U)~0ull : skd_ctz(p))
 SKD(IMSB,           imsb,           LANES,     INT,    SAME,  1, made = skd_vm_alu_msb((S)p < 0 ? (U)~p : p))
 SKD(UMSB,           umsb,           LANES,     INT,    SAME,  1, made = skd_vm_alu_msb(p))
-SKD(BCOUNT,         bcount,         LANES,     INT,    SAME,  1, made = skd_vm_alu_bcount(p))
+SKD(BCOUNT,         bcount,         LANES,     INT,    SAME,  1, made = skd_popcount(p))
 SKD(BREV,           brev,           LANES,     INT,    SAME,  1, made = skd_brev(p, W))
 SKD(ICLZ,           iclz,           LANES,     INT,    SAME,  1, made = p == 0 ? W : skd_clz(p) - (64 - W))
 SKD(ICTZ,           ictz,           LANES,     INT,    SAME,  1, made = p == 0 ? W : skd_ctz(p))

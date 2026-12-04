@@ -250,13 +250,6 @@ static SKDFloat32 skd_vm_alu_math2(SKDFloat32 (*math)(SKDFloat32, SKDFloat32), S
 	return skd_vm_alu_quiet(result, nans);
 }
 
-static SKDUint64 skd_vm_alu_bcount(SKDUint64 x) {
-	x = x - (x >> 1 & 0x5555555555555555ull);
-	x = (x & 0x3333333333333333ull) + (x >> 2 & 0x3333333333333333ull);
-	x = (x + (x >> 4)) & 0x0f0f0f0f0f0f0f0full;
-	return x * 0x0101010101010101ull >> 56;
-}
-
 static SKDUint64 skd_vm_alu_rotate(SKDUint64 x, SKDUint64 n, SKDUint32 bits) {
 	return x << (n & (bits - 1)) | x >> ((0u - n) & (bits - 1));
 }

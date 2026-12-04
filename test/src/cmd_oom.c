@@ -1,11 +1,8 @@
 #include "cmd.h"
-#include <bto_parse.h>
 
-#include <bto_sema.h>
 #include <skd_opt.h>
 #include <skd_link.h>
 #include <skd_gen.h>
-#include <skd_ir_image.h>
 #include <skd_ir_verify.h>
 
 typedef struct Oom Oom;
@@ -74,16 +71,8 @@ static void oom_display(void* udata, const SKDDiagnostic* diag) {
 static SKDStatus oom_compile(SKDString path, SKDString source, SKDIRModules imports,
                              SKDIRModule* module, SKDContext* ctx)
 {
-	BTOAST ast;
-	BTOParser parser;
 	SKDOptStats stats;
-	bto_ast_init(&ast, ctx);
-	bto_parse_init(&parser, &ast);
-	SKDStatus status = bto_parse(&parser, path, source, ctx);
-	if (status == SKD_STATUS_OK) {
-		status = bto_sema(&ast, imports, module, SKD_NULLPTR, ctx);
-	}
-	bto_ast_fini(&ast);
+	SKDStatus status = suite_sema(path, source, imports, module, ctx);
 	if (status == SKD_STATUS_OK) {
 		status = skd_ir_verify(module, ctx);
 	}
@@ -136,7 +125,7 @@ static SKDStatus oom_dag(const Oom* oom, SKDContext* ctx, SKDIRModule* modules) 
 	global.storage = SKD_IR_STORAGE_WORKGROUP;
 	global.symbol.file = SKD_IR_FILE_NONE;
 	module->globals = skd_agg(SKDIRGlobals){ globals, 1 };
-	skd_stream_init(&stream, SKD_NULLPTR, suite_discard);
+	skd_stream_init(&stream, SKD_NULLPTR, host_discard);
 	const SKDStatus status = skd_gen(SKD_STRING("bto"), module, SKD_NULLPTR, &stream, ctx);
 	module->globals = skd_agg(SKDIRGlobals){ SKD_NULLPTR, 0 };
 	return status;
@@ -149,7 +138,6 @@ static SKDStatus oom_run(const Oom* oom, SKDContext* ctx, SKDIRModule* modules) 
 	static const SKDString LLVM_TARGETS[] = { SKD_STRING_INIT("air"), SKD_STRING_INIT("dxil") };
 	const SKDIRModule* const given[2] = { &modules[1], &modules[0] };
 	SKDBufferStream buffer;
-	SKDString flat;
 	SKDStream discard;
 	const SKDIRModules none = { SKD_NULLPTR, 0 };
 	const SKDIRModules first = { given + 1, 1 };
@@ -165,21 +153,13 @@ static SKDStatus oom_run(const Oom* oom, SKDContext* ctx, SKDIRModule* modules) 
 		status = skd_ir_verify(&modules[2], ctx);
 	}
 	if (status == SKD_STATUS_OK) {
-		SKDStream* const stream = skd_acquire_scratch_stream(ctx, &buffer);
-		status = skd_ir_image_write(&modules[2], stream, ctx);
-		if (status == SKD_STATUS_OK) {
-			status = skd_buffer_stream_result(&buffer, &flat);
-		}
-		if (status == SKD_STATUS_OK) {
-			status = bytecode_read_memory(&modules[3], flat, ctx);
-		}
-		skd_release_scratch_stream(ctx, &buffer);
+		status = bytecode_copy(&modules[3], &modules[2], ctx);
 	}
 	if (status == SKD_STATUS_OK) {
 		status = skd_ir_verify(&modules[3], ctx);
 	}
 	if (status == SKD_STATUS_OK) {
-		skd_stream_init(&discard, SKD_NULLPTR, suite_discard);
+		skd_stream_init(&discard, SKD_NULLPTR, host_discard);
 		status = oom_targets(&modules[3], TARGETS, SKD_COUNTOF(TARGETS), 0, &discard, ctx);
 	}
 	if (status == SKD_STATUS_OK) {

@@ -3,6 +3,7 @@
 
 #include "skd_host.h"
 #include "bto_parse.h"
+#include "bto_sema.h"
 
 SKD_EXTERN_C_BEGIN
 
@@ -21,6 +22,8 @@ void host_imports_init(HostImports* imports);
 void host_imports_fini(HostImports* imports);
 SKDBool host_add_search_path(HostImports* imports, SKDString path);
 SKDStatus host_read_imports(Host* host, HostImports* imports, const BTOAST* ast);
+SKDStatus host_compile(Host* host, HostImports* imports, BTOAST* ast, SKDString source,
+                       SKDIRModule* module, const BTOSemaOptions* options);
 
 SKD_EXTERN_C_END
 

@@ -1,5 +1,4 @@
 #include "skd_host.h"
-#include "skd_ir_verify.h"
 #include "skd_gen.h"
 #include "skd_eval.h"
 #include "skd_math.h"
@@ -152,12 +151,6 @@ static SKDBool value_parse(const SKDType* type, SKDString text, SKDUint64* lane)
 	return *lane || skd_string_equal(text, SKD_STRING("false"));
 }
 
-static SKDDiagnostic location_bare(const void* udata, SKDLocation at) {
-	(void)udata;
-	(void)at;
-	return skd_diagnostic_bare(SKD_STATUS_INVALID);
-}
-
 static const FeatureField* field_find(const FeatureFields* fields, SKDString feature,
                                       SKDString name)
 {
@@ -266,7 +259,8 @@ static SKDStatus features_instantiate(SKDContext* ctx, SKDIRModule* module,
 		skd_array_push(list, feature);
 	}
 	features = skd_agg(SKDIRFeatures){ skd_array_begin(list), skd_array_length(list) };
-	status = skd_ir_instantiate(module, features, &eval, ctx, location_bare, SKD_NULLPTR);
+	status = skd_ir_instantiate(module, features, &eval, ctx, skd_diagnostic_locate_none,
+		SKD_NULLPTR);
 cleanup:
 	skd_release_scratch(ctx, scratch);
 	return status;
@@ -283,9 +277,7 @@ static const Target* target_find(SKDString name) {
 
 int main(int argc, char** argv) {
 	Host host;
-	SKDString path = skd_string_make(SKD_NULLPTR, 0);
-	SKDString output = path;
-	SKDString derived = path;
+	SKDString derived = skd_string_make(SKD_NULLPTR, 0);
 	SKDGenOptions options = skd_gen_default_options();
 	const Target* target = &TARGETS[0];
 	FeatureFields fields;
@@ -295,9 +287,7 @@ int main(int argc, char** argv) {
 		const SKDString arg = host_string(argv[i]);
 		const SKDString value = skd_string_drop(arg, skd_string_index(arg, '=') + 1);
 		const SKDUint8 minor = skd_string_at(arg, 10);
-		if (skd_string_equal(arg, SKD_STRING("-o")) && i + 1 < argc && !skd_slice_data(output)) {
-			output = host_string(argv[++i]);
-		} else if (skd_string_begins(arg, SKD_STRING("--target="))) {
+		if (skd_string_begins(arg, SKD_STRING("--target="))) {
 			if (!(target = target_find(value))) {
 				skd_fmt(host_stderr(), "{}: no such target\n", value);
 				return 2;
@@ -327,16 +317,12 @@ int main(int argc, char** argv) {
 		        && minor >= '0' && minor <= '6')
 		{
 			options.version = 100 + (SKDUint32)(minor - '0') * 10;
-		} else if (host_parse_profile(&host, arg)) {
-			continue;
-		} else if ((skd_string_at(arg, 0) == '-' && skd_string_length(arg) > 1)
-		        || skd_slice_data(path))
-		{
+		} else if (!host_parse_argument(&host, argc, argv, &i, 1)) {
 			return usage();
-		} else {
-			path = arg;
 		}
 	}
+	const SKDString path = host.paths[0];
+	SKDString output = host.output;
 	const SKDBool spirv = skd_string_equal(target->name, SKD_STRING("spirv"));
 	const SKDBool glsl = skd_string_equal(target->name, SKD_STRING("glsl"));
 	if (!skd_slice_data(path)) {
@@ -364,11 +350,8 @@ int main(int argc, char** argv) {
 	SKDIRModule module;
 	SKDBufferStream code;
 	SKDString bytes;
-	HostOutput out;
+	SKDFileStream out;
 	SKDStatus status = bytecode_read(&host, path, &module);
-	if (status == SKD_STATUS_OK) {
-		status = skd_ir_verify(&module, &host.context);
-	}
 	if (status == SKD_STATUS_OK && skd_array_length(fields) != 0) {
 		status = features_instantiate(&host.context, &module, &fields);
 	}
@@ -384,13 +367,11 @@ int main(int argc, char** argv) {
 	if (status == SKD_STATUS_OK && skd_slice_data(output)
 	 && (status = host_open(&host, output, &out)) == SKD_STATUS_OK)
 	{
-		skd_stream_write(out.stream, skd_slice_data(bytes), skd_string_length(bytes));
+		skd_stream_write(&out.stream, skd_slice_data(bytes), skd_string_length(bytes));
 		status = host_close(&host, output, &out);
 	}
 	skd_buffer_stream_fini(&code);
 	skd_ir_module_fini(&module);
-	host_free_output_name(derived);
-	const SKDStatus profiled = host_write_profile(&host);
-	host_fini(&host);
-	return status == SKD_STATUS_OK && profiled == SKD_STATUS_OK ? 0 : 1;
+	host_free_string(derived);
+	return host_exit(&host, status);
 }

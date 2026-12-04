@@ -1,7 +1,5 @@
 #include "skd_eval.h"
 #include "skd_context.h"
-#include "skd_gen.h"
-#include "skd_opt.h"
 
 typedef struct SKDEvalPiece SKDEvalPiece;
 
@@ -91,37 +89,20 @@ static SKDStatus skd_eval_compile(SKDEval* evaluator, const SKDEvalPiece* piece,
 	const SKDLength n_functions = skd_slice_length(functions);
 	const SKDLength n_bodies = piece->n_bodies;
 	SKDVec(SKDUint32) externs = skd_acquire_scratch_vec(ctx, SKDUint32, n_functions);
-	SKDBufferStream image;
-	SKDStream* const stream = skd_acquire_scratch_stream(ctx, &image);
-	SKDGenOptions options = skd_gen_default_options();
-	SKDString bytes = skd_string_make(SKD_NULLPTR, 0);
 	SKDWords placed = { SKD_NULLPTR, 0 };
 	for skd_slice_each(const SKDUint32, function, functions) {
 		skd_vec_push(ctx, externs, evaluator->addresses[*function]);
 	}
-	options.opt = SKD_OPT_MEM2REG;
-	options.origin = skd_vm_loader_origin(&evaluator->loader);
-	options.externs = skd_agg(SKDWords){ externs, skd_vec_length(externs) };
 	skd_ir_module_fini(&evaluator->piece);
 	skd_ir_module_init(&evaluator->piece, ctx);
 	SKDStatus status = skd_ir_module_extract(&evaluator->piece, module, functions, n_bodies, ctx);
-	if (status != SKD_STATUS_OK) {
-		goto cleanup;
+	if (status == SKD_STATUS_OK) {
+		const SKDWords given = { externs, skd_vec_length(externs) };
+		status = skd_vm_loader_compile(&evaluator->loader, &evaluator->piece, given, &placed, from);
 	}
-	status = skd_gen(SKD_STRING("VM"), &evaluator->piece, &options, stream, ctx);
-	if (status != SKD_STATUS_OK) {
-		goto cleanup;
-	}
-	skd_buffer_stream_result(&image, &bytes);
-	status = skd_vm_loader_load(&evaluator->loader, bytes, &placed, from);
-	if (status != SKD_STATUS_OK) {
-		goto cleanup;
-	}
-	for (SKDLength i = 0; i < n_bodies; i++) {
+	for (SKDLength i = 0; status == SKD_STATUS_OK && i < n_bodies; i++) {
 		evaluator->addresses[skd_slice_load(functions, i)] = skd_slice_load(placed, i);
 	}
-cleanup:
-	skd_release_scratch_stream(ctx, &image);
 	skd_release_scratch_vec(ctx, externs);
 	return status;
 }
