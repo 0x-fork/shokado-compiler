@@ -3,8 +3,8 @@
 // Results of a type, filled by skd_type_derive when the type is made and fixed once it is interned.
 // Each BIT row is a flag of SKDTypeFlag computed from 'source' and combined over the parts named by
 // 'over': ALL is the parts and args, PARTS the parts, MEMBERS the parts of structs, arrays, tables
-// and tuples, FIELDS the fields of structs. Rows combined by LAYOUT or RULE, and rows of other
-// storage, are filled by the layout and count rules of skd_type_derive.
+// and tuples, FIELDS the fields of structs, and LAST the last of them. Rows combined by LAYOUT or
+// RULE, and rows of other storage, are filled by the layout and count rules of skd_type_derive.
 #ifndef SKD
 #define SKD(...)
 #endif
@@ -12,7 +12,7 @@
 SKD(GENERIC,            CLASSIFICATION, BIT,   SYNTHESIZED, OR,     ALL,     skd_type_is_param,           INTERN)  // A parameter is in the parts or args
 SKD(FUNCTIONS,          CLASSIFICATION, BIT,   LOCAL,       RULE,   NONE,    NONE,                        INTERN)  // Signatures: a parameter is a signature
 SKD(heap,               CLASSIFICATION, ID,    SYNTHESIZED, JOIN,   MEMBERS, NONE,                        INTERN)  // Heap of every handle: 1 resource, 2 sampler, 0 none or mixed
-SKD(RUNTIME,            LAYOUT,         BIT,   SYNTHESIZED, LAST,   FIELDS,  skd_type_is_unsized,         INTERN)  // An unsized array, or a struct ending in one
+SKD(RUNTIME,            LAYOUT,         BIT,   SYNTHESIZED, OR,     LAST,    skd_type_unsized,            INTERN)  // An unsized array, or a struct ending in one
 SKD(PADDED,             LAYOUT,         BIT,   SYNTHESIZED, LAYOUT, MEMBERS, NONE,                        INTERN)  // Array strides that are not a multiple of 16, nested arrays included
 SKD(depth,              LAYOUT,         COUNT, SYNTHESIZED, MAX,    ALL,     NONE,                        INTERN)  // Longest chain through parts and args, 1 for a leaf
 SKD(size,               LAYOUT,         COUNT, SYNTHESIZED, LAYOUT, MEMBERS, NONE,                        INTERN)  // Bytes under the struct's layout rule
@@ -35,7 +35,6 @@ SKD(TEXELS,             CONTENTS,       BIT,   SYNTHESIZED, AND,    PARTS,   skd
 SKD(contents,           CONTENTS,       MASK,  SYNTHESIZED, OR,     MEMBERS, NONE,                        INTERN)  // Widths, then scalar kinds and type kinds of the type and its members
 SKD(contexts,           CONTENTS,       MASK,  SYNTHESIZED, OR,     FIELDS,  NONE,                        INTERN)  // Structs: context inputs in the fields, nested structs included
 SKD(DATA,               CONTENTS,       BIT,   SYNTHESIZED, RULE,   FIELDS,  NONE,                        INTERN)  // Structs: a field that is not a context input, in SKDStructFlag
-SKD(DENSE,              VALUES,         BIT,   LOCAL,       NONE,   NONE,    skd_type_is_dense,           INTERN)  // Enums: each enumerator's value is its position
 SKD(order,              VALUES,         SLICE, LOCAL,       NONE,   NONE,    NONE,                        INTERN)  // Enums: positions sorted by value, stably
 SKD(runs,               VALUES,         SLICE, LOCAL,       NONE,   NONE,    NONE,                        INTERN)  // Enums and domains: runs of consecutive values, each with its first position
 

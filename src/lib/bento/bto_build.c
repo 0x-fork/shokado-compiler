@@ -443,8 +443,12 @@ static SKDIROperand bto_build_index_key(BTOBuild* build, BTOASTNode* node, SKDBo
 	}
 	// For enums numbered 0, 1, 2, and so on, the computed key is already the position. Otherwise the
 	// position is found with a chain of selects.
+	const SKDRanges runs = enumeration->as.enumeration.runs;
+	const SKDLength n_runs = skd_slice_length(runs);
 	*constant = false;
-	return enumeration->flags & SKD_TYPE_DENSE ? key : bto_build_position(build, enumeration, key);
+	return n_runs == 0 || (n_runs == 1 && skd_slice_data(runs)->low == 0)
+		? key
+		: bto_build_position(build, enumeration, key);
 }
 
 static SKDIROperand bto_build_keyed(BTOBuild* build, SKDIROpcode opcode, const SKDType* type,
@@ -1659,8 +1663,9 @@ static void bto_build_if_const(BTOBuild* build, const BTOASTNode* node) {
 
 static void bto_build_runs(const BTOASTNode* source, BTOBuildRuns* runs) {
 	if (source->kind != BTO_AST_RANGE) {
-		runs->ranges = skd_type_runs(source->resolved);
-		runs->positions = skd_type_run_positions(source->resolved);
+		// The runs of an enum are read as the ranges of a domain.
+		runs->ranges = source->resolved->as.domain.ranges;
+		runs->positions = source->resolved->as.domain.positions;
 		return;
 	}
 	const SKDUint64 high = *skd_slice_data(bto_ast_child(source, 1)->constant->values);

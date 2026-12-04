@@ -219,10 +219,10 @@ static void skd_ir_image_walk_members(SKDIRImage* image, SKDType* type) {
 		SKDEnums* const enums = &type->as.enumeration.enums;
 		skd_ir_image_relocate_string(image, &type->as.enumeration.name);
 		SKD_IR_IMAGE_SLICE(image, *enums, SKDEnumerator);
-		SKDRanges* const runs = &type->as.enumeration.runs;
-		const SKDLength n_positions = skd_slice_length(*runs) != 0 ? skd_slice_length(*runs) + 1 : 0;
-		SKD_IR_IMAGE_ARRAY(image, type->as.enumeration.order, skd_slice_length(*enums), SKDUint32);
-		SKD_IR_IMAGE_SLICE(image, *runs, SKDRange);
+		const SKDLength count = skd_slice_length(*enums);
+		const SKDLength n_positions = count != 0 ? count + 1 : 0;
+		SKD_IR_IMAGE_ARRAY(image, type->as.enumeration.order, count, SKDUint32);
+		SKD_IR_IMAGE_ARRAY(image, type->as.enumeration.runs.buffer, count, SKDRange);
 		SKD_IR_IMAGE_ARRAY(image, type->as.enumeration.positions, n_positions, SKDUint64);
 		for skd_slice_each(SKDEnumerator, elem, *enums) {
 			skd_ir_image_relocate_string(image, &elem->name);
@@ -262,7 +262,7 @@ static void skd_ir_image_walk_members(SKDIRImage* image, SKDType* type) {
 	case SKD_TYPE_KIND_ARRAY: case SKD_TYPE_KIND_TABLE:
 		// Derived again by skd_type_derive on reading.
 		if (image->writing) {
-			skd_ir_image_fixup(image, &type->as.array.innermost, 0);
+			skd_ir_image_fixup(image, &type->as.innermost, 0);
 		}
 		break;
 	default: break;

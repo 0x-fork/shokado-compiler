@@ -18,7 +18,6 @@ typedef struct SKDRange         SKDRange;
 typedef struct SKDDomainType    SKDDomainType;
 typedef struct SKDStructType    SKDStructType;
 typedef struct SKDSignatureType SKDSignatureType;
-typedef struct SKDArrayType     SKDArrayType;
 typedef struct SKDImageType     SKDImageType;
 typedef struct SKDParamType     SKDParamType;
 typedef struct SKDTypeTable     SKDTypeTable;
@@ -100,12 +99,13 @@ struct SKDEnumerator {
 	SKDSint64 value;
 };
 
+// Enums begin with the fields of a domain, their runs in place of its ranges.
 struct SKDEnumType {
 	SKDString  name;
-	SKDEnums   enums;
-	SKDUint32* order;     // positions sorted by value, stably, one per enumerator
 	SKDRanges  runs;      // derived: enumerators whose values count up by one, in declaration order
 	SKDUint64* positions; // derived: position of the first enumerator of each run, then the count
+	SKDEnums   enums;
+	SKDUint32* order;     // positions sorted by value, stably, one per enumerator
 };
 
 struct SKDRange {
@@ -157,10 +157,6 @@ struct SKDSignatureType {
 	SKDUint64  frame_size;         // derived: bytes of the frame, a multiple of 16
 	SKDUint64  consts;
 	SKDBool    constant;
-};
-
-struct SKDArrayType {
-	const SKDType* innermost; // derived: the element under every nested array or table
 };
 
 enum SKDImageKind {
@@ -217,11 +213,10 @@ enum SKDTypeFlag {
 	SKD_TYPE_GENERIC   = 1,
 	SKD_TYPE_HANDLES   = 2,
 	SKD_TYPE_TEXELS    = 4,
-	SKD_TYPE_DENSE     = 8,
-	SKD_TYPE_PADDED    = 16,
-	SKD_TYPE_SAMPLED   = 32,
-	SKD_TYPE_RUNTIME   = 64,
-	SKD_TYPE_FUNCTIONS = 128
+	SKD_TYPE_PADDED    = 8,
+	SKD_TYPE_SAMPLED   = 16,
+	SKD_TYPE_RUNTIME   = 32,
+	SKD_TYPE_FUNCTIONS = 64
 };
 typedef enum SKDTypeFlag SKDTypeFlag;
 
@@ -245,7 +240,7 @@ struct SKDType {
 		SKDDomainType    domain;
 		SKDStructType    structure;
 		SKDSignatureType signature;
-		SKDArrayType     array;
+		const SKDType*   innermost; // Derived: arrays and tables, the element under every nested array
 		SKDString        function;
 		SKDSpace         space;
 		SKDImageType     image;
@@ -543,7 +538,7 @@ SKD_API const SKDType* skd_type_member(const SKDType* type, SKDLength index);
 
 SKD_INLINE const SKDType* skd_type_unarray(const SKDType* type) {
 	const SKDBool array = type->kind == SKD_TYPE_KIND_ARRAY || type->kind == SKD_TYPE_KIND_TABLE;
-	return array ? type->as.array.innermost : type;
+	return array ? type->as.innermost : type;
 }
 SKD_API SKDLength skd_type_name_count(const SKDType* nominal);
 SKD_API SKDString skd_type_name(const SKDType* nominal, SKDLength index);
@@ -624,22 +619,11 @@ SKD_API SKDBool skd_type_enum_find(const SKDType* enumeration, SKDSint64 value,
 SKD_API SKDBool skd_type_index(SKDContext* ctx, const SKDAllocator* allocator, SKDType* type);
 
 SKD_INLINE SKDBool skd_type_unsized(const SKDType* type) {
-	if (type->kind != SKD_TYPE_KIND_ARRAY) {
+	if (type->kind != SKD_TYPE_KIND_ARRAY || skd_slice_length(type->args) == 0) {
 		return false;
 	}
 	const SKDArg count = skd_slice_load(type->args, 0);
 	return skd_arg_has_value(count) && skd_arg_count(count) == 0;
-}
-
-// Runs of consecutive values of an enum or domain, in the order of their positions.
-SKD_INLINE SKDRanges skd_type_runs(const SKDType* keys) {
-	return keys->kind == SKD_TYPE_KIND_DOMAIN ? keys->as.domain.ranges : keys->as.enumeration.runs;
-}
-
-SKD_INLINE const SKDUint64* skd_type_run_positions(const SKDType* keys) {
-	return keys->kind == SKD_TYPE_KIND_DOMAIN
-		? keys->as.domain.positions
-		: keys->as.enumeration.positions;
 }
 
 SKD_INLINE SKDBool skd_type_is_runtime_sized(const SKDType* type) {

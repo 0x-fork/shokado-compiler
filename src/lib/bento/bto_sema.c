@@ -9381,8 +9381,8 @@ static void bto_sema_register_builtins(BTOSema* sema) {
 			type->as.domain.name = BTO_SEMA_ARG_TYPES[i].name;
 			type->as.domain.ranges = skd_agg(SKDRanges){ range, 1 };
 		}
-		skd_type_derive(type);
 		skd_type_index(ctx, sema->allocator, type);
+		skd_type_derive(type);
 		sema->types[BTO_SEMA_TYPE_STAGE + i] = type;
 	}
 }

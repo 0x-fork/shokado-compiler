@@ -986,26 +986,6 @@ static SKDBool skd_ir_verify_values(const SKDType* param) {
 	    && skd_ir_verify_ranges(&SKD_TYPE_U32, values);
 }
 
-static SKDBool skd_ir_verify_domain(const SKDType* domain) {
-	const SKDType* const underlying = *skd_slice_data(domain->parts);
-	const SKDRanges ranges = domain->as.domain.ranges;
-	const SKDUint64* const positions = domain->as.domain.positions;
-	const SKDBool real = skd_type_scalar_of(underlying).kind == SKD_SCALAR_KIND_FLOAT;
-	if (skd_slice_length(ranges) == 0 || positions[0] != 0
-	 || !skd_ir_verify_ranges(underlying, ranges))
-	{
-		return false;
-	}
-	for skd_slice_enumerate(i, ranges) {
-		const SKDRange range = skd_slice_load(ranges, i);
-		const SKDUint64 span = real ? 1 : range.high - range.low + 1;
-		if (positions[i + 1] != skd_type_domain_advance(positions[i], span)) {
-			return false;
-		}
-	}
-	return true;
-}
-
 static SKDBool skd_ir_verify_order(const SKDType* enumeration) {
 	const SKDEnumerator* const enums = skd_slice_data(enumeration->as.enumeration.enums);
 	const SKDUint32* const order = enumeration->as.enumeration.order;
@@ -1016,31 +996,6 @@ static SKDBool skd_ir_verify_order(const SKDType* enumeration) {
 		                        || (enums[last].value == enums[at].value && last >= at))))
 		{
 			return false;
-		}
-	}
-	return true;
-}
-
-static SKDBool skd_ir_verify_runs(const SKDType* enumeration) {
-	const SKDEnums enums = enumeration->as.enumeration.enums;
-	const SKDRanges runs = enumeration->as.enumeration.runs;
-	const SKDUint64* const positions = enumeration->as.enumeration.positions;
-	const SKDLength n_enums = skd_slice_length(enums);
-	const SKDLength n_runs = skd_slice_length(runs);
-	if (n_runs == 0 || positions[0] != 0 || positions[n_runs] != n_enums) {
-		return n_runs == 0 && n_enums == 0;
-	}
-	for (SKDLength i = 0; i < n_runs; i++) {
-		const SKDRange run = skd_slice_load(runs, i);
-		if (positions[i + 1] <= positions[i] || positions[i + 1] > n_enums
-		 || positions[i + 1] - positions[i] - 1 != run.high - run.low)
-		{
-			return false;
-		}
-		for (SKDUint64 at = positions[i]; at < positions[i + 1]; at++) {
-			if ((SKDUint64)skd_slice_addr(enums, at)->value != run.low + (at - positions[i])) {
-				return false;
-			}
 		}
 	}
 	return true;
@@ -1092,9 +1047,11 @@ static SKDBool skd_ir_verify_kind(const SKDType* type) {
 		return (p[0]->kind != SKD_TYPE_KIND_DOMAIN || skd_type_domain_count(p[0]) <= 0xffffffffu)
 		    && skd_type_key_count(p[0]) != 0;
 	case SKD_TYPE_KIND_ENUM:
-		return skd_ir_verify_order(type) && skd_ir_verify_runs(type) && skd_ir_verify_enum_names(type);
+		return skd_ir_verify_order(type) && skd_ir_verify_enum_names(type);
 	case SKD_TYPE_KIND_DOMAIN:
-		return skd_ir_verify_domain(type) && skd_ir_verify_is_name(type->as.domain.name);
+		return skd_slice_length(type->as.domain.ranges) != 0
+		    && skd_ir_verify_ranges(p[0], type->as.domain.ranges)
+		    && skd_ir_verify_is_name(type->as.domain.name);
 	case SKD_TYPE_KIND_STRUCT:
 		return (!skd_type_is_generic(type) || m != 0) && skd_ir_verify_inputs(type)
 		    && skd_ir_verify_field_names(type)
