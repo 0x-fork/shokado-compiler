@@ -946,19 +946,36 @@ def signed_ranges():
 	expect(opt_ir('lower-ranges-signed')).has(r'return \$22$')
 
 
+PARAMS = 222
+
+
 @test
 def parameter_limit():
 	contexts = 'struct C0 { a: u32 }\nstruct C1 { b: u32 }\n'
-	for n in (251, 252):
+	for n in (PARAMS - 2, PARAMS - 1):
 		names = ', '.join('p%d: u32' % i for i in range(n))
 		types = ', '.join(['u32'] * n)
 		for decl in ('fn g(%s) with (c0: C0, c1: C1) {}' % names, 'type G = fn(%s) with (C0, C1);' % types):
 			text = (contexts + decl + '\n').encode()
-			if n == 251:
+			if n == PARAMS - 2:
 				bto_c('-o', NULL, '-', stdin=text)
 			else:
 				expect.fails(bto_c, '-o', NULL, '-', stdin=text,
-					error='functions can have at most 253 parameters')
+					error='functions can have at most %d parameters' % PARAMS)
+
+
+# Each input of an entry point is a parameter of it.
+@test
+def input_limit():
+	for n in (PARAMS, PARAMS + 1):
+		fields = ''.join('\t[[location(%d), interpolate(.Flat)]] v%d: u32,\n' % (i, i) for i in range(n))
+		text = ('struct In {\n%s}\nstruct Out {\n\t[[color(0)]] c: f32x4,\n}\n[[stage(.Fragment)]]\n'
+			'fn main(i: In) -> Out {\n\treturn { f32x4 { 0.0, 0.0, 0.0, 1.0 } };\n}\n' % fields).encode()
+		if n == PARAMS:
+			bto_c('-o', NULL, '-', stdin=text)
+		else:
+			expect.fails(bto_c, '-o', NULL, '-', stdin=text,
+				error='entry points can have at most %d inputs, not %d' % (PARAMS, n))
 
 
 @test

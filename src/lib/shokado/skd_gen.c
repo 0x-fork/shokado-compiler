@@ -111,9 +111,17 @@ enum SKDGenGroupIndex {
 };
 
 static const SKDUint8 SKD_GEN_GROUP_OF[] = {
-#define SKD(name, group) SKD_GEN_GROUP_##group,
+#define SKD(name, group, implicit) SKD_GEN_GROUP_##group,
 #include "tab/lower_pass.inl"
 };
+
+enum {
+	SKD_GEN_IMPLICIT = 0
+#define SKD(name, group, implicit) + (implicit)
+#include "tab/lower_pass.inl"
+};
+
+SKD_STATIC_ASSERT(SKD_GEN_IMPLICIT <= SKD_IR_IMPLICIT, lowerings_fit_the_implicit_parameters);
 
 static const SKDGenGroup SKD_GEN_GROUPS[] = {
 #define SKD(name, text, run) { SKD_STRING_INIT(text), run },

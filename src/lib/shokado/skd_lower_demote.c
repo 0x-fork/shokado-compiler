@@ -105,14 +105,8 @@ static void skd_lower_demote_branch(SKDLowerDemote* demote, const SKDIRBlock* bl
 }
 
 static void skd_lower_demote_call(SKDLowerDemote* demote, SKDIRSlot* slot) {
-	SKDIRPass* const pass = &demote->pass;
-	const SKDUint32 n_operands = (SKDUint32)skd_slice_length(skd_ir_operands(slot->inst));
-	SKDIROperand operands[SKD_IR_LIMIT];
-	for (SKDUint32 i = 0; i < n_operands; i++) {
-		operands[i] = skd_ir_operand(slot->inst, i);
-	}
-	operands[n_operands] = skd_lower_demote_flag(demote);
-	skd_lower_rebuild(pass, slot, SKD_IR_CALL, operands, n_operands + 1);
+	const SKDIROperand flag = skd_lower_demote_flag(demote);
+	skd_lower_add_args(&demote->pass, slot, &flag, 1);
 }
 
 static void skd_lower_demote_helper(SKDLowerDemote* demote, SKDIRSlot* slot) {

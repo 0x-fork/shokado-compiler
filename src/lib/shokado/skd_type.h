@@ -142,7 +142,8 @@ struct SKDStructType {
 };
 
 struct SKDSignatureType {
-	SKDLength arity;
+	SKDUint8  arity;
+	SKDUint8  implicits; // trailing parameters added by lowerings
 	SKDLength contexts;
 	SKDUint64 consts;
 	SKDBool   constant;
@@ -305,7 +306,8 @@ SKD_INLINE SKDBool skd_arg_has_value(SKDArg arg) {
 }
 
 SKD_INLINE SKDLength skd_type_contexts_first(const SKDType* signature) {
-	return signature->as.signature.arity - signature->as.signature.contexts;
+	const SKDSignatureType* const info = &signature->as.signature;
+	return (SKDLength)info->arity - info->implicits - info->contexts;
 }
 
 SKD_INLINE SKDBool skd_type_is_feature(const SKDType* type) {

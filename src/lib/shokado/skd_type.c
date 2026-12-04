@@ -1232,6 +1232,7 @@ static SKDBool skd_type_attributes_equal(const SKDType* lhs, const SKDType* rhs)
 	case SKD_TYPE_KIND_SCALAR:    return skd_type_scalar_equal(lhs->as.scalar, rhs->as.scalar);
 	case SKD_TYPE_KIND_SIGNATURE:
 		return lhs->as.signature.arity == rhs->as.signature.arity
+		    && lhs->as.signature.implicits == rhs->as.signature.implicits
 		    && lhs->as.signature.contexts == rhs->as.signature.contexts
 		    && lhs->as.signature.consts == rhs->as.signature.consts
 		    && lhs->as.signature.constant == rhs->as.signature.constant;
@@ -1270,6 +1271,7 @@ SKDUint64 skd_type_hash(SKDUint64 hash, const SKDType* type) {
 	} else if (type->kind == SKD_TYPE_KIND_SIGNATURE) {
 		hash = skd_hash_u64(skd_hash_u64(hash, type->as.signature.arity), type->as.signature.consts);
 		hash = skd_hash_u64(hash, type->as.signature.contexts);
+		hash = skd_hash_u8(hash, type->as.signature.implicits);
 		hash = skd_hash_u8(hash, type->as.signature.constant);
 	} else if (type->kind == SKD_TYPE_KIND_FUNCTION) {
 		hash = skd_hash_string(hash, type->as.function);

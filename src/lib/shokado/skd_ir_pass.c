@@ -355,7 +355,8 @@ SKDIRValue skd_ir_pass_add_params(SKDIRPass* pass, const SKDType* const* types, 
 		skd_ir_edit_define(&pass->editor, first + (SKDIRValue)i, types[i], SKD_NULLPTR);
 	}
 	value.parts = skd_agg(SKDTypes){ parts, n_parts + count };
-	value.as.signature.arity += count;
+	value.as.signature.arity = (SKDUint8)(value.as.signature.arity + count);
+	value.as.signature.implicits = (SKDUint8)(value.as.signature.implicits + count);
 	skd_type_intern(&pass->module->types, ctx, value, &fn->symbol.type);
 	fn->args = skd_agg(SKDIRValues){ values, n_args + count };
 	return first;

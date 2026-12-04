@@ -1047,8 +1047,10 @@ static SKDBool skd_ir_verify_kind(const SKDType* type) {
 		    || skd_ir_verify_first(&SKD_TYPE_KINDS[SKD_TYPE_KIND_IMAGE], p[0]);
 	case SKD_TYPE_KIND_SIGNATURE: {
 		const SKDLength arity = type->as.signature.arity;
-		return arity <= SKD_IR_PARAMS
-		    && type->as.signature.contexts <= arity
+		const SKDLength implicits = type->as.signature.implicits;
+		return implicits <= SKD_IR_IMPLICIT && implicits <= arity
+		    && arity - implicits <= SKD_IR_PARAMS
+		    && type->as.signature.contexts <= arity - implicits
 		    && (arity >= 64 || type->as.signature.consts >> arity == 0);
 	}
 	case SKD_TYPE_KIND_TUPLE: return n <= SKD_IR_LIMIT;

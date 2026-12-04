@@ -379,8 +379,9 @@ typedef const SKDType* (*SKDIRTypeOf)(const void* udata, SKDIRValue value);
 #define SKD_IR_TEMPLATE_NONE 0xffffffffu
 
 // Maximum number of operands or results of one instruction.
-#define SKD_IR_LIMIT  255
-#define SKD_IR_PARAMS (SKD_IR_LIMIT - 2)
+#define SKD_IR_LIMIT    255
+#define SKD_IR_IMPLICIT 32
+#define SKD_IR_PARAMS   (SKD_IR_LIMIT - 1 - SKD_IR_IMPLICIT)
 
 // Maximum number of samples of a multisampled image.
 #define SKD_IR_SAMPLE_LIMIT 64

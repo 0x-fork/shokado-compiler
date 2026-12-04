@@ -291,6 +291,7 @@ static void skd_ir_image_visit(SKDIRImage* image, const SKDType** type) {
 		skd_memory_copy(&bytes[0], &object->as.signature.constant, 1);
 	}
 	if ((bytes[0] | bytes[1]) > 1 || object->kind >= SKD_TYPE_KIND_COUNT
+	 || (object->kind == SKD_TYPE_KIND_SIGNATURE && object->as.signature.implicits != 0)
 	 || !skd_ir_image_fits_payload(object))
 	{
 		skd_ir_image_damaged(image);

@@ -8285,12 +8285,19 @@ static void bto_sema_check_bindings(BTOSema* sema, const BTOASTNode* type, SKDIR
 	const BTOASTNodes fields = bto_ast_fields(structure);
 	const BTOASTNode* last = SKD_NULLPTR;
 	SKDUint64 distances = 0;
+	SKDUint64 params = 0;
 	for skd_slice_enumerate(i, fields) {
 		bto_sema_check_binding(sema, &slots, fields, i, stage, output, &distances, &last);
+		const SKDIRBind kind = bto_sema_bind_of(skd_slice_load(fields, i));
+		params += skd_ir_bind_row(kind)->set == SKD_IR_SET_NONE;
 	}
 	if (distances > SKD_IR_DISTANCE_LIMIT) {
 		bto_sema_error(sema, last, "expected at most {} clip and cull distances but found {}",
 			(SKDUint64)SKD_IR_DISTANCE_LIMIT, distances);
+	}
+	if (!output && params > SKD_IR_PARAMS) {
+		bto_sema_error(sema, type, "entry points can have at most {} inputs, not {}",
+			(SKDUint64)SKD_IR_PARAMS, params);
 	}
 	skd_release_scratch_table(sema->ctx, &slots);
 }

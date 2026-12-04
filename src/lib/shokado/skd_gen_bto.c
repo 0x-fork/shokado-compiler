@@ -196,7 +196,9 @@ static void skd_gen_bto_write_attributes(SKDGenBTO* gen, const SKDType* type) {
 		skd_gen_bto_line(gen, "t.as.param.values.length = {};\n", skd_slice_length(values));
 	} else if (type->kind == SKD_TYPE_KIND_SIGNATURE) {
 		const SKDUint64 contexts = type->as.signature.contexts;
+		const SKDUint64 implicits = type->as.signature.implicits;
 		skd_gen_bto_line(gen, "t.as.signature.arity = {};\n", (SKDUint64)type->as.signature.arity);
+		skd_gen_bto_line(gen, "t.as.signature.implicits = {};\n", implicits);
 		skd_gen_bto_line(gen, "t.as.signature.contexts = {};\n", contexts);
 		skd_gen_bto_line(gen, "t.as.signature.consts = {};\n", type->as.signature.consts);
 		skd_gen_bto_line(gen, "t.as.signature.constant = {};\n", type->as.signature.constant);

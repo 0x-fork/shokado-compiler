@@ -252,6 +252,21 @@ SKD_INLINE void skd_lower_rebuild(SKDIRPass* pass, SKDIRSlot* slot, SKDIROpcode 
 	pass->changed++;
 }
 
+// Append implicit arguments to a call. Room for them is left by SKD_IR_IMPLICIT.
+SKD_INLINE void skd_lower_add_args(SKDIRPass* pass, SKDIRSlot* slot, const SKDIROperand* args,
+                                   SKDUint32 count)
+{
+	const SKDUint32 n_operands = (SKDUint32)skd_slice_length(skd_ir_operands(slot->inst));
+	SKDIROperand operands[SKD_IR_LIMIT];
+	for (SKDUint32 i = 0; i < n_operands; i++) {
+		operands[i] = skd_ir_operand(slot->inst, i);
+	}
+	for (SKDUint32 i = 0; i < count; i++) {
+		operands[n_operands + i] = args[i];
+	}
+	skd_lower_rebuild(pass, slot, SKD_IR_CALL, operands, n_operands + count);
+}
+
 SKD_INLINE void skd_lower_finish(SKDLower* lower, SKDIROpcode opcode, SKDIROperand a,
                                  SKDIROperand b)
 {

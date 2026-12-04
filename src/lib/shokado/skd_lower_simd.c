@@ -665,7 +665,6 @@ static void skd_lower_simd_groups_function(SKDIRPass* pass) {
 	SKDLowerGroups* const groups = (SKDLowerGroups*)pass;
 	SKDIRFunction* const fn = pass->function;
 	const SKDUint16 effect = pass->effects[groups->index];
-	SKDIROperand operands[SKD_IR_LIMIT];
 	if (!(effect & SKD_LOWER_SIMD_GROUPS)) {
 		return;
 	} else if (fn->stage != SKD_IR_STAGE_NONE) {
@@ -682,18 +681,12 @@ static void skd_lower_simd_groups_function(SKDIRPass* pass) {
 			const SKDUint32 index = opcode == SKD_IR_INPUT || opcode == SKD_IR_CALL
 				? skd_ir_index(inst, 0)
 				: 0;
-			const SKDUint32 n_operands = (SKDUint32)skd_slice_length(skd_ir_operands(inst));
 			if (opcode == SKD_IR_INPUT && index == SKD_IR_CONTEXT_SIMDGROUPID) {
 				skd_ir_pass_remove(pass, inst, groups->values[0]);
 			} else if (opcode == SKD_IR_INPUT && index == SKD_IR_CONTEXT_SIMDGROUPCOUNT) {
 				skd_ir_pass_remove(pass, inst, groups->values[1]);
 			} else if (opcode == SKD_IR_CALL && (pass->effects[index] & SKD_LOWER_SIMD_GROUPS)) {
-				for (SKDUint32 i = 0; i < n_operands; i++) {
-					operands[i] = skd_ir_operand(inst, i);
-				}
-				operands[n_operands] = groups->values[0];
-				operands[n_operands + 1] = groups->values[1];
-				skd_lower_rebuild(pass, slot, SKD_IR_CALL, operands, n_operands + 2);
+				skd_lower_add_args(pass, slot, groups->values, 2);
 			}
 		}
 	}
