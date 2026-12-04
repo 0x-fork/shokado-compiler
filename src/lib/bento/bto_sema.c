@@ -4040,40 +4040,87 @@ static void bto_sema_check_caller(BTOSemaSamplers* samplers, const BTOASTNode* f
 	}
 }
 
+typedef struct BTOSemaWorkgroups BTOSemaWorkgroups;
+
+// The functions declaring workgroup memory that each function calls, itself included, as a set over
+// the functions declaring it. Each set is the join of the sets of its callees. Callees come first
+// in the order of the walks.
+struct BTOSemaWorkgroups {
+	SKDUint32* member; // place of each walk in the sets plus 1, or 0
+	SKDUint64* bytes;  // declared by each member
+	SKDUint64* sets;   // 'words' words for each walk
+	SKDLength  words;
+};
+
+static SKDBool bto_sema_has_limits(const BTOSema* sema) {
+	for skd_vec_each(const SKDUint32, walk, sema->order) {
+		if (bto_ast_attr(sema->walks.keys[*walk], BTO_ATTR_WORKGROUP_LIMIT)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void bto_sema_find_workgroups(BTOSema* sema, BTOSemaWorkgroups* groups,
+                                     const SKDAllocator* allocator)
+{
+	SKDContext* const ctx = sema->ctx;
+	const BTOSemaEdge* const end = sema->edges + skd_vec_length(sema->edges);
+	const SKDLength n_walks = skd_vec_length(sema->walks.values);
+	SKDLength members = 0;
+	groups->member = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, n_walks + 1, true);
+	groups->bytes = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint64, n_walks + 1, true);
+	for skd_vec_each(const SKDUint32, walk, sema->order) {
+		const BTOASTNode* const fn = sema->walks.keys[*walk];
+		for (const BTOSemaEdge* edge = &sema->edges[sema->walks.values[*walk].first];
+		     edge != end && edge->caller == fn; edge++)
+		{
+			if (!edge->callee && edge->site->kind == BTO_AST_DECL) {
+				groups->member[*walk] = groups->member[*walk] ? groups->member[*walk] : ++members;
+				groups->bytes[groups->member[*walk] - 1] += edge->site->resolved->size;
+			}
+		}
+	}
+	groups->words = (members + 63) / 64;
+	groups->sets = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint64, n_walks * groups->words + 1, true);
+	for skd_vec_each(const SKDUint32, walk, sema->order) {
+		const BTOASTNode* const fn = sema->walks.keys[*walk];
+		SKDUint64* const set = &groups->sets[*walk * groups->words];
+		const SKDUint32 member = groups->member[*walk];
+		if (member != 0) {
+			set[(member - 1) / 64] |= 1ull << (member - 1) % 64;
+		}
+		for (const BTOSemaEdge* edge = &sema->edges[sema->walks.values[*walk].first];
+		     edge != end && edge->caller == fn; edge++)
+		{
+			const SKDUint64* const called = edge->callee
+				? &groups->sets[bto_sema_intern_walk(sema, edge->callee) * groups->words]
+				: set;
+			for (SKDLength i = 0; i < groups->words; i++) {
+				set[i] |= called[i];
+			}
+		}
+	}
+}
+
 // Check the workgroup memory declared in an entry point and in the functions called from it against
 // the workgroup limit of the entry point. Each declaration is counted once however many times the
 // function it is declared in is called.
-static void bto_sema_check_limit(BTOSema* sema, const BTOASTNode* entry) {
-	SKDContext* const ctx = sema->ctx;
+static void bto_sema_check_limit(BTOSema* sema, const BTOSemaWorkgroups* groups, SKDUint32 walk) {
+	const BTOASTNode* const entry = sema->walks.keys[walk];
 	const BTOASTNode* const attr = bto_ast_attr(entry, BTO_ATTR_WORKGROUP_LIMIT);
-	const BTOSemaEdge* const end = sema->edges + skd_vec_length(sema->edges);
+	const SKDUint64* const set = &groups->sets[walk * groups->words];
 	const BTOASTNode* arg = SKD_NULLPTR;
 	SKDUint64 limit = 0;
 	SKDUint64 bytes = 0;
 	if (!attr || !bto_ast_find_arg_value(attr, 0, 0, &arg, &limit)) {
 		return;
 	}
-	SKDBitset seen = skd_acquire_scratch_bitset(ctx, skd_vec_length(sema->walks.values));
-	SKDVec(SKDUint32) stack = skd_acquire_scratch_vec(ctx, SKDUint32, 16);
-	skd_vec_push(ctx, stack, bto_sema_intern_walk(sema, entry));
-	while (skd_vec_length(stack) != 0) {
-		const SKDUint32 walk = skd_vec_pop(stack);
-		const BTOASTNode* const fn = sema->walks.keys[walk];
-		const BTOSemaEdge* edge = &sema->edges[sema->walks.values[walk].first];
-		if (skd_bitset_test(&seen, walk)) {
-			continue;
-		}
-		skd_bitset_mark(&seen, walk);
-		for (; edge != end && edge->caller == fn; edge++) {
-			if (edge->callee) {
-				skd_vec_push(ctx, stack, bto_sema_intern_walk(sema, edge->callee));
-			} else if (edge->site->kind == BTO_AST_DECL) {
-				bytes += edge->site->resolved->size;
-			}
+	for (SKDLength i = 0; i < groups->words; i++) {
+		for (SKDUint64 bits = set[i]; bits != 0; bits &= bits - 1) {
+			bytes += groups->bytes[i * 64 + skd_ctz(bits)];
 		}
 	}
-	skd_release_scratch_vec(ctx, stack);
-	skd_release_scratch_bitset(ctx, &seen);
 	if (bytes > limit) {
 		bto_sema_error(sema, attr, "workgroup memory used by '{}' is {} bytes and larger than the "
 			"limit of {}", bto_ast_ref(entry)->name, bytes, limit);
@@ -4107,10 +4154,19 @@ static void bto_sema_check_calls(BTOSema* sema) {
 	skd_acquire_scratch_map(ctx, &samplers.summaries, 16);
 	samplers.paths = skd_acquire_scratch_table(ctx);
 	samplers.full = false;
+	SKDArena* const scratch = skd_acquire_scratch(ctx);
+	BTOSemaWorkgroups groups;
+	const SKDBool limits = bto_sema_has_limits(sema);
+	if (limits) {
+		bto_sema_find_workgroups(sema, &groups, &scratch->allocator);
+	}
 	for skd_vec_each(const SKDUint32, walk, sema->order) {
 		bto_sema_check_caller(&samplers, sema->walks.keys[*walk], sema->walks.values[*walk].first);
-		bto_sema_check_limit(sema, sema->walks.keys[*walk]);
+		if (limits) {
+			bto_sema_check_limit(sema, &groups, *walk);
+		}
 	}
+	skd_release_scratch(ctx, scratch);
 	skd_release_scratch_table(ctx, &samplers.paths);
 	skd_release_scratch_map(ctx, &samplers.summaries);
 	skd_release_scratch_vec(ctx, samplers.steps);

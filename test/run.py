@@ -731,6 +731,20 @@ def nonuniform_chains():
 		scales(name, 500, compiled(name, rotated, '--gen=' + target, '--entry=main'))
 
 
+def nested_rows(n):
+	return ('[[layout(.Scalar)]]\nstruct Tight { data: %su32 }\n'
+		'struct Data { [[storage(0)]] out: [array; _]u32, [[constant(1)]] tight: Tight }\n'
+		'[[stage(.Compute), workgroup_size(1)]]\n'
+		'fn main(d: Data) { d.out[0] = d.tight.data%s; }\n' % ('[array; 2]' * n, '[0]' * n))
+
+
+# DXIL checks that constant buffer fields stay within their rows in time that grows with the type,
+# however deep its arrays are nested.
+@test
+def dxil_nested_rows():
+	scales('dxil-rows', 7, compiled('dxil-rows', nested_rows, '--gen=dxil', '--entry=main'))
+
+
 def input_chain(n):
 	lets = ''.join('\tlet a%d: f32 = 0.0;\n' % k for k in range(n + 1))
 	moves = ''.join('\t\ta%d = a%d;\n' % (k, k - 1) for k in range(n, 0, -1))
@@ -814,6 +828,24 @@ def const_chain(n):
 @test
 def const_fn_chain():
 	scales('const-chain', 1000, compiled('const-chain', const_chain))
+
+
+def limited_entries(n):
+	chain = ['fn h%d(i: u32) -> u32 with (group: std::WorkGroup) { '
+		'let w: workgroup [array; 4]u32; w[i %% 4] = i; return w[0]; }' % n]
+	chain += ['fn h%d(i: u32) -> u32 with (group: std::WorkGroup) { return h%d(i) + 1; }' % (k, k + 1)
+		for k in range(n - 1, -1, -1)]
+	entries = ['[[stage(.Compute), workgroup_size(1), workgroup_limit(1024)]] '
+		'fn e%d(cs: D) with (group: std::WorkGroup) { cs.out[0] = h0(%d); }' % (e, e) for e in range(n)]
+	return '\n'.join(['import std;', 'struct D { [[storage(0)]] out: [array; _]u32 }']
+		+ chain + entries) + '\n'
+
+
+# The workgroup memory under many entry points with a limit, all calling one long chain, is summed
+# in time that grows with the program.
+@test
+def workgroup_limits():
+	scales('limits', 2000, compiled('limits', limited_entries))
 
 
 def shared_bindings(n):

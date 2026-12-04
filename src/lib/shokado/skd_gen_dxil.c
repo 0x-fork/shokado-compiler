@@ -211,6 +211,7 @@ struct SKDDXIL {
 	SKDIRBindCounts         counts;
 	SKDUint32               immediates;
 	SKDVec(SKDDXILValue)    values;
+	SKDTable                rows; // whether each aggregate fits its rows, by type and row
 	SKDBitset               nonuniform;
 	SKDDXILDeps             outputs_deps;
 	SKDUint32               context_inputs[SKD_IR_CONTEXT_COUNT];
@@ -551,22 +552,9 @@ static SKDBool skd_dxil_members_in_rows(SKDContext* ctx, SKDTable* seen, const S
 	return true;
 }
 
-static SKDBool skd_dxil_in_rows(SKDContext* ctx, SKDTable* seen, const SKDType* type, SKDUint64 at)
+static SKDBool skd_dxil_elements_in_rows(SKDContext* ctx, SKDTable* seen, const SKDType* type,
+                                         SKDUint64 at)
 {
-	type = skd_type_underlying(type);
-	const SKDUint64 row = at % 16;
-	const SKDUint64 key = skd_hash_u64(skd_hash_key(type), row);
-	SKDUint32 found = 0;
-	if (type->kind == SKD_TYPE_KIND_STRUCT && skd_table_find_key(seen, key, &found)) {
-		return found != 0;
-	} else if (type->kind == SKD_TYPE_KIND_STRUCT) {
-		const SKDBool fits = skd_dxil_members_in_rows(ctx, seen, type, at);
-		skd_table_insert(ctx, seen, key, fits);
-		return fits;
-	} else if (type->kind != SKD_TYPE_KIND_MATRIX && !skd_type_elem(type)) {
-		const SKDUint64 size = type->size;
-		return size > 16 ? row == 0 : row + size <= 16;
-	}
 	const SKDUint64 stride = skd_layout_stride(type);
 	const SKDType* const part = skd_type_member(type, 0);
 	for (SKDUint64 n = SKD_MIN(skd_type_length(type), 16), i = 0; i < n; i++) {
@@ -577,15 +565,32 @@ static SKDBool skd_dxil_in_rows(SKDContext* ctx, SKDTable* seen, const SKDType* 
 	return true;
 }
 
-static SKDBool skd_dxil_fits_rows(SKDDXIL* dxil, const SKDType* type, SKDUint64 at) {
-	SKDContext* const ctx = dxil->base.ctx;
-	if (skd_gen_buffer_layout(type) != SKD_LAYOUT_SCALAR) {
-		return true;
+// Whether every scalar of a type starting at 'at' stays within a 16-byte row. Aggregates are
+// remembered by type and row for the generator.
+static SKDBool skd_dxil_in_rows(SKDContext* ctx, SKDTable* seen, const SKDType* type, SKDUint64 at)
+{
+	type = skd_type_underlying(type);
+	const SKDUint64 row = at % 16;
+	const SKDUint64 key = skd_hash_u64(skd_hash_key(type), row);
+	const SKDBool leaf = type->kind != SKD_TYPE_KIND_STRUCT && type->kind != SKD_TYPE_KIND_MATRIX
+	                  && !skd_type_elem(type);
+	SKDUint32 found = 0;
+	if (leaf) {
+		const SKDUint64 size = type->size;
+		return size > 16 ? row == 0 : row + size <= 16;
+	} else if (skd_table_find_key(seen, key, &found)) {
+		return found != 0;
 	}
-	SKDTable seen = skd_acquire_scratch_table(ctx);
-	const SKDBool fits = skd_dxil_in_rows(ctx, &seen, type, at);
-	skd_release_scratch_table(ctx, &seen);
+	const SKDBool fits = type->kind == SKD_TYPE_KIND_STRUCT
+		? skd_dxil_members_in_rows(ctx, seen, type, at)
+		: skd_dxil_elements_in_rows(ctx, seen, type, at);
+	skd_table_insert(ctx, seen, key, fits);
 	return fits;
+}
+
+static SKDBool skd_dxil_fits_rows(SKDDXIL* dxil, const SKDType* type, SKDUint64 at) {
+	return skd_gen_buffer_layout(type) != SKD_LAYOUT_SCALAR
+	    || skd_dxil_in_rows(dxil->base.ctx, &dxil->rows, type, at);
 }
 
 static SKDDXILResource skd_dxil_constants(SKDDXIL* dxil, SKDString name, SKDUint32 body,
@@ -2475,7 +2480,7 @@ static void skd_dxil_run(void* udata, SKDLLVMBCGen* gen, const SKDIRFunction* en
 #define SKD_DXIL_SCRATCH(o, V, H, M, S) \
 	V(o, inputs, SKDDXILElement, 8) V(o, outputs, SKDDXILElement, 8) \
 	V(o, resources, SKDDXILResource, 8) V(o, resource_of, SKDUint32, 16) \
-	V(o, sampler_of, SKDUint32, 16) V(o, values, SKDDXILValue, 64)
+	V(o, sampler_of, SKDUint32, 16) V(o, values, SKDDXILValue, 64) H(o, rows)
 
 static void skd_dxil_execute(void* udata) {
 	SKDDXIL* const dxil = (SKDDXIL*)udata;
