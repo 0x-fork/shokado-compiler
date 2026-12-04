@@ -48,5 +48,5 @@ SKD_LOWER_EACH(spill)
 void skd_lower_spill(SKDIRModule* module, SKDLowerFlags flags, SKDContext* ctx) {
 	(void)flags;
 	SKDIRPass pass;
-	skd_lower_run(&pass, module, ctx, skd_lower_spill_function);
+	skd_lower_run(&pass, module, ctx, skd_lower_spill_function, SKD_NULLPTR);
 }

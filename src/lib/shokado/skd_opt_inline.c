@@ -452,7 +452,8 @@ static void skd_opt_inline_function(SKDIRPass* pass) {
 	pass->loop = SKD_NULLPTR;
 	pass->exits = skd_agg(SKDIRInsts){ SKD_NULLPTR, 0 };
 	in->depth = 0;
-	in->has_const_ops = skd_ir_has_const_ops(pass->function);
+	in->has_const_ops = (skd_ir_summary(pass->module, pass->function, pass->ctx)->flags
+	                     & SKD_IR_SUMMARY_CONST_OPS) != 0;
 	skd_vec_clear(in->allocas);
 	skd_ir_pass_each_block(pass, body, skd_opt_inline_walk);
 	if (skd_vec_length(in->allocas) == 0) {
@@ -470,10 +471,8 @@ static void skd_opt_inline_module(SKDIRModule* module, SKDLength* inlined, SKDBo
 	const SKDIRFunctions functions = module->functions;
 	const SKDType boolean = skd_type_scalar(SKD_SCALAR_KIND_BOOL, 32);
 	const SKDLength n_callees = skd_slice_length(functions) + 1;
-	SKDOptCallee module_info;
 	SKDOptInline in;
 	skd_memory_fill(&in, 0, sizeof in);
-	skd_memory_fill(&module_info, 0, sizeof module_info);
 	in.ceiling = SKD_OPT_INLINE_CEILING;
 	in.always_only = always_only;
 	skd_ir_pass_init(&in.pass, module, ctx);
@@ -487,13 +486,13 @@ static void skd_opt_inline_module(SKDIRModule* module, SKDLength* inlined, SKDBo
 	in.allocas = skd_acquire_scratch_vec(in.pass.ctx, SKDIRSlot, 8);
 	skd_ir_pass_effects(&in.pass);
 	const SKDIRFunctions lists[2] = { functions, module->templates };
+	SKDUint64 units = 0;
 	for (SKDLength i = 0; i < 2; i++) {
 		for skd_slice_each(SKDIRFunction* const, elem, lists[i]) {
-			const SKDIRBlock* const body = skd_ir_body(*elem);
-			skd_opt_inline_measure(module, *elem, &module_info, body, 0, 0, &module_info.n_edges);
+			units += skd_ir_summary(module, *elem, ctx)->units;
 		}
 	}
-	in.units_left = (SKDUint64)module_info.units * SKD_OPT_INLINE_GROWTH + SKD_OPT_INLINE_BASE;
+	in.units_left = units * SKD_OPT_INLINE_GROWTH + SKD_OPT_INLINE_BASE;
 	// Order functions with callees first, as every callee has to be final by the time it is cloned.
 	for skd_slice_enumerate(i, functions) {
 		SKDIRFunction* const fn = skd_slice_load(functions, in.pass.order[i]);

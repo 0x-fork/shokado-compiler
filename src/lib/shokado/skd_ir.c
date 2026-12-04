@@ -520,6 +520,7 @@ void skd_ir_rebuild(SKDIRModule* module, SKDContext* ctx, SKDIRFunction* fn, SKD
                     SKDIROpcode opcode, const SKDIROperand* operands, SKDUint32 count)
 {
 	const SKDIRInst* const inst = slot->inst;
+	skd_ir_edited(module, fn);
 	const SKDIRValue result = skd_ir_result(inst);
 	const SKDUint32 results = skd_ir_result_count(module, fn, inst);
 	const SKDAllocator* const allocator = &module->arena.allocator;
@@ -609,25 +610,6 @@ static SKDBool skd_ir_breaks(const SKDIRFunction* fn, const SKDIRBlock* block) {
 	return false;
 }
 
-typedef struct SKDIRUnsetRead SKDIRUnsetRead;
-
-struct SKDIRUnsetRead {
-	const SKDIRModule* module;
-	const SKDIRGlobal* global;
-};
-
-static SKDBool skd_ir_check_unset_read(void* udata, SKDIRInst* inst) {
-	SKDIRUnsetRead* const read = (SKDIRUnsetRead*)udata;
-	const SKDIRGlobal* const global = skd_ir_opcode(inst) == SKD_IR_GLOBAL
-		? skd_slice_load(read->module->globals, skd_ir_index(inst, 0))
-		: SKD_NULLPTR;
-	if (global && skd_ir_global_is_unset(global)) {
-		read->global = global;
-		return false;
-	}
-	return true;
-}
-
 static SKDIRSymbol* skd_ir_symbol_at(SKDIRModule* module, SKDUint32 kind, SKDLength id) {
 	if (kind == SKD_IR_SYMBOL_FUNCTION) {
 		return &skd_slice_load(module->functions, id)->symbol;
@@ -698,21 +680,127 @@ SKDBool skd_ir_find_symbol(SKDIRModule* module, SKDContext* ctx, SKDString name,
 	return false;
 }
 
-SKDBool skd_ir_has_const_ops(const SKDIRFunction* fn) {
-	for skd_slice_each(SKDIRBlock* const, block, fn->blocks) {
-		for skd_slice_each(const SKDIRSlot, slot, (*block)->insts) {
-			if (SKD_IR_OPCODES[skd_ir_opcode(slot->inst)].phase == SKD_IR_PHASE_CONST) {
-				return true;
-			}
-		}
+typedef struct SKDIRSummarize SKDIRSummarize;
+
+struct SKDIRSummarize {
+	SKDContext*          ctx;
+	const SKDIRModule*   module;
+	const SKDIRFunction* function;
+	SKDIRSummary*        summary;
+	SKDVec(SKDUint32)    calls;
+	SKDVec(SKDUint32)    globals;
+};
+
+static SKDBool skd_ir_summarize(void* udata, SKDIRInst* inst) {
+	SKDIRSummarize* const s = (SKDIRSummarize*)udata;
+	SKDIRSummary* const summary = s->summary;
+	const SKDIROpcode op = skd_ir_opcode(inst);
+	const SKDUint32 effect = skd_ir_effect(inst);
+	const SKDBool memory = op == SKD_IR_LOAD || op == SKD_IR_STORE;
+	const SKDType* const ref =
+		skd_ir_value_type(s->function, memory ? skd_ir_index(inst, 0) : SKD_IR_VALUE_NONE);
+	summary->opcodes[op / 64] |= 1ull << op % 64;
+	summary->insts++;
+	summary->units += 1u + skd_ir_result_count(s->module, s->function, inst)
+	                + skd_slice_length(skd_ir_operands(inst));
+	summary->flags |= SKD_IR_OPCODES[op].phase == SKD_IR_PHASE_CONST ? SKD_IR_SUMMARY_CONST_OPS : 0;
+	summary->flags |= op == SKD_IR_RETURN ? SKD_IR_SUMMARY_RETURNS : 0;
+	if (op == SKD_IR_GLOBAL) {
+		skd_vec_push(s->ctx, s->globals, skd_ir_index(inst, 0));
 	}
-	return false;
+	if (op == SKD_IR_CALL) {
+		skd_vec_push(s->ctx, s->calls, skd_ir_index(inst, 0));
+	} else if (op == SKD_IR_IMGLOAD || (op == SKD_IR_LOAD && !skd_type_in(ref, SKD_SPACE_CONSTANT))) {
+		summary->effects |= SKD_IR_PASS_EFFECT_READS;
+	} else if ((effect & SKD_IR_EFFECT_IMPURE) && (op < SKD_IR_IF || op == SKD_IR_KILL)) {
+		summary->effects |= SKD_IR_PASS_EFFECT_IMPURE;
+	}
+	summary->effects |= (SKDUint16)(effect & SKD_IR_EFFECT_CONVERGENT);
+	if (op == SKD_IR_DEMOTE) {
+		summary->effects |= SKD_IR_PASS_EFFECT_DEMOTES;
+	} else if (op == SKD_IR_KILL) {
+		summary->effects |= SKD_IR_PASS_EFFECT_KILLS;
+	} else if (op == SKD_IR_ISHELPERLANE) {
+		summary->effects |= SKD_IR_PASS_EFFECT_HELPER;
+	} else if (op == SKD_IR_IMGSTORE || (op == SKD_IR_STORE && !skd_type_in(ref, SKD_SPACE_THREAD))) {
+		summary->effects |= SKD_IR_PASS_EFFECT_WRITES;
+	} else if (op == SKD_IR_INPUT && skd_ir_index(inst, 0) == SKD_IR_CONTEXT_SIMDGROUPID) {
+		summary->effects |= SKD_IR_PASS_EFFECT_GROUP_ID;
+	} else if (op == SKD_IR_INPUT && skd_ir_index(inst, 0) == SKD_IR_CONTEXT_SIMDGROUPCOUNT) {
+		summary->effects |= SKD_IR_PASS_EFFECT_GROUP_COUNT;
+	}
+	return true;
 }
 
-const SKDIRGlobal* skd_ir_find_unset(const SKDIRModule* module, const SKDIRFunction* fn) {
-	SKDIRUnsetRead read = { module, SKD_NULLPTR };
-	skd_ir_visit(fn, skd_ir_body(fn), skd_ir_check_unset_read, &read);
-	return read.global;
+const SKDIRSummary* skd_ir_summary(SKDIRModule* module, const SKDIRFunction* fn, SKDContext* ctx) {
+	SKDIRSummaries* const summaries = &module->summaries;
+	const SKDAllocator* const allocator = &module->arena.allocator;
+	SKDUint32 found = 0;
+	SKDIRSummarize s;
+	if (!summaries->keys) {
+		skd_map_new(ctx, summaries, allocator, skd_acquire_seed(ctx), 16);
+	}
+	if (!skd_map_find(skd_pointer, summaries, fn, &found)) {
+		SKDIRSummary blank;
+		skd_memory_fill(&blank, 0, sizeof blank);
+		blank.stale = true;
+		found = (SKDUint32)skd_vec_length(summaries->keys);
+		skd_map_insert(ctx, skd_pointer, summaries, fn, blank);
+	}
+	SKDIRSummary* const summary = &summaries->values[found];
+	if (!summary->stale && summary->epoch == module->epoch) {
+		return summary;
+	}
+	SKDUint32* const names = summary->names;
+	const SKDLength capacity = summary->capacity;
+	skd_memory_fill(summary, 0, sizeof *summary);
+	summary->epoch = module->epoch;
+	summary->effects = skd_ir_body(fn) ? 0 : SKD_IR_PASS_EFFECT_IMPURE;
+	s.ctx = ctx;
+	s.module = module;
+	s.function = fn;
+	s.summary = summary;
+	s.calls = skd_acquire_scratch_vec(ctx, SKDUint32, 16);
+	s.globals = skd_acquire_scratch_vec(ctx, SKDUint32, 16);
+	skd_ir_visit(fn, skd_ir_body(fn), skd_ir_summarize, &s);
+	summary->calls = skd_vec_length(s.calls);
+	summary->count = summary->calls + skd_vec_length(s.globals);
+	summary->names = names;
+	summary->capacity = capacity;
+	if (summary->count > capacity) {
+		summary->names = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, summary->count, false);
+		summary->capacity = summary->count;
+	}
+	for (SKDLength i = 0; i < summary->count; i++) {
+		summary->names[i] = i < summary->calls ? s.calls[i] : s.globals[i - summary->calls];
+	}
+	skd_release_scratch_vec(ctx, s.globals);
+	skd_release_scratch_vec(ctx, s.calls);
+	return summary;
+}
+
+void skd_ir_edited(const SKDIRModule* module, const SKDIRFunction* fn) {
+	SKDIRSummaries* const summaries = &((SKDIRModule*)module)->summaries;
+	SKDUint32 found = 0;
+	if (summaries->keys && skd_map_find(skd_pointer, summaries, fn, &found)) {
+		summaries->values[found].stale = true;
+	}
+}
+
+void skd_ir_renumbered(SKDIRModule* module) {
+	module->epoch++;
+}
+
+const SKDIRGlobal* skd_ir_find_unset(SKDIRModule* module, const SKDIRFunction* fn, SKDContext* ctx)
+{
+	const SKDIRSummary* const summary = skd_ir_summary(module, fn, ctx);
+	for (SKDLength i = summary->calls; i < summary->count; i++) {
+		const SKDIRGlobal* const global = skd_slice_load(module->globals, summary->names[i]);
+		if (skd_ir_global_is_unset(global)) {
+			return global;
+		}
+	}
+	return SKD_NULLPTR;
 }
 
 static SKDBool skd_ir_add_uses(void* udata, SKDIRInst* inst) {
@@ -868,6 +956,7 @@ SKDUint32 skd_ir_block_fast(const SKDIRBlock* block) {
 }
 
 void skd_ir_inst_erase(const SKDIRModule* module, SKDIRFunction* fn, const SKDIRInst* inst) {
+	skd_ir_edited(module, fn);
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
 	const SKDIRValue result = skd_ir_result(inst);
 	const SKDUint32 count = skd_ir_result_count(module, fn, inst);
@@ -2445,6 +2534,7 @@ static SKDBool skd_ir_function_end_(SKDIRBuilder* builder) {
 	for (SKDLength i = 0; i < params; i++) {
 		skd_slice_store(fn->args, i, (SKDIRValue)(i + 1));
 	}
+	skd_ir_edited(builder->module, fn);
 	insertion->function = SKD_NULLPTR;
 	skd_ir_builder_release(builder);
 	return true;
@@ -3749,6 +3839,7 @@ void skd_ir_editor_fini(SKDIREditor* editor) {
 
 void skd_ir_edit_begin(SKDIREditor* editor, SKDIRFunction* function) {
 	editor->function = function;
+	editor->rewritten = false;
 	editor->values = skd_slice_length(function->values);
 	editor->capacity = skd_slice_length(function->blocks);
 	skd_vec_clear(editor->infos);
@@ -3897,10 +3988,18 @@ static SKDBool skd_ir_edit_sort(SKDIREditor* editor) {
 	return ok;
 }
 
+// Allocas stay at the top of the body until an edit or a rewrite of the body moves them.
 static void skd_ir_edit_hoist_allocas(SKDIREditor* editor) {
 	SKDIRBlock* const body = skd_ir_body(editor->function);
 	SKDIRSlot* const insts = skd_slice_data(body->insts);
+	SKDBool moved = editor->rewritten;
 	SKDLength n_allocas = 0;
+	for skd_vec_each(const SKDIREdit, edit, editor->edits) {
+		moved |= edit->block == body;
+	}
+	if (!moved) {
+		return;
+	}
 	for skd_slice_each(const SKDIRSlot, elem, body->insts) {
 		n_allocas += skd_ir_opcode(elem->inst) == SKD_IR_ALLOCA;
 	}

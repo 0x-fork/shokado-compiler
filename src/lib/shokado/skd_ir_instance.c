@@ -1070,6 +1070,7 @@ static SKDBool skd_ir_instance_resolve_calls(SKDIRInstancer* instancer, SKDIRFun
 		}
 	}
 	fn->callees = skd_agg(SKDIRCallees){ skd_slice_data(fn->callees), 0 };
+	skd_ir_edited(instancer->module, fn);
 	return true;
 }
 
@@ -1230,14 +1231,18 @@ static SKDBool skd_ir_instance_clone_calls(SKDIRInstancer* instancer, SKDIRFunct
 }
 
 static SKDBool skd_ir_instance_run(SKDIRInstancer* instancer, SKDLength first) {
-	const SKDIRModule* const module = instancer->module;
+	SKDIRModule* const module = instancer->module;
 	const SKDIRFunctions functions = module->functions;
 	const SKDLength n_functions = skd_slice_length(functions);
 	for (SKDLength i = first; i < n_functions; i++) {
 		SKDIRFunction* const fn = skd_slice_load(functions, i);
-		if (skd_slice_length(fn->callees) != 0 && !skd_ir_instance_resolve_calls(instancer, fn)) {
+		const SKDBool resolved =
+			skd_slice_length(fn->callees) == 0 || skd_ir_instance_resolve_calls(instancer, fn);
+		if (!resolved) {
 			return false;
-		} else if (!fn->instance && skd_ir_has_const_ops(fn)) {
+		} else if (!fn->instance
+		        && (skd_ir_summary(module, fn, instancer->ctx)->flags & SKD_IR_SUMMARY_CONST_OPS))
+		{
 			skd_ir_instance_mark_pending(instancer, (SKDUint32)i);
 		}
 	}
@@ -1414,6 +1419,7 @@ SKDStatus skd_ir_instantiate(SKDIRModule* module, SKDIRFeatures features,
 	skd_eval_init(&evaluator, options, locate, udata, ctx);
 	skd_profile_begin(ctx, SKD_STRING("instantiate"));
 	const SKDStatus status = skd_context_execute(ctx, skd_ir_instance_execute, &job);
+	skd_ir_renumbered(module);
 	skd_eval_fini(&evaluator);
 	return skd_profile_end(ctx, status);
 }

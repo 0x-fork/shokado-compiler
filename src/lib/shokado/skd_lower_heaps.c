@@ -272,12 +272,9 @@ static void skd_lower_heaps_remove(SKDLowerHeaps* heaps, SKDIRInst* inst, SKDIRO
 }
 
 static SKDBool skd_lower_heaps_has_heap(const SKDIRPass* pass) {
-	for skd_slice_each(const SKDIRValueInfo, info, pass->function->values) {
-		const SKDIRInst* const inst = info->def;
-		if (!inst || skd_ir_opcode(inst) != SKD_IR_GLOBAL) {
-			continue;
-		}
-		const SKDIRGlobal* const global = skd_slice_load(pass->module->globals, skd_ir_index(inst, 0));
+	const SKDIRSummary* const summary = skd_ir_summary(pass->module, pass->function, pass->ctx);
+	for (SKDLength i = summary->calls; i < summary->count; i++) {
+		const SKDIRGlobal* const global = skd_slice_load(pass->module->globals, summary->names[i]);
 		if (global->binding.kind == SKD_IR_BIND_HEAP) {
 			return true;
 		}
@@ -345,6 +342,6 @@ void skd_lower_heaps(SKDIRModule* module, SKDLowerFlags flags, SKDContext* ctx) 
 	skd_memory_fill(&heaps, 0, sizeof heaps);
 	skd_ir_name_type(module, ctx, &SKD_TYPE_U32, &heaps.slot_type_id);
 	heaps.removals = skd_acquire_scratch_vec(ctx, SKDLowerRemoval, 16);
-	skd_lower_run(&heaps.pass, module, ctx, skd_lower_heaps_function);
+	skd_lower_run(&heaps.pass, module, ctx, skd_lower_heaps_function, SKD_NULLPTR);
 	skd_release_scratch_vec(ctx, heaps.removals);
 }

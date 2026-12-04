@@ -29,7 +29,6 @@ struct SKDOptSROA {
 	SKDVec(const SKDType*)                  kinds;   // leaf types of the shapes, backed by a scratch arena of the context
 	SKDVec(SKDLength)                       offsets; // member offsets of the shapes, backed by a scratch arena of the context
 	SKDVec(SKDIRInst*)                      phis;    // split PHIs given operands last, backed by a scratch arena of the context
-	SKDLength                               size;    // instructions in the function
 	SKDLength                               cost;    // instructions splitting would add
 	SKDLength                               split;
 };
@@ -286,7 +285,6 @@ static void skd_opt_sroa_place(SKDOptSROA* sroa, SKDIRBlock* block) {
 			const SKDIRValues operands = skd_ir_operands(inst);
 			const SKDIRValue result = skd_ir_result(inst);
 			const SKDUint32 n_results = skd_ir_pass_results(&sroa->pass, inst);
-			sroa->size++;
 			for (SKDUint32 j = 0; j < n_results; j++) {
 				sroa->in[result + j] = block;
 				sroa->at[result + j] = at + 1;
@@ -330,7 +328,7 @@ static void skd_opt_sroa_function(SKDIRPass* pass) {
 	skd_set_clear(&sroa->indexed);
 	skd_vec_clear(sroa->kinds);
 	skd_vec_clear(sroa->offsets);
-	sroa->size = sroa->cost = 0;
+	sroa->cost = 0;
 	sroa->first = SKD_ALLOC_ARRAY(ctx, allocator, SKDLength, pass->values, true);
 	sroa->at = SKD_ALLOC_ARRAY(ctx, allocator, SKDLength, pass->values, true);
 	sroa->in = SKD_ALLOC_ARRAY(ctx, allocator, SKDIRBlock*, pass->values, true);
@@ -342,7 +340,8 @@ static void skd_opt_sroa_function(SKDIRPass* pass) {
 		sroa->cost += 2 * skd_opt_sroa_count(sroa, skd_opt_sroa_type(sroa, *elem));
 	}
 	skd_ir_visit(fn, skd_ir_body(fn), skd_opt_sroa_measure, sroa);
-	if (sroa->cost == 0 || sroa->cost > sroa->size * SKD_OPT_SROA_GROWTH + SKD_OPT_SROA_LEAVES) {
+	const SKDLength size = skd_ir_summary(pass->module, fn, ctx)->insts;
+	if (sroa->cost == 0 || sroa->cost > size * SKD_OPT_SROA_GROWTH + SKD_OPT_SROA_LEAVES) {
 		return;
 	}
 	skd_opt_sroa_block(sroa, skd_ir_body(fn));

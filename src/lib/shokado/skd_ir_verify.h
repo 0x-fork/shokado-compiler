@@ -31,6 +31,7 @@ struct SKDIRVerifier {
 	SKDVec(const SKDType*)          results;      // backed by a scratch arena of the context
 	SKDBool                         generic;
 	SKDBool                         has_const_ops;
+	SKDBool                         reads_unset;  // a constant with no value is read in the function
 };
 
 SKD_API SKDStatus skd_ir_verify(const SKDIRModule* module, SKDContext* ctx);

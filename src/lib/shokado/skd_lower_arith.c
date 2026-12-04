@@ -40,7 +40,7 @@ struct SKDLowerArith {
 	SKDLower            lower;
 	const SKDLowerRule* rule;
 	const SKDLowerRule* rules[SKD_IR_OPCODE_COUNT][5];
-	SKDBool             wanted[SKD_IR_OPCODE_COUNT];
+	SKDUint64           wanted[SKD_IR_OPCODE_WORDS];
 };
 
 struct SKDLowerNode {
@@ -1769,7 +1769,7 @@ static void skd_lower_arith_visit(SKDIRPass* pass, SKDIRBlock* block, SKDLength 
 	SKDLowerArith* const arith = (SKDLowerArith*)pass;
 	SKDIRSlot* const slot = skd_slice_addr(block->insts, at);
 	const SKDIROpcode opcode = skd_ir_opcode(slot->inst);
-	if (!arith->wanted[opcode]) {
+	if (!skd_ir_opcodes_has(arith->wanted, opcode)) {
 		return;
 	}
 	const SKDType* const type = skd_ir_edit_type(&pass->editor, skd_ir_result(slot->inst));
@@ -1797,12 +1797,13 @@ void skd_lower_arith(SKDIRModule* module, SKDLowerFlags flags, SKDContext* ctx) 
 			}
 			for (SKDUint32 opcode = rule->first, last = rule->last; opcode <= last; opcode++) {
 				arith.rules[opcode][bits >> 4] = rule;
-				arith.wanted[opcode] = true;
+				skd_ir_opcodes_add(arith.wanted, opcode, opcode);
 			}
 		}
 	}
 	for (SKDUint32 round = 0; round < SKD_LOWER_ROUNDS; round++) {
-		if (skd_lower_run(&arith.lower.pass, module, ctx, skd_lower_arith_function) == 0) {
+		SKDIRPass* const pass = &arith.lower.pass;
+		if (skd_lower_run(pass, module, ctx, skd_lower_arith_function, arith.wanted) == 0) {
 			return;
 		}
 	}

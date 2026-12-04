@@ -3027,18 +3027,12 @@ static void skd_spirv_find_demotes(SKDSPIRV* spirv) {
 	SKDBitset reached = skd_acquire_scratch_bitset(ctx, skd_slice_length(functions));
 	const SKDIRFunction* fn = spirv->base.entry;
 	for (;;) {
-		for skd_slice_each(SKDIRBlock* const, block, fn->blocks) {
-			for skd_slice_each(const SKDIRSlot, slot, (*block)->insts) {
-				const SKDIROpcode opcode = skd_ir_opcode(slot->inst);
-				spirv->demotes |= opcode == SKD_IR_DEMOTE;
-				if (opcode != SKD_IR_CALL) {
-					continue;
-				}
-				const SKDUint32 callee = skd_ir_index(slot->inst, 0);
-				if (!skd_bitset_test(&reached, callee)) {
-					skd_bitset_mark(&reached, callee);
-					skd_vec_push(ctx, pending, callee);
-				}
+		const SKDIRSummary* const summary = skd_ir_summary(spirv->base.module, fn, ctx);
+		spirv->demotes |= (summary->effects & SKD_IR_PASS_EFFECT_DEMOTES) != 0;
+		for (SKDLength i = 0; i < summary->calls; i++) {
+			if (!skd_bitset_test(&reached, summary->names[i])) {
+				skd_bitset_mark(&reached, summary->names[i]);
+				skd_vec_push(ctx, pending, summary->names[i]);
 			}
 		}
 		if (skd_vec_length(pending) == 0) {

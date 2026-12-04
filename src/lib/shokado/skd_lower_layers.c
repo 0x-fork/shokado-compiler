@@ -261,5 +261,5 @@ void skd_lower_layers(SKDIRModule* module, SKDLowerFlags flags, SKDContext* ctx)
 	(void)flags;
 	SKDLowerLayers layers;
 	skd_memory_fill(&layers, 0, sizeof layers);
-	skd_lower_run(&layers.pass, module, ctx, skd_lower_layers_function);
+	skd_lower_run(&layers.pass, module, ctx, skd_lower_layers_function, SKD_NULLPTR);
 }

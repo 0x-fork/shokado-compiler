@@ -154,7 +154,13 @@ SKD_LOWER_EACH(columns)
 
 void skd_lower_columns(SKDIRModule* module, SKDLowerFlags flags, SKDContext* ctx) {
 	SKDLower columns;
+	SKDUint64 wants[SKD_IR_OPCODE_WORDS] = { 0 };
 	skd_memory_fill(&columns, 0, sizeof columns);
 	columns.flags = flags;
-	skd_lower_run(&columns.pass, module, ctx, skd_lower_columns_function);
+	for (SKDUint32 opcode = 0; opcode < SKD_IR_OPCODE_COUNT; opcode++) {
+		if (skd_ir_takes_matrices(opcode) || opcode == SKD_IR_MFMUL || opcode == SKD_IR_MTRANSPOSE) {
+			skd_ir_opcodes_add(wants, opcode, opcode);
+		}
+	}
+	skd_lower_run(&columns.pass, module, ctx, skd_lower_columns_function, wants);
 }

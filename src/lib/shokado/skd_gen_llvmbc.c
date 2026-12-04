@@ -2256,18 +2256,6 @@ static void skd_llvmbc_translate_function(SKDLLVMBCGen* gen, SKDUint32 index, SK
 #undef SKD_LLVMBC_OPEN
 #undef SKD_LLVMBC_RANGES
 
-static SKDBool skd_llvmbc_order_inst(void* udata, SKDIRInst* inst) {
-	SKDLLVMBCGen* const gen = (SKDLLVMBCGen*)udata;
-	if (skd_ir_opcode(inst) != SKD_IR_CALL) {
-		return true;
-	}
-	const SKDUint32 callee = skd_ir_index(inst, 0);
-	if (!gen->function_of[callee]) {
-		skd_vec_push(gen->base.ctx, gen->stack, callee);
-	}
-	return true;
-}
-
 static SKDString skd_llvmbc_string_text(const SKDLLVMBCGen* gen, SKDLength index) {
 	const SKDLength start = gen->strings[index];
 	return skd_string_make(gen->text + start, gen->strings[index + 1] - start);
@@ -2946,7 +2934,12 @@ void skd_llvmbc_translate(SKDLLVMBCGen* gen, SKDUint32 result) {
 			skd_gen_check(&gen->base, fn);
 			gen->function_of[index] = 1;
 			skd_vec_push(ctx, gen->stack, index);
-			skd_ir_visit(fn, skd_ir_body(fn), skd_llvmbc_order_inst, gen);
+			const SKDIRSummary* const summary = skd_ir_summary(gen->base.module, fn, ctx);
+			for (SKDLength i = 0; i < summary->calls; i++) {
+				if (!gen->function_of[summary->names[i]]) {
+					skd_vec_push(ctx, gen->stack, summary->names[i]);
+				}
+			}
 		}
 	}
 	for skd_vec_each(const SKDUint32, function, gen->order) {

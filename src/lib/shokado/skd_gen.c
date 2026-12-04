@@ -259,7 +259,7 @@ void skd_gen_check(SKDGenerator* generator, const SKDIRFunction* fn) {
 			"'{}' is imported and cannot be called until the module that exports it is linked",
 			fn->symbol.name);
 	}
-	const SKDIRGlobal* const unset = skd_ir_find_unset(generator->module, fn);
+	const SKDIRGlobal* const unset = skd_ir_find_unset(generator->module, fn, ctx);
 	if (unset) {
 		skd_fail(ctx, SKD_STATUS_GEN, "'{}' has no value until the IR is instantiated with it",
 			unset->symbol.name);

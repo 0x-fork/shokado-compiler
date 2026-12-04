@@ -38,15 +38,11 @@ static void skd_lower_demote_reach(SKDLowerDemote* demote) {
 	}
 	while (skd_vec_length(pending) != 0) {
 		const SKDIRFunction* const fn = skd_slice_load(functions, skd_vec_pop(pending));
-		for skd_slice_each(SKDIRBlock* const, block, fn->blocks) {
-			for skd_slice_each(const SKDIRSlot, slot, (*block)->insts) {
-				const SKDBool call = skd_ir_opcode(slot->inst) == SKD_IR_CALL;
-				const SKDUint32 callee = call ? skd_ir_index(slot->inst, 0) : 0;
-				if (!call || skd_bitset_test(&demote->reached, callee)) {
-					continue;
-				}
-				skd_bitset_mark(&demote->reached, callee);
-				skd_vec_push(ctx, pending, callee);
+		const SKDIRSummary* const summary = skd_ir_summary(pass->module, fn, ctx);
+		for (SKDLength i = 0; i < summary->calls; i++) {
+			if (!skd_bitset_test(&demote->reached, summary->names[i])) {
+				skd_bitset_mark(&demote->reached, summary->names[i]);
+				skd_vec_push(ctx, pending, summary->names[i]);
 			}
 		}
 	}

@@ -2043,11 +2043,6 @@ static void skd_glsl_write(SKDGLSL* glsl, SKDStream* stream) {
 	}
 }
 
-static SKDBool skd_glsl_no_return(void* udata, SKDIRInst* inst) {
-	(void)udata;
-	return skd_ir_opcode(inst) != SKD_IR_RETURN;
-}
-
 static void skd_glsl_functions(SKDGLSL* glsl) {
 	SKDStream* const bodies = glsl->bodies;
 	SKDStream* const prototypes = glsl->prototypes;
@@ -2063,9 +2058,9 @@ static void skd_glsl_functions(SKDGLSL* glsl) {
 		skd_stream_print(prototypes, SKD_STRING(";\n"));
 		skd_stream_print(bodies, SKD_STRING(" {\n"));
 		skd_glsl_body(glsl, bodies, &frame);
-		if (result->kind != SKD_TYPE_KIND_TUPLE
-		 && skd_ir_visit(fn, skd_ir_body(fn), skd_glsl_no_return, SKD_NULLPTR))
-		{
+		const SKDIRSummary* const summary =
+			skd_ir_summary(glsl->base.module, fn, glsl->base.ctx);
+		if (result->kind != SKD_TYPE_KIND_TUPLE && (summary->flags & SKD_IR_SUMMARY_RETURNS) == 0) {
 			skd_glsl_declare_(glsl, bodies, &frame, SKD_STRING(""), result, 0, SKD_STRING(";\n"));
 			skd_glsl_line(bodies, &frame, "return r0;\n");
 		}

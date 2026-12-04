@@ -290,6 +290,8 @@ static void skd_ir_verify_index(SKDIRVerifier* verifier, const SKDIRInst* inst, 
 	 && skd_slice_load(module->globals, idx)->storage == SKD_IR_STORAGE_BOUND)
 	{
 		skd_vec_push(ctx, verifier->calls, (SKDUint32)n_functions + idx);
+	} else if (opcode == SKD_IR_GLOBAL) {
+		verifier->reads_unset |= skd_ir_global_is_unset(skd_slice_load(module->globals, idx));
 	}
 	if (opcode == SKD_IR_INPUT
 	 && (verifier->function->stages & ~skd_ir_context_row((SKDIRContext)idx)->stages) != 0)
@@ -1602,7 +1604,9 @@ static void skd_ir_verify_acyclic(SKDIRVerifier* verifier, SKDUint8* visits, SKD
 }
 
 // The bound globals an entry reaches through its calls must fit its stage and not share a slot.
-static void skd_ir_verify_reach(SKDIRVerifier* verifier, SKDUint32 entry, SKDUint8* visits,
+// Check the bound globals reached from an entry. What an entry reaches is marked with its number
+// plus 1.
+static void skd_ir_verify_reach(SKDIRVerifier* verifier, SKDUint32 entry, SKDUint32* stamps,
                                 SKDUint32* stack)
 {
 	const SKDIRModule* const module = verifier->module;
@@ -1610,18 +1614,17 @@ static void skd_ir_verify_reach(SKDIRVerifier* verifier, SKDUint32 entry, SKDUin
 	const SKDIRStage stage = (SKDIRStage)skd_slice_load(module->functions, entry)->stage;
 	SKDLength depth = 0;
 	SKDUint32 other = 0;
-	skd_memory_fill(visits, 0, n_functions + skd_slice_length(module->globals));
 	skd_table_clear(&verifier->slots);
-	visits[entry] = 1;
+	stamps[entry] = entry + 1;
 	stack[depth++] = entry;
 	while (depth != 0) {
 		const SKDUint32 fn = stack[--depth];
 		for (SKDLength i = verifier->starts[fn]; i < verifier->starts[fn + 1]; i++) {
 			const SKDUint32 next = verifier->calls[i];
-			if (visits[next]) {
+			if (stamps[next] == entry + 1) {
 				continue;
 			}
-			visits[next] = 1;
+			stamps[next] = entry + 1;
 			if (next < n_functions) {
 				stack[depth++] = next;
 				continue;
@@ -1649,12 +1652,13 @@ static void skd_ir_verify_calls(SKDIRVerifier* verifier) {
 	SKDArena* const scratch = skd_acquire_scratch(ctx);
 	const SKDAllocator* const allocator = &scratch->allocator;
 	SKDUint8* const visits = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint8, n_visits, true);
+	SKDUint32* const stamps = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, n_visits, true);
 	SKDLength* const next = SKD_ALLOC_ARRAY(ctx, allocator, SKDLength, n_functions, true);
 	SKDUint32* const stack = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, n_functions, false);
 	skd_ir_verify_acyclic(verifier, visits, next, stack);
 	for (SKDUint32 i = 0; i < n_functions; i++) {
 		if (skd_slice_load(functions, i)->stage != SKD_IR_STAGE_NONE) {
-			skd_ir_verify_reach(verifier, i, visits, stack);
+			skd_ir_verify_reach(verifier, i, stamps, stack);
 		}
 	}
 	skd_release_scratch(ctx, scratch);
@@ -1806,9 +1810,9 @@ static void skd_ir_verify_module(SKDIRVerifier* verifier) {
 	}
 	skd_ir_verify_templates(verifier);
 	for skd_slice_each(SKDIRFunction* const, elem, module->functions) {
-		verifier->has_const_ops = false;
+		verifier->has_const_ops = verifier->reads_unset = false;
 		skd_ir_verify_body(verifier, *elem);
-		if (verifier->has_const_ops && !skd_ir_find_unset(module, *elem)) {
+		if (verifier->has_const_ops && !verifier->reads_unset) {
 			skd_ir_verify_report(verifier, "its compile-time instructions",
 				"remain though every constant it reads has a value");
 		}

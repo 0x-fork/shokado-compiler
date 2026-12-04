@@ -730,6 +730,9 @@ void skd_lower_simd(SKDIRModule* module, SKDLowerFlags flags, SKDContext* ctx) {
 	if (skd_lower_has(flags, SKD_LOWER_BIT_SIMDGROUPS)) {
 		skd_lower_simd_groups(module, ctx);
 	}
+	SKDUint64 wants[SKD_IR_OPCODE_WORDS] = { 0 };
+	skd_ir_opcodes_add(wants, SKD_IR_SIMDELECT, SKD_IR_SIMDBNE);
+	skd_ir_opcodes_add(wants, SKD_IR_INPUT, SKD_IR_INPUT);
 	skd_type_intern_vector(&module->types, ctx, SKD_TYPE_U32.as.scalar, 4, &simd.ballot);
-	skd_lower_run(&simd.pass, module, ctx, skd_lower_simd_function);
+	skd_lower_run(&simd.pass, module, ctx, skd_lower_simd_function, wants);
 }

@@ -84,6 +84,7 @@ void skd_ir_pass_run_function(SKDIRPass* pass, SKDIRFunction* function, SKDIRPas
 	if (pass->changed == changed) {
 		goto cleanup;
 	}
+	skd_ir_edited(pass->module, function);
 	pass->values = skd_slice_length(function->values);
 	skd_vec_resize(ctx, pass->replace, pass->values);
 	while (folded != 0) {
@@ -105,10 +106,12 @@ void skd_ir_pass_run(SKDIRPass* pass, SKDIRPassWalk walk) {
 	const SKDIRFunctions lists[2] = { pass->module->functions, pass->module->templates };
 	for (SKDLength n = pass->concrete ? 1 : 2, i = 0; i < n; i++) {
 		for skd_slice_each(SKDIRFunction* const, elem, lists[i]) {
-			if (!skd_ir_body(*elem)) {
-				continue;
+			const SKDBool wanted = !pass->wants
+			                    || skd_ir_opcodes_meet(pass->wants,
+			                           skd_ir_summary(pass->module, *elem, pass->ctx)->opcodes);
+			if (skd_ir_body(*elem) && wanted) {
+				skd_ir_pass_run_function(pass, *elem, walk);
 			}
-			skd_ir_pass_run_function(pass, *elem, walk);
 		}
 	}
 }
@@ -221,6 +224,7 @@ void skd_ir_pass_cut(SKDIRPass* pass, const SKDIRBlock* block, SKDLength at) {
 void skd_ir_pass_store(SKDIRPass* pass, SKDIRBlock* block, SKDVec(SKDIRSlot) out, SKDBool changed) {
 	if (changed) {
 		skd_slice_clone(pass->ctx, &block->insts, &pass->module->arena.allocator, skd_vec_slice(out));
+		pass->editor.rewritten |= block == skd_ir_body(pass->function);
 	}
 	skd_release_scratch_vec(pass->ctx, out);
 }
@@ -235,94 +239,47 @@ void skd_ir_pass_prune_incoming(const SKDIRPass* pass, const SKDIRInst* branch, 
 	}
 }
 
-typedef struct SKDIRPassEffects SKDIRPassEffects;
-
-struct SKDIRPassEffects {
-	SKDContext*          ctx;
-	const SKDIRFunction* function;
-	SKDUint16*           effect;
-	SKDVec(SKDUint32)    callees;
-};
-
-static SKDBool skd_ir_pass_classify(void* udata, SKDIRInst* inst) {
-	SKDIRPassEffects* const fx = (SKDIRPassEffects*)udata;
-	const SKDIROpcode op = skd_ir_opcode(inst);
-	const SKDUint32 effect = skd_ir_effect(inst);
-	const SKDBool memory = op == SKD_IR_LOAD || op == SKD_IR_STORE;
-	const SKDType* const ref =
-		skd_ir_value_type(fx->function, memory ? skd_ir_index(inst, 0) : SKD_IR_VALUE_NONE);
-	if (op == SKD_IR_CALL) {
-		skd_vec_push(fx->ctx, fx->callees, skd_ir_index(inst, 0));
-	} else if (op == SKD_IR_IMGLOAD || (op == SKD_IR_LOAD && !skd_type_in(ref, SKD_SPACE_CONSTANT))) {
-		*fx->effect |= SKD_IR_PASS_EFFECT_READS;
-	} else if ((effect & SKD_IR_EFFECT_IMPURE) && (op < SKD_IR_IF || op == SKD_IR_KILL)) {
-		*fx->effect |= SKD_IR_PASS_EFFECT_IMPURE;
-	}
-	*fx->effect |= (SKDUint16)(effect & SKD_IR_EFFECT_CONVERGENT);
-	if (op == SKD_IR_DEMOTE) {
-		*fx->effect |= SKD_IR_PASS_EFFECT_DEMOTES;
-	} else if (op == SKD_IR_KILL) {
-		*fx->effect |= SKD_IR_PASS_EFFECT_KILLS;
-	} else if (op == SKD_IR_ISHELPERLANE) {
-		*fx->effect |= SKD_IR_PASS_EFFECT_HELPER;
-	} else if (op == SKD_IR_IMGSTORE || (op == SKD_IR_STORE && !skd_type_in(ref, SKD_SPACE_THREAD))) {
-		*fx->effect |= SKD_IR_PASS_EFFECT_WRITES;
-	} else if (op == SKD_IR_INPUT && skd_ir_index(inst, 0) == SKD_IR_CONTEXT_SIMDGROUPID) {
-		*fx->effect |= SKD_IR_PASS_EFFECT_GROUP_ID;
-	} else if (op == SKD_IR_INPUT && skd_ir_index(inst, 0) == SKD_IR_CONTEXT_SIMDGROUPCOUNT) {
-		*fx->effect |= SKD_IR_PASS_EFFECT_GROUP_COUNT;
-	}
-	return true;
-}
-
 void skd_ir_pass_effects(SKDIRPass* pass) {
 	SKDContext* const ctx = pass->ctx;
-	const SKDIRModule* const module = pass->module;
+	SKDIRModule* const module = pass->module;
 	const SKDAllocator* const allocator = &pass->arena->allocator;
 	const SKDLength count = skd_slice_length(module->functions);
 	SKDUint16* const effects = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint16, count + 1, true);
-	SKDLength* const starts = SKD_ALLOC_ARRAY(ctx, allocator, SKDLength, count + 1, false);
-	SKDLength* const next = SKD_ALLOC_ARRAY(ctx, allocator, SKDLength, count + 1, true);
+	SKDLength* const visited = SKD_ALLOC_ARRAY(ctx, allocator, SKDLength, count + 1, true);
 	SKDUint32* const stack = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, false);
 	SKDUint32* const order = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, false);
+	const SKDIRSummary** const summaries =
+		SKD_ALLOC_ARRAY(ctx, allocator, const SKDIRSummary*, count + 1, false);
 	SKDLength done = 0;
-	SKDIRPassEffects fx;
 	SKDBitset seen;
-	skd_memory_fill(&fx, 0, sizeof fx);
-	fx.ctx = ctx;
-	fx.callees = skd_acquire_scratch_vec(ctx, SKDUint32, 64);
 	skd_bitset_init(ctx, &seen, allocator, count);
 	for (SKDLength i = 0; i < count; i++) {
-		fx.function = skd_slice_load(module->functions, i);
-		fx.effect = &effects[i];
-		starts[i] = skd_vec_length(fx.callees);
-		*fx.effect = skd_ir_body(fx.function) ? 0 : SKD_IR_PASS_EFFECT_IMPURE;
-		skd_ir_visit(fx.function, skd_ir_body(fx.function), skd_ir_pass_classify, &fx);
+		summaries[i] = skd_ir_summary(module, skd_slice_load(module->functions, i), ctx);
+		effects[i] = summaries[i]->effects;
 	}
-	starts[count] = skd_vec_length(fx.callees);
-	skd_memory_copy(next, starts, sizeof(SKDLength) * count);
 	for (SKDLength root = 0; root < count; root++) {
 		SKDLength depth = !skd_bitset_test(&seen, root);
 		stack[0] = (SKDUint32)root;
 		skd_bitset_mark(&seen, root);
 		while (depth != 0) {
 			const SKDUint32 fn = stack[depth - 1];
-			const SKDLength at = next[fn];
-			if (at == starts[fn + 1]) {
+			const SKDUint32 callee = visited[fn] < summaries[fn]->calls
+				? summaries[fn]->names[visited[fn]]
+				: 0;
+			if (visited[fn] == summaries[fn]->calls) {
 				order[done++] = fn;
 				depth--;
-			} else if (!skd_bitset_test(&seen, fx.callees[at])) {
-				skd_bitset_mark(&seen, fx.callees[at]);
-				stack[depth++] = fx.callees[at];
+			} else if (!skd_bitset_test(&seen, callee)) {
+				skd_bitset_mark(&seen, callee);
+				stack[depth++] = callee;
 			} else {
-				effects[fn] |= effects[fx.callees[at]];
-				next[fn]++;
+				effects[fn] |= effects[callee];
+				visited[fn]++;
 			}
 		}
 	}
 	pass->effects = effects;
 	pass->order = order;
-	skd_release_scratch_vec(ctx, fx.callees);
 }
 
 SKDUint16 skd_ir_pass_effect_of(const SKDUint16* effects, const SKDIRInst* inst) {
