@@ -37,9 +37,9 @@ struct SKDOptPromoteLoop {
 };
 
 struct SKDOptLoopStores {
-	SKDUint32 first;    // into SKDOptPromote::stores
+	SKDUint32 first;
 	SKDUint32 last;
-	SKDBool   unrolled; // a break or continue for the loop is in a loop.const
+	SKDBool   unrolled;
 };
 
 struct SKDOptPromote {
@@ -63,11 +63,6 @@ static void skd_opt_promote_block(SKDOptPromote* promote, SKDIRBlock* block);
 
 static SKDBool skd_opt_is_promotable_loop(const SKDOptPromote* promote, const SKDIRInst* inst);
 
-// The stores in each loop, by the block of its body, as a range of 'stores' in the order the walk
-// visits them. A loop has unrolled edges when a break or continue for it is in a loop.const.
-// Allocas are candidates while used as the pointer of a load or store. Any other use, even as the
-// value of a store, counts as the address escaping, and so does a store in a loop that cannot be
-// promoted. Both remove candidates. The walk marks them in the order it meets them.
 static void skd_opt_find_stores(SKDOptPromote* promote, const SKDIRBlock* block, SKDUint32 loop,
                                 SKDBool unrolled)
 {

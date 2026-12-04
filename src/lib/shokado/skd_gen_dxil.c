@@ -209,7 +209,7 @@ struct SKDDXIL {
 	SKDIRBindCounts         counts;
 	SKDUint32               immediates;
 	SKDVec(SKDDXILValue)    values;
-	SKDTable                rows; // whether each aggregate fits its rows, by type and row
+	SKDTable                rows;
 	SKDBitset               nonuniform;
 	SKDDXILDeps             outputs_deps;
 	SKDUint32               context_inputs[SKD_IR_CONTEXT_COUNT];
@@ -557,8 +557,6 @@ static SKDBool skd_dxil_elements_in_rows(SKDContext* ctx, SKDTable* seen, const 
 	return true;
 }
 
-// Whether every scalar of a type starting at 'at' stays within a 16-byte row. Aggregates are
-// remembered by type and row for the generator.
 static SKDBool skd_dxil_in_rows(SKDContext* ctx, SKDTable* seen, const SKDType* type, SKDUint64 at)
 {
 	type = skd_type_underlying(type);
@@ -1266,8 +1264,6 @@ static SKDDXILDeps skd_dxil_operand_deps(const SKDDXIL* dxil, const SKDIRInst* i
 	return deps;
 }
 
-// Merge facts into the memory a pointer leads to. The memory of a variable is the deps of its
-// alloca and is read through its accesses and loads.
 static void skd_dxil_flow_store(SKDIRFlow* flow, SKDDXIL* dxil, SKDIRValue pointer,
                                 SKDDXILDeps deps)
 {
@@ -1296,23 +1292,18 @@ static void skd_dxil_flow_call(SKDIRFlow* flow, SKDDXIL* dxil, const SKDIRInst* 
 
 typedef struct SKDDXILFlow SKDDXILFlow;
 
-// The places of the instructions of the entry point, by number, for the flow from inputs to
-// outputs. A construct is numbered by its instruction plus 1. The body is construct 0. The control
-// of a construct is what decides whether its arms run. A PHI or a loop right after a construct,
-// with nothing but PHIs between them, joins the control of its arms.
 struct SKDDXILFlow {
 	SKDDXIL*     dxil;
-	SKDUint32*   construct; // around each instruction
-	SKDUint32*   after;     // construct each PHI or loop joins, or 0
-	SKDUint32*   follows;   // first instruction joining each construct, plus 1
-	SKDUint32*   next;      // next instruction in the arms of the same construct, plus 1
-	SKDUint32*   joins;     // next instruction joining the same construct, plus 1
-	SKDUint32*   heads;     // first instruction in the arms of each construct, plus 1
-	SKDDXILDeps* control;   // of each construct
+	SKDUint32*   construct;
+	SKDUint32*   after;   // construct each PHI or loop joins, or 0
+	SKDUint32*   follows; // first instruction joining each construct, plus 1
+	SKDUint32*   next;    // next instruction in the arms of the same construct, plus 1
+	SKDUint32*   joins;   // next instruction joining the same construct, plus 1
+	SKDUint32*   heads;   // first instruction in the arms of each construct, plus 1
+	SKDDXILDeps* control;
 	SKDUint32    number;
 };
 
-// Number the instructions as skd_ir_visit does, and give values their inputs.
 static void skd_dxil_flow_place(SKDDXILFlow* flow, const SKDIRBlock* block, SKDUint32 construct) {
 	SKDDXIL* const dxil = flow->dxil;
 	const SKDIRFunction* const fn = dxil->base.entry;
@@ -1392,8 +1383,6 @@ static void skd_dxil_flow_transfer(SKDIRFlow* flow, SKDUint32 number) {
 	}
 }
 
-// Find the inputs each output depends on, through values, memory, and the conditions deciding
-// whether each is written.
 static void skd_dxil_flow(SKDDXIL* dxil) {
 	SKDContext* const ctx = dxil->base.ctx;
 	const SKDIRFunction* const entry = dxil->base.entry;
@@ -1640,7 +1629,6 @@ static void skd_dxil_metadata(SKDDXIL* dxil) {
 	skd_llvmbc_named_list(gen, SKD_STRING("dx.entryPoints"), mark);
 }
 
-// Elements by register row, in the order they were added within a row.
 static SKDSint32 skd_dxil_compare_rows(const void* udata, const void* a, const void* b) {
 	const SKDDXILElement* const elements = (const SKDDXILElement*)udata;
 	const SKDUint32 left = *(const SKDUint32*)a;
@@ -1656,7 +1644,6 @@ static SKDBool skd_dxil_name_equal(const void* udata, SKDUint32 index, const voi
 }
 
 // Input or output signature part: the count and the offset of the elements, the elements in
-// register order, then each semantic name once, in the order of its first element.
 static void skd_dxil_write_signature(SKDDXIL* dxil, const SKDDXILElement* elements, SKDLength count,
                                      SKDBool output)
 {

@@ -38,19 +38,15 @@ struct BTOBuildLoop {
 	SKDIROperand      cursor;
 };
 
-// Shader interface of a struct of bindings: the operand of each field, a bound global or a
-// parameter, from 'first' in BTOBuild::inputs, and the field of each parameter from 'params' in
-// BTOBuild::params.
 struct BTOBuildInterface {
 	SKDLength first;
 	SKDLength params;
 	SKDLength arity;
 };
 
-// Runs of the keys of a 'for in' source, each with the position of its first key, then the count.
 struct BTOBuildRuns {
-	SKDRange         range;     // of a range source
-	SKDUint64        bounds[2]; // positions of a range source
+	SKDRange         range;
+	SKDUint64        bounds[2];
 	SKDRanges        ranges;
 	const SKDUint64* positions;
 };
@@ -81,7 +77,7 @@ struct BTOBuild {
 	SKDMap(const BTOASTNode*, BTOBuildInterface) interfaces;      // of each struct of bindings, backed by a scratch arena of the context
 	SKDVec(SKDIROperand)                         inputs;          // of the fields of every interface, backed by a scratch arena of the context
 	SKDVec(SKDLength)                            params;          // of every interface, backed by a scratch arena of the context
-	SKDLength                                    fields;          // where the operands of the entry point's fields start in 'inputs'
+	SKDLength                                    fields;
 	SKDMap(const BTOASTNode*, SKDLength)         provided;        // first of the providers of each call in 'providers', backed by a scratch arena of the context
 	SKDVec(const BTOASTNode*)                    providers;       // backed by a scratch arena of the context
 	SKDVec(SKDIRArgOperand)                      call_operands;   // operands of the opcode being called, backed by a scratch arena of the context
@@ -944,7 +940,6 @@ static SKDIROperand bto_build_find_context(BTOBuild* build, const BTOASTNode* pr
 	return bto_build_value(build, SKD_IR_UNDEF, context, SKD_NULLPTR, 0);
 }
 
-// The declaration giving each context of a call is found by sema.
 static void bto_build_contexts(BTOBuild* build, const BTOASTNode* call, const SKDType* callee) {
 	const SKDType* const signature = skd_type_signature(callee);
 	const SKDLength first = 1 + skd_type_contexts_first(signature);
@@ -1663,7 +1658,6 @@ static void bto_build_if_const(BTOBuild* build, const BTOASTNode* node) {
 
 static void bto_build_runs(const BTOASTNode* source, BTOBuildRuns* runs) {
 	if (source->kind != BTO_AST_RANGE) {
-		// The runs of an enum are read as the ranges of a domain.
 		runs->ranges = source->resolved->as.domain.ranges;
 		runs->positions = source->resolved->as.domain.positions;
 		return;

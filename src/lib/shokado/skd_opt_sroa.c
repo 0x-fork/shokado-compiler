@@ -10,8 +10,6 @@
 typedef struct SKDOptSROA      SKDOptSROA;
 typedef struct SKDOptSROAShape SKDOptSROAShape;
 
-// Leaves of a type in one function, 0 for a type that stays whole, with where its leaf types start
-// in SKDOptSROA::kinds and its member offsets start in SKDOptSROA::offsets.
 struct SKDOptSROAShape {
 	SKDLength count;
 	SKDLength kinds;
@@ -21,7 +19,7 @@ struct SKDOptSROAShape {
 struct SKDOptSROA {
 	SKDIRPass                               pass;
 	SKDLength*                              first;   // one past where the leaves of each value start, 0 for none yet, backed by SKDIRPass::scratch
-	SKDIRSite*                              sites;   // of the walk, from skd_ir_pass_sites
+	SKDIRSite*                              sites;
 	SKDVec(SKDIROperand)                    leaves;  // backed by a scratch arena of the context
 	SKDMap(const SKDType*, SKDOptSROAShape) shapes;  // of each type, backed by a scratch arena of the context
 	SKDSet(const SKDType*)                  indexed; // types indexed at run time, backed by a scratch arena of the context
@@ -51,7 +49,6 @@ static SKDLength skd_opt_sroa_width(SKDOptSROA* sroa, const SKDType* type) {
 	return 1;
 }
 
-// Shape the leaves of a type. Structs, and arrays with no value of their type indexed at run time,
 // are split into leaves. Types that stay whole count 0.
 static SKDOptSROAShape skd_opt_sroa_shape(SKDOptSROA* sroa, const SKDType* type) {
 	SKDContext* const ctx = sroa->pass.ctx;

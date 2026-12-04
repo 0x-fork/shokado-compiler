@@ -614,8 +614,6 @@ static SKDBool skd_ir_verify_is_compile_time(const SKDIRVerifier* verifier, cons
 	return !skd_type_is_generic(type) && skd_ir_verify_is_constant(verifier, inst, 0, count);
 }
 
-// A CONSTRUCT of literals and of such CONSTRUCTs is marked as it is defined, from the marks of its
-// operands.
 static void skd_ir_verify_construct(SKDIRVerifier* verifier, const SKDIRInst* inst) {
 	if (skd_ir_opcode(inst) != SKD_IR_CONSTRUCT) {
 		return;
@@ -1575,8 +1573,6 @@ static void skd_ir_verify_acyclic(SKDIRVerifier* verifier, SKDUint8* visits, SKD
 }
 
 // The bound globals an entry reaches through its calls must fit its stage and not share a slot.
-// Check the bound globals reached from an entry. What an entry reaches is marked with its number
-// plus 1.
 static void skd_ir_verify_reach(SKDIRVerifier* verifier, SKDUint32 entry, SKDUint32* stamps,
                                 SKDUint32* stack)
 {

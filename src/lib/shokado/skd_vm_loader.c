@@ -72,7 +72,6 @@ static void skd_vm_loader_load_execute(void* udata) {
 		skd_report(ctx, skd_vm_loader_at(loader, load->from), "out of memory");
 		return;
 	}
-	// The entries are copied out of the image, which is freed once loaded.
 	SKDUint32* const entries =
 		SKD_ALLOC_ARRAY(ctx, &loader->arena.allocator, SKDUint32, header->functions, false);
 	skd_memory_copy(entries, words, header->functions * sizeof *entries);

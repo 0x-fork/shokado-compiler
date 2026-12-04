@@ -23,7 +23,7 @@ struct SKDOptMemoryNode {
 	SKDUint32    alias;
 	SKDUint32    value_at;
 	SKDUint32    stored_at;
-	SKDUint32    stored_calls; // calls reading memory before the store
+	SKDUint32    stored_calls;
 	SKDUint32    subtree[2];
 	SKDUint32    direct[2];
 	SKDBool      listed;
@@ -44,7 +44,7 @@ struct SKDOptMemory {
 	SKDLength                           n_touched;
 	SKDLength                           n_saved;
 	SKDLength                           loads; // count of loads replaced by a known value
-	SKDUint32                           calls; // calls reading memory so far
+	SKDUint32                           calls;
 	SKDOptFlags                         flags;
 };
 

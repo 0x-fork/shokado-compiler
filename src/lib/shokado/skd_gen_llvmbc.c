@@ -2066,8 +2066,6 @@ static SKDBool skd_llvmbc_is_split(const SKDLLVMBCGen* gen, const SKDIRInst* ins
 	return skd_llvmbc_in_buffer(skd_llvmbc_operand_type(gen, inst, 0));
 }
 
-// The parts of the aggregates split into their leaves are counted as each instruction is
-// translated.
 static void skd_llvmbc_count_split(SKDLLVMBCGen* gen, const SKDIRInst* inst) {
 	if (!skd_llvmbc_is_split(gen, inst)) {
 		return;

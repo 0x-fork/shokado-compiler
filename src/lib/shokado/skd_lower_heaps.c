@@ -30,7 +30,7 @@ struct SKDLowerHeaps {
 	SKDUint8*               derives;
 	SKDUint8*               partly_stored;
 	SKDUint8*               lowered;
-	SKDIRSite*              sites; // of the walk, from skd_ir_pass_sites
+	SKDIRSite*              sites;
 	SKDIROperand*           slots;
 	SKDLowerPointer*        pointers;
 	SKDVec(SKDLowerRemoval) removals;

@@ -78,15 +78,14 @@ struct BTOASTNode {
 	SKDConst*      constant;
 };
 
-// Number literals are parsed once into each form they are read in.
 struct BTOASTLiteral {
 	BTOASTNode node;
 	SKDString  text;
-	SKDUint64  integer;   // value of an integer literal
+	SKDUint64  integer;
 	SKDUint64  truncated; // magnitude of a float literal truncated toward zero
 	SKDUint32  single;    // f32 bits of a number literal
 	SKDUint32  half;      // f32 bits of a number literal rounded to f16
-	SKDBool    fits;      // the value or the magnitude fits 64 bits
+	SKDBool    fits;
 };
 
 struct BTOASTStmt {
@@ -298,8 +297,6 @@ SKD_INLINE SKDBool bto_ast_written_as(const BTOASTNode* node, BTOTokenKind token
 	return node->kind == BTO_AST_LITERAL && node->op == token;
 }
 
-// An index is fixed when it is an integer literal, an enumerator, or a constant with one value for
-// every instance. Sema and build both read this rule.
 SKD_INLINE SKDBool bto_ast_fixed_index(const BTOASTNode* index) {
 	const BTOASTNode* const target = bto_ast_named(index);
 	if (bto_ast_written_as(index, BTO_TOKEN_LIT_INT) || index->kind == BTO_AST_SELECTOR) {
@@ -308,8 +305,6 @@ SKD_INLINE SKDBool bto_ast_fixed_index(const BTOASTNode* index) {
 	return target && target->kind == BTO_AST_CONST && !bto_ast_per_instance(target);
 }
 
-// A texel is an index of an image without layers. A sample is an index of a texel of a multisampled
-// image. Sema and build both read this rule.
 SKD_INLINE SKDBool bto_ast_is_texel(const BTOASTNode* node) {
 	const SKDType* const image = node->kind == BTO_AST_INDEX
 		? skd_type_nonref(bto_ast_child(node, 0)->resolved)

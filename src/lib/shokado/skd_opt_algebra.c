@@ -13,7 +13,7 @@ typedef struct SKDOptTerm        SKDOptTerm;
 
 struct SKDOptAlgebra {
 	SKDIRPass  pass;
-	SKDIRSite* sites;  // of the walk, from skd_ir_pass_sites
+	SKDIRSite* sites;
 	SKDBitset  scope;
 	SKDUint32* starts; // start of the rules for each opcode, in order, backed by SKDIRPass::arena
 	SKDUint16* order;  // rules sorted by first opcode, backed by the same arena as starts

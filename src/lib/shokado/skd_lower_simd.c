@@ -14,7 +14,7 @@ struct SKDLowerSimd {
 	SKDLowerFlags      flags;
 	SKDVec(SKDIRSlot)* into;
 	const SKDIRBlock*  block;
-	const SKDIRSite*   sites; // of the walk, from skd_ir_pass_sites
+	const SKDIRSite*   sites;
 	SKDIRSlot*         slot;
 	const SKDType*     ballot;
 };

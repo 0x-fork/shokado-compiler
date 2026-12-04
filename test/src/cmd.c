@@ -91,7 +91,6 @@ SKDBool suite_reported(const Suite* suite, SKDString needle) {
 	return false;
 }
 
-// The function named name in functions, or null. Its index is stored in id when id isn't null.
 SKDIRFunction* suite_function(SKDIRFunctions functions, SKDString name, SKDUint32* id) {
 	for skd_slice_enumerate(i, functions) {
 		SKDIRFunction* const fn = skd_slice_load(functions, i);
@@ -168,7 +167,6 @@ void suite_modules_fini(SuiteModules* modules) {
 	skd_ir_module_fini(&modules->linked);
 }
 
-// Source parsed and, once it parses, given to sema with imports into module.
 SKDStatus suite_sema(SKDString path, SKDString source, SKDIRModules imports, SKDIRModule* module,
                      SKDContext* ctx)
 {

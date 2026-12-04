@@ -336,6 +336,12 @@ SKDBool skd_bitset_init(SKDContext* ctx, SKDBitset* bitset, const SKDAllocator* 
 	return bitset->words || n_words == 0;
 }
 
+void skd_bitset_join(SKDBitset* bitset, const SKDBitset* other) {
+	for (SKDLength n = skd_bitset_words(other->size), i = 0; i < n; i++) {
+		bitset->words[i] |= other->words[i];
+	}
+}
+
 void skd_bitset_fini(SKDBitset* bitset) {
 	const SKDLength n_words = skd_bitset_words(bitset->size);
 	SKD_FREE_ARRAY(bitset->allocator, bitset->words, SKDBitsetWord, n_words);
@@ -560,7 +566,6 @@ SKDDiagnostic skd_diagnostic_bare(SKDStatus status) {
 	return skd_diagnostic_make(status, skd_string_make(SKD_NULLPTR, 0), SKD_NULLPTR, SKD_OFFSET_NONE);
 }
 
-// Locate callback for code with no source, where every location is reported as a bare diagnostic.
 SKDDiagnostic skd_diagnostic_locate_none(const void* udata, SKDLocation at) {
 	(void)udata;
 	(void)at;

@@ -531,6 +531,7 @@ SKD_API void skd_bitset_clear_range(SKDBitset* bitset, SKDLength first, SKDLengt
 SKD_API void skd_bitset_copy_range(SKDBitset* bitset, SKDLength to, SKDLength from,
                                    SKDLength count);
 SKD_API SKDBool skd_bitset_test_range(const SKDBitset* bitset, SKDLength first, SKDLength count);
+SKD_API void skd_bitset_join(SKDBitset* bitset, const SKDBitset* other);
 
 SKD_API void skd_bigint_set(SKDBigint* big, SKDUint64 value, SKDLength shift);
 SKD_API SKDBigint* skd_bigint_mul(SKDBigint* big, SKDUint32 factor, SKDUint32 carry);

@@ -653,8 +653,6 @@ static void skd_type_derive_signature(SKDType* type) {
 	signature->frame_size = SKD_ALIGN(at, 16);
 }
 
-// Find the runs of an enum, then the position of each run of an enum or range of a domain, in the
-// arrays of skd_type_index. The runs of an enum are read as the ranges of a domain.
 static void skd_type_derive_keys(SKDType* type) {
 	SKDEnumType* const enumeration = &type->as.enumeration;
 	SKDRange* const runs = skd_slice_data(enumeration->runs);
@@ -685,8 +683,6 @@ static void skd_type_derive_keys(SKDType* type) {
 	}
 }
 
-// BIT rows of tab/analysis_type.inl: the type's own test, joined by OR with the flags of 'over', or
-// by AND with the flags every part has.
 #define SKD_TYPE_DERIVE_BIT(name, combine, over, test) \
 	SKD_TYPE_DERIVE_##combine(SKD_TYPE_##name, test(type), SKD_TYPE_OVER_##over)
 #define SKD_TYPE_DERIVE_OR(bit, own, over)   flags |= own || (over & bit) ? bit : 0;

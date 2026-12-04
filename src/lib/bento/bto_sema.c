@@ -140,21 +140,18 @@ struct BTOSemaBuffer {
 	SKDMemoryStream memory;
 };
 
-// Path of a let bound to a reference or handle or of a sampler, stored as its base and its steps
-// from 'first' in BTOSema::steps.
 struct BTOSemaTrace {
 	const BTOASTNode* base;
 	SKDLength         first;
 	SKDLength         length;
 };
 
-// What a place is, found by one walk down its accesses.
 struct BTOSemaPlace {
 	const SKDType*    space;
-	const BTOASTNode* input; // the field of an entry point's inputs the place is
+	const BTOASTNode* input;
 	SKDBool           assignable;
-	SKDBool           texel; // the place is in a texel of an image
-	SKDBool           heap;  // the place is in a heap of an entry point's inputs
+	SKDBool           texel;
+	SKDBool           heap;
 };
 
 struct BTOSemaSpan {
@@ -307,8 +304,8 @@ struct BTOSema {
 	SKDMap(const BTOASTNode*, BTOSemaWalk)  walks;
 	SKDMap(const BTOASTNode*, SKDUint8)     bodies;
 	SKDMap(const BTOASTNode*, SKDUint8)     interfaces;  // bit per stage and direction a struct of bindings is checked for
-	SKDMap(const BTOASTNode*, BTOSemaTrace) traces;      // of each let bound to a reference or handle
-	SKDVec(BTOSemaStep)                     steps;       // of the traces
+	SKDMap(const BTOASTNode*, BTOSemaTrace) traces;
+	SKDVec(BTOSemaStep)                     steps;
 	BTOBuild*                               build;
 	BTOEval                                 eval;
 	SKDVec(SKDUint32)                       order;
@@ -319,7 +316,7 @@ struct BTOSema {
 	SKDMap(const BTOASTNode*, BTOAffine)    forms;
 	BTOAffineSpace                          affine;
 	SKDVec(BTOSemaPending)                  pending;
-	SKDTable                                pends;       // each pending call by its node and function
+	SKDTable                                pends;
 	SKDVec(SKDArg)                          pended;
 	BTOSemaOptions                          options;
 	SKDBool                                 portable;
@@ -731,7 +728,6 @@ static SKDScalarKind bto_sema_var_kind(SKDUint32 kinds) {
 	return kinds == SKD_KINDS_BOOL ? SKD_SCALAR_KIND_BOOL : SKD_SCALAR_KIND_SINT;
 }
 
-// Each variable on the way to the root is pointed at its grandparent, halving the path.
 static BTOSemaVar* bto_sema_find_var(const BTOSema* sema, const SKDType* type) {
 	BTOSemaVar* var = type && type->kind == SKD_TYPE_KIND_INFER ? (BTOSemaVar*)type : SKD_NULLPTR;
 	while (var && var->parent != var->id) {
@@ -3254,7 +3250,6 @@ static SKDBool bto_sema_in_signature(const BTOSema* sema, const SKDType* bound) 
 	return node && node->resolved == bound;
 }
 
-// Entries of the table past the end of the pending calls are left from calls dropped since.
 static SKDBool bto_sema_pending_equal(const void* udata, SKDUint32 index, const void* key) {
 	const BTOSema* const sema = (const BTOSema*)udata;
 	const BTOSemaPending* const want = (const BTOSemaPending*)key;
@@ -3623,8 +3618,6 @@ static BTOSemaTrace bto_sema_store_path(BTOSema* sema, const BTOSemaPath* path) 
 	return trace;
 }
 
-// Record the path of a let bound to a reference or handle, for the lets and uses after it. The path
-// of an item of a pattern is the path of the pattern and a step to item 'idx'.
 static void bto_sema_record_trace(BTOSema* sema, const BTOASTNode* binding, const BTOASTNode* value,
                                   SKDLength idx)
 {
@@ -4027,14 +4020,10 @@ static void bto_sema_check_caller(BTOSemaSamplers* samplers, const BTOASTNode* f
 
 typedef struct BTOSemaWorkgroups BTOSemaWorkgroups;
 
-// The functions declaring workgroup memory that each function calls, itself included, as a set over
-// the functions declaring it. Each set is the join of the sets of its callees. Callees come first
-// in the order of the walks.
 struct BTOSemaWorkgroups {
 	SKDUint32* member; // place of each walk in the sets plus 1, or 0
-	SKDUint64* bytes;  // declared by each member
-	SKDUint64* sets;   // 'words' words for each walk
-	SKDLength  words;
+	SKDUint64* bytes;
+	SKDBitset* sets;
 };
 
 static SKDBool bto_sema_has_limits(const BTOSema* sema) {
@@ -4066,24 +4055,19 @@ static void bto_sema_find_workgroups(BTOSema* sema, BTOSemaWorkgroups* groups,
 			}
 		}
 	}
-	groups->words = (members + 63) / 64;
-	groups->sets = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint64, n_walks * groups->words + 1, true);
+	groups->sets = SKD_ALLOC_ARRAY(ctx, allocator, SKDBitset, n_walks + 1, true);
 	for skd_vec_each(const SKDUint32, walk, sema->order) {
 		const BTOASTNode* const fn = sema->walks.keys[*walk];
-		SKDUint64* const set = &groups->sets[*walk * groups->words];
-		const SKDUint32 member = groups->member[*walk];
-		if (member != 0) {
-			set[(member - 1) / 64] |= 1ull << (member - 1) % 64;
+		SKDBitset* const set = &groups->sets[*walk];
+		skd_bitset_init(ctx, set, allocator, members);
+		if (groups->member[*walk] != 0) {
+			skd_bitset_mark(set, groups->member[*walk] - 1);
 		}
 		for (const BTOSemaEdge* edge = &sema->edges[sema->walks.values[*walk].first];
 		     edge != end && edge->caller == fn; edge++)
 		{
-			const SKDUint64* const called = edge->callee
-				? &groups->sets[bto_sema_intern_walk(sema, edge->callee) * groups->words]
-				: set;
-			for (SKDLength i = 0; i < groups->words; i++) {
-				set[i] |= called[i];
-			}
+			const SKDUint32 callee = edge->callee ? bto_sema_intern_walk(sema, edge->callee) : *walk;
+			skd_bitset_join(set, &groups->sets[callee]);
 		}
 	}
 }
@@ -4094,17 +4078,15 @@ static void bto_sema_find_workgroups(BTOSema* sema, BTOSemaWorkgroups* groups,
 static void bto_sema_check_limit(BTOSema* sema, const BTOSemaWorkgroups* groups, SKDUint32 walk) {
 	const BTOASTNode* const entry = sema->walks.keys[walk];
 	const BTOASTNode* const attr = bto_ast_attr(entry, BTO_ATTR_WORKGROUP_LIMIT);
-	const SKDUint64* const set = &groups->sets[walk * groups->words];
+	const SKDBitset* const set = &groups->sets[walk];
 	const BTOASTNode* arg = SKD_NULLPTR;
 	SKDUint64 limit = 0;
 	SKDUint64 bytes = 0;
 	if (!attr || !bto_ast_find_arg_value(attr, 0, 0, &arg, &limit)) {
 		return;
 	}
-	for (SKDLength i = 0; i < groups->words; i++) {
-		for (SKDUint64 bits = set[i]; bits != 0; bits &= bits - 1) {
-			bytes += groups->bytes[i * 64 + skd_ctz(bits)];
-		}
+	for (SKDLength i = 0; i < set->size; i++) {
+		bytes += skd_bitset_test(set, i) ? groups->bytes[i] : 0;
 	}
 	if (bytes > limit) {
 		bto_sema_error(sema, attr, "workgroup memory used by '{}' is {} bytes and larger than the "
@@ -4324,7 +4306,6 @@ static SKDBool bto_sema_with_equal(const void* udata, SKDUint32 idx, const void*
 	return skd_string_length(symbol->name) == 0 && symbol->type == (const SKDType*)key;
 }
 
-// The declaration giving a context, the last given in the innermost scope giving one.
 static const BTOASTNode* bto_sema_find_with(const BTOSema* sema, const SKDType* context) {
 	const SKDUint64 key = skd_hash_key(context);
 	for (SKDLength n = skd_vec_length(sema->scopes), i = n - 1; i > 0 && i < n; i--) {
@@ -4458,8 +4439,6 @@ SKD_NOINLINE static const SKDType* bto_sema_check_const_call(BTOSema* sema, cons
 			"'{}' cannot be called in a 'const fn'", c->name);
 }
 
-// The count of arguments and the results of an overload chosen are matched when it is chosen, and
-// its untyped arguments are bound here.
 SKD_NOINLINE static const SKDType* bto_sema_check_call(BTOSema* sema, const BTOSemaCall* c,
                                                        const BTOASTNode* fn,
                                                        const SKDType* instance, SKDBool chosen)
@@ -4544,7 +4523,6 @@ static const SKDType* bto_sema_apply(BTOSema* sema, const BTOSemaCall* c, BTOAST
 	return bto_sema_record_call(sema, c, fn, instance);
 }
 
-// Choose the overload of 'refs' that fits the arguments of 'c' and apply its instance.
 SKD_NOINLINE static const SKDType* bto_sema_resolve_call(BTOSema* sema, const BTOSemaCall* c,
                                                          const BTOSemaRef* refs, SKDLength count)
 {
@@ -6415,7 +6393,6 @@ static const SKDType* bto_sema_check_whole(BTOSema* sema, const BTOASTNode* node
 		"an entry point parameter can't be used whole");
 }
 
-// Walk down the accesses of a place once and find what it is.
 static BTOSemaPlace bto_sema_classify(BTOSema* sema, const BTOASTNode* place) {
 	BTOSemaPlace facts = { SKD_NULLPTR, bto_sema_input(place), true, false, false };
 	SKDBool decided = false;
@@ -6433,8 +6410,6 @@ static BTOSemaPlace bto_sema_classify(BTOSema* sema, const BTOASTNode* place) {
 			facts.space = skd_type_space_of(base->resolved);
 		}
 		// Images can be written wherever they came from. References cannot be bound again but the
-		// memory behind them is writable. Storage and constant inputs are places since they are
-		// memory rather than copied values, and writes to constant memory are refused later.
 		if (decided) {
 			continue;
 		} else if (node->kind == BTO_AST_INDEX && bto_sema_is(base, SKD_TYPE_KIND_IMAGE)) {
@@ -7602,7 +7577,6 @@ static const SKDType* bto_sema_requiring(BTOSema* sema, BTOASTNode* side) {
 	return bto_sema_value(sema, side, SKD_NULLPTR);
 }
 
-// Solve the comparison of a parameter with a constant in 'node' for the values of the parameter.
 SKD_NOINLINE static const SKDType* bto_sema_comparison_clause(BTOSema* sema, BTOASTNode* node,
                                                               SKDBool negate, SKDBool complain,
                                                               SKDUint32* index, BTOAffineSet* set)

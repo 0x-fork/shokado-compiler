@@ -8,8 +8,7 @@ SKD_EXTERN_C_BEGIN
 typedef struct SKDIRPass SKDIRPass;
 typedef struct SKDIRSite SKDIRSite;
 
-// Where a value is defined, by block and slot, and how many operands read it. Arguments are defined
-// at slot 0 of the body.
+// Arguments are defined at slot 0 of the body.
 struct SKDIRSite {
 	SKDIRBlock* block;
 	SKDLength   index;
@@ -28,7 +27,7 @@ struct SKDIRPass {
 	SKDIRModule*         module;
 	SKDContext*          ctx;         // The context for this pass
 	SKDIRFunction*       function;
-	SKDLength            function_id; // of the function in the list walked
+	SKDLength            function_id;
 	SKDArena*            scratch;     // the function being walked, in a scratch arena of the context
 	SKDVec(SKDIROperand) replace;     // one per value of the function, a scratch vec of the context
 	SKDLength            values;      // value count of the function when the walk began
@@ -42,7 +41,7 @@ struct SKDIRPass {
 	const SKDUint16*     effects;
 	const SKDUint32*     order;
 	const SKDUint64*     wants;       // opcodes the walk rewrites, or null for all of them
-	SKDIRSite*           sites;       // of each value when the walk began, made on the first ask
+	SKDIRSite*           sites;
 };
 
 void skd_ir_pass_init(SKDIRPass* pass, SKDIRModule* module, SKDContext* ctx);
@@ -82,7 +81,6 @@ SKD_INLINE SKDBool skd_ir_pass_lone(const SKDIRBlock* block, SKDIROpcode opcode)
 	return skd_ir_opcode(skd_slice_data(block->insts)->inst) == opcode;
 }
 
-// Run a pass over a module from its init to its fini and count its edits.
 SKD_INLINE SKDLength skd_ir_pass_apply(SKDIRPass* pass, SKDIRModule* module, SKDContext* ctx,
                                        SKDIRPassWalk walk, const SKDUint64* wants, SKDBool concrete)
 {

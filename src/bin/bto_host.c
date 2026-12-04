@@ -113,8 +113,6 @@ SKDStatus host_read_imports(Host* host, HostImports* imports, const BTOAST* ast)
 	return SKD_STATUS_OK;
 }
 
-// Source of host->file parsed into ast, and given to sema into module with the modules it imports.
-// Sema runs over a tree that failed to parse, and the failure to parse is returned over its own.
 SKDStatus host_compile(Host* host, HostImports* imports, BTOAST* ast, SKDString source,
                        SKDIRModule* module, const BTOSemaOptions* options)
 {

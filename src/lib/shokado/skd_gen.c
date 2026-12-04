@@ -251,7 +251,6 @@ void skd_gen_check_scope(const SKDGenerator* generator, SKDUint32 scope, SKDStat
 	}
 }
 
-// Test for a construct of literals and values marked in 'constants'.
 SKDBool skd_gen_is_constant(const SKDIRInst* inst, const SKDBool* constants) {
 	if (skd_ir_opcode(inst) != SKD_IR_CONSTRUCT) {
 		return false;

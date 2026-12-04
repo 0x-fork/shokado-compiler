@@ -243,8 +243,8 @@ struct SKDSPIRV {
 	SKDUint32                         immediate_block;
 	SKDUint32                         version;                           // as 100 to 160
 	SKDUint32                         bound;
-	SKDUint32                         io_first;                          // first id of the stage's interface variables
-	SKDUint32                         io_count;                          // interface variables given an id from that block
+	SKDUint32                         io_first;
+	SKDUint32                         io_count;
 	SKDUint32                         imports[SKD_GEN_EXT_COUNT];        // extended instruction sets, once made
 	SKDUint32                         label;                             // label of the block being written
 	SKDUint64                         n_constituents;
@@ -1485,8 +1485,6 @@ static SKDUint32 skd_spirv_global(SKDSPIRV* spirv, SKDUint32 index, SKDUint32* s
 }
 
 // Write the access chain of a pointer. Its indexes can be written as they are made since constants
-// go to a section of their own. The chain is followed from the last index back to the first, and
-// the IDs are made from the first on.
 static void skd_spirv_chain(SKDSPIRV* spirv, SKDIRValue value) {
 	SKDSPIRVValue* const record = &spirv->values[value];
 	const SKDType* const type = skd_type_nonref(skd_spirv_type_of(spirv, value));
@@ -1527,7 +1525,6 @@ static void skd_spirv_access(SKDSPIRV* spirv, const SKDIRInst* inst) {
 		0, pointer.base, 0, (SKDUint32)skd_vec_length(spirv->indexes), pointer.count + 1,
 		pointer.space, pointer.layout, spirv->values[result].chain, spirv->values[result].read, 0, 0, 0
 	};
-	// The access links its index to the chain of its pointer, in place of copying the chain.
 	index.parent = pointer.count != 0 ? pointer.last + 1 : 0;
 	spirv->values[result] = record;
 	skd_vec_push(ctx, spirv->indexes, index);

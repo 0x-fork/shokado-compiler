@@ -14,7 +14,7 @@ struct SKDLowerLayersFound {
 
 struct SKDLowerLayers {
 	SKDIRPass     pass;
-	SKDIRSite*    sites; // of the walk, from skd_ir_pass_sites
+	SKDIRSite*    sites;
 	SKDIROperand* indices;
 	SKDUint8*     has_index;
 };

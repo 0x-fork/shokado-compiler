@@ -16,8 +16,6 @@ void skd_ir_pass_fini(SKDIRPass* pass) {
 	skd_ir_editor_fini(&pass->editor);
 }
 
-// The values read are marked in 'read', when it is given, as each instruction is rewritten. The
-// last round folds nothing. Its marks are those of the function as it is left.
 static void skd_ir_pass_rewrite_block(const SKDIRPass* pass, SKDIRBlock* block, SKDLength* folded,
                                       SKDBitset* read)
 {
@@ -104,7 +102,6 @@ cleanup:
 	skd_release_scratch(ctx, pass->scratch);
 }
 
-// The site and uses of every value are found in one walk over the blocks of the function.
 SKDIRSite* skd_ir_pass_sites(SKDIRPass* pass) {
 	const SKDIRFunction* const fn = pass->function;
 	if (pass->sites) {
@@ -201,8 +198,6 @@ void skd_ir_pass_remove(SKDIRPass* pass, SKDIRInst* inst, SKDIROperand with) {
 	skd_ir_inst_nop(inst);
 }
 
-// Operands are replaced, and an instruction with a replaced operand or only literals is folded when
-// it can be.
 void skd_ir_pass_rewrite(const SKDIRPass* pass, SKDIRSlot* slot) {
 	SKDIRModule* const module = pass->module;
 	SKDIRFunction* const fn = pass->function;
@@ -218,7 +213,6 @@ void skd_ir_pass_rewrite(const SKDIRPass* pass, SKDIRSlot* slot) {
 	for (SKDUint32 i = 0; i < n; i++) {
 		SKDIROperand operand = skd_ir_operand(inst, i);
 		literals = literals && operand.literal;
-		// Follow the chain to its end because a replacement may itself be replaced.
 		while (!operand.literal && operand.word < count && !skd_ir_is_none(replace[operand.word])) {
 			operand = replace[operand.word];
 			changed = true;
@@ -303,7 +297,6 @@ void skd_ir_pass_prune_incoming(const SKDIRPass* pass, const SKDIRInst* branch, 
 	}
 }
 
-// The effects of every function, calls included, and their union.
 SKDUint16 skd_ir_pass_effects(SKDIRPass* pass) {
 	SKDContext* const ctx = pass->ctx;
 	SKDIRModule* const module = pass->module;

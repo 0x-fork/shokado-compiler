@@ -144,7 +144,6 @@ SKDStream* host_stderr(void) {
 	return &host_err;
 }
 
-// Writer of a stream that discards what is written to it.
 SKDStatus host_discard(SKDStream* stream, SKDOffset offset, const void* data, SKDUint64 length) {
 	(void)stream, (void)offset, (void)data, (void)length;
 	return SKD_STATUS_OK;
@@ -163,7 +162,7 @@ SKDString host_string(const char* text) {
 	return skd_string_make((SKDUint8*)text, strlen(text));
 }
 
-// Copy of text from heap with pad zeros after it and each slash made '/', or empty when out of
+// Copy text with pad zeros after it and each slash as '/', or return an empty string when out of
 // memory.
 static SKDString host_copy(SKDString text, SKDLength pad, char slash, const SKDAllocator* heap) {
 	const SKDLength size = skd_string_length(text) + pad;
@@ -215,8 +214,8 @@ SKDBool host_parse_math(SKDString list, SKDUint32* flags) {
 	return true;
 }
 
-// Argument i read as -o PATH, as --profile=PATH, or as one of up to limit paths, with i moved past
-// the path after -o. False for any other argument.
+// Read argument i as -o PATH, --profile=PATH, or one of up to 'limit' paths and move i past the
+// path after -o. Return false for any other argument.
 SKDBool host_parse_argument(Host* host, int argc, char** argv, int* i, SKDLength limit) {
 	const SKDString arg = host_string(argv[*i]);
 	const SKDBool option = skd_string_at(arg, 0) == '-' && skd_string_length(arg) > 1;
@@ -322,7 +321,6 @@ static SKDStatus host_file_close(void* udata, SKDFile* file) {
 	HostFile* const closed = (HostFile*)file;
 	FILE* const handle = closed->handle;
 	(void)udata;
-	// Stdin and stdout are left open, and stdout is flushed.
 	const SKDBool standard = handle == stdin || handle == stdout;
 	const SKDBool flushed = (standard ? fflush(stdout) : fclose(handle)) == 0;
 	skd_free(&heap, closed, sizeof *closed, SKD_ALIGNOF(HostFile));
@@ -408,7 +406,6 @@ static SKDStatus host_file_abspath(void* udata, SKDString path, const SKDAllocat
 	return skd_slice_data(*result) ? SKD_STATUS_OK : SKD_STATUS_OOM;
 }
 
-// Diagnostics are printed as "file:line:column: kind: message". Unknown parts are left out.
 void host_print_diagnostic(SKDStream* out, SKDString file, const SKDDiagnostic* diagnostic) {
 	if (skd_string_length(file) != 0) {
 		skd_fmt(out, "{}:", file);
@@ -422,7 +419,6 @@ void host_print_diagnostic(SKDStream* out, SKDString file, const SKDDiagnostic* 
 	skd_fmt(out, "{}: {}\n", skd_diagnostic_kind_name(diagnostic->kind), diagnostic->message);
 }
 
-// Diagnostics are printed to stderr, those without a file attributed to the file at hand.
 void host_display(void* udata, const SKDDiagnostic* diagnostic) {
 	const Host* const host = (const Host*)udata;
 	const SKDString file = skd_string_length(diagnostic->file) != 0 ? diagnostic->file : host->file;
@@ -501,7 +497,6 @@ static SKDStatus host_write_profile(Host* host) {
 	return host_close(host, host->profile, &out);
 }
 
-// Exit status of a program, 0 when status and the writing of the stages timed both succeed.
 int host_exit(Host* host, SKDStatus status) {
 	const SKDStatus profiled = host_write_profile(host);
 	host_fini(host);
@@ -555,8 +550,8 @@ SKDStatus bytecode_write(Host* host, const SKDIRModule* module, SKDString path) 
 	return status != SKD_STATUS_OK ? host_report(host, path, status) : closed;
 }
 
-// The module is always initialized here. Callers fini it whether or not the read succeeds. A module
-// read is verified, since passes and generators depend on what the verifier guarantees.
+// Read and verify a module. The module is initialized whether or not the read succeeds and is
+// finalized by the caller.
 SKDStatus bytecode_read(Host* host, SKDString path, SKDIRModule* module) {
 	SKDString bytes;
 	host->file = host_display_name(path);
@@ -570,7 +565,6 @@ SKDStatus bytecode_read(Host* host, SKDString path, SKDIRModule* module) {
 	return status == SKD_STATUS_OK ? skd_ir_verify(module, &host->context) : status;
 }
 
-// Copy of from read into to, an empty module, through an image as a module written out is read.
 SKDStatus bytecode_copy(SKDIRModule* to, const SKDIRModule* from, SKDContext* ctx) {
 	SKDBufferStream buffer;
 	SKDString bytes;
@@ -596,7 +590,6 @@ SKDStatus bytecode_read_memory(SKDIRModule* module, SKDString bytes, SKDContext*
 	return skd_ir_image_read(module, skd_string_make(clone, length), ctx);
 }
 
-// Program named name that reads the module at one path and gives it to action.
 int host_main(int argc, char** argv, SKDString name, HostAction action) {
 	Host host;
 	SKDIRModule module;

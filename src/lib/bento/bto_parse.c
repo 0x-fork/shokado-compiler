@@ -200,13 +200,10 @@ SKDUint8 bto_ast_math(const BTOASTNode* node, SKDUint8 otherwise) {
 	return fast;
 }
 
-// Trailing children of a function, function type, struct, or field, from the last, each present
-// at most once.
 static const BTOASTKind BTO_AST_TRAILERS[] = {
 	BTO_AST_BLOCK, BTO_AST_REQUIRES, BTO_AST_WITH, BTO_AST_GENERICS, BTO_AST_PARAMS
 };
 
-// Count the children of 'node' before its first 'n' trailers, found from its last child.
 static SKDLength bto_ast_before(const BTOASTNode* node, SKDLength n) {
 	SKDLength at = node->count;
 	for (SKDLength i = 0; i < n && at != 0; i++) {

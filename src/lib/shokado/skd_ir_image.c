@@ -260,7 +260,6 @@ static void skd_ir_image_walk_members(SKDIRImage* image, SKDType* type) {
 		break;
 	}
 	case SKD_TYPE_KIND_ARRAY: case SKD_TYPE_KIND_TABLE:
-		// Derived again by skd_type_derive on reading.
 		if (image->writing) {
 			skd_ir_image_fixup(image, &type->as.innermost, 0);
 		}

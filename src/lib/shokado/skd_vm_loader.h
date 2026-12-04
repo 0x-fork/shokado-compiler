@@ -26,8 +26,8 @@ struct SKDVMLoader {
 void skd_vm_loader_init(SKDVMLoader* loader, SKDLength memory, SKDBool checked, SKDIRLocate locate,
                         const void* udata, SKDContext* ctx);
 void skd_vm_loader_fini(SKDVMLoader* loader);
-// Module generated as VM code in place, with externs as SKDGenOptions::externs, and loaded. The
-// entry of each function is stored in entries, valid while the loader is.
+// Generate a module as VM code and load it. The entry of each function is stored in 'entries' and
+// is valid while the loader is.
 SKDStatus skd_vm_loader_compile(SKDVMLoader* loader, SKDIRModule* module, SKDWords externs,
                                 SKDWords* entries, SKDLocation from);
 SKDStatus skd_vm_loader_call(SKDVMLoader* loader, SKDUint32 entry, const SKDType* type,

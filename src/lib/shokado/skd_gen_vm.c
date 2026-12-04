@@ -82,7 +82,7 @@ struct SKDVMBuilder {
 	SKDVMLoop           loop;
 	SKDUint32           at;
 	SKDBool             unchecked;
-	const SKDUint32*    results; // offsets of the results in the frame of the function
+	const SKDUint32*    results;
 };
 
 static SKDUint32 skd_vm_size(const SKDType* type) {

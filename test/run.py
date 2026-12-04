@@ -130,7 +130,6 @@ def bento_tests(mode, names):
 		yield name, partial(check, name)
 
 
-# A part named 'case:entry' for each case and entry point of 'listed', checked by 'check'.
 def parts(check, listed, prefix=''):
 	return ((prefix + case + ':' + entry, partial(check, case, entry)) for case, entry in listed)
 
@@ -139,8 +138,6 @@ def found(name):
 	return shutil.which(name) is not None
 
 
-# SPIR-V for 'env' written to 'out' by skd-llc with 'args', checked with spirv-val when it is found
-# for 'valid', or 'env' when not given, with 'checks'.
 def spirv(out, env, *args, valid=None, checks=()):
 	skd_llc('--target=spirv', '--env=' + env, *args, '-o', out)
 	if found('spirv-val'):
@@ -163,7 +160,6 @@ def dxc_tool(name):
 	return os.environ.get(name.upper()) or (local if local.exists() else shutil.which(name))
 
 
-# DXIL written to 'out' by skd-llc with 'args', checked with dxv when it is found.
 def dxil(out, *args):
 	skd_llc('--target=dxil', *args, '-o', out)
 	if dxc_tool('dxv'):
@@ -188,7 +184,6 @@ def metallib(*args):
 	return run([sys.executable, ROOT / 'tools' / 'metallib.py', *args]).text
 
 
-# The LLVM assembly of the entry point 'entry' in the AIR skd-llc writes to 'out' with 'args'.
 def air_module(out, entry, *args):
 	skd_llc('--target=air', '--entry=' + entry, *args, '-o', out)
 	metallib('extract', out, out.with_suffix(''))
@@ -221,8 +216,6 @@ def scales(name, size, measure):
 		fail('%s took %d ms at %d and %d ms at %d' % (name, small * 1000, size, large * 1000, 4 * size))
 
 
-# Compiling the program made for a size with 'flags' scales with the size. Making the program is not
-# timed.
 def compiles(program, size, *flags, fails=False):
 	def measure(n):
 		path = write('%s.%d.bento' % (program.__name__, n), program(n))
@@ -677,7 +670,7 @@ def nonuniform_chains():
 		compiles(rotated, 500, '--gen=' + target, '--entry=main')
 
 
-# DXIL checks that constant buffer fields stay within their rows in time that grows with the type,
+# Constant buffer fields in DXIL are checked against their rows in time that grows with the type,
 # however deep its arrays are nested.
 @test
 def dxil_nested_rows():
@@ -689,8 +682,8 @@ def dxil_nested_rows():
 	compiles(nested_rows, 7, '--gen=dxil', '--entry=main')
 
 
-# DXIL finds the inputs each output depends on in time that grows with the entry point, even when
-# an input moves along a chain of loop PHIs.
+# The inputs each DXIL output depends on are found in time that grows with the entry point, even
+# when an input moves along a chain of loop PHIs.
 @test
 def dxil_input_chains():
 	def input_chain(n):
@@ -706,8 +699,8 @@ def dxil_input_chains():
 
 
 # The handle kinds of a heap lowering are found in time that grows with the function, even when a
-# heap texture moves along a chain of struct fields carried around a loop. Both targets refuse the
-# program after lowering.
+# heap texture moves along a chain of struct fields around a loop. The program is refused by both
+# targets after lowering.
 @test
 def heap_handle_chains():
 	def heap_chain(n):
@@ -780,7 +773,7 @@ def workgroup_limits():
 	compiles(limited_entries, 2000)
 
 
-# The bindings of a struct taken by many entry points are checked and built once.
+# The bindings of a struct used by many entry points are checked and built once.
 @test
 def shared_interface():
 	def shared_bindings(n):

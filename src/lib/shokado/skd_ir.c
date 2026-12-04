@@ -368,7 +368,6 @@ const SKDIRImageOperandRow SKD_IR_IMAGE_OPERANDS[] = {
 #undef D
 #undef ALL
 
-// Bits of the image operands with more than i words, for each i.
 static const SKDUint32 SKD_IR_IMAGE_WIDER[] = {
 	0
 #define SKD(name, bit, operands, ...) | ((operands) > 0 ? (SKDUint32)(bit) : 0u)
@@ -381,7 +380,6 @@ static const SKDUint32 SKD_IR_IMAGE_WIDER[] = {
 #define SKD(name, bit, operands, ...) SKD_STATIC_ASSERT((operands) <= 2, SKD_IR_IMAGE_##name);
 #include "tab/ir_image_operand.inl"
 
-// Find the operand after the image operand mask and the image operands in 'bits'.
 static SKDLength skd_ir_image_position(SKDUint32 opcode, SKDUint32 bits) {
 	return skd_ir_image_mask(opcode) + 1 + skd_popcount(bits & SKD_IR_IMAGE_WIDER[0])
 	     + skd_popcount(bits & SKD_IR_IMAGE_WIDER[1]);
@@ -778,7 +776,6 @@ void skd_ir_flow_push(SKDIRFlow* flow, SKDUint32 number) {
 	}
 }
 
-// Every instruction is made pending, the first to be visited on top.
 void skd_ir_flow_push_all(SKDIRFlow* flow) {
 	for (SKDLength number = skd_ir_flow_count(flow); number != 0; number--) {
 		skd_ir_flow_push(flow, (SKDUint32)number - 1);
@@ -806,7 +803,6 @@ void skd_ir_spread_mark(SKDIRSpread* spread, SKDIRValue value) {
 	}
 }
 
-// Mark the results of an instruction reading a marked value, or for a store the variable stored to.
 static void skd_ir_spread_transfer(SKDIRFlow* flow, SKDUint32 number) {
 	SKDIRSpread* const spread = (SKDIRSpread*)flow->udata;
 	const SKDIRFunction* const fn = flow->fn;
@@ -2939,8 +2935,6 @@ static SKDIRHandle skd_ir_handle_join(SKDIRHandle a, SKDIRHandle b) {
 		: SKD_IR_HANDLE_IMPLICIT;
 }
 
-// The value 'value' comes from, followed back through the first operand of every instruction with
-// one of the opcodes given.
 SKDIRValue skd_ir_trace(const SKDIRFunction* fn, SKDIRValue value, const SKDIROpcode* through,
                         SKDLength count)
 {
@@ -3169,8 +3163,6 @@ SKDLength skd_ir_immediate_member(const SKDVec(SKDIRImmediate) members, SKDUint6
 	return low;
 }
 
-// Mark every function the marked functions reach through calls, and the globals they name when
-// 'globals' is given.
 void skd_ir_reach(SKDIRModule* module, SKDBitset* functions, SKDBitset* globals, SKDContext* ctx) {
 	SKDVec(SKDUint32) pending = skd_acquire_scratch_vec(ctx, SKDUint32, 16);
 	for (SKDUint32 n = (SKDUint32)skd_slice_length(module->functions), i = 0; i < n; i++) {
@@ -3938,7 +3930,6 @@ static SKDBool skd_ir_edit_sort(SKDIREditor* editor) {
 	return ok;
 }
 
-// Allocas stay at the top of the body until an edit or a rewrite of the body moves them.
 static void skd_ir_edit_hoist_allocas(SKDIREditor* editor) {
 	SKDIRBlock* const body = skd_ir_body(editor->function);
 	SKDIRSlot* const insts = skd_slice_data(body->insts);

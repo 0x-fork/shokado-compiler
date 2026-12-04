@@ -532,25 +532,25 @@ typedef enum SKDIRPassEffect SKDIRPassEffect;
 #define SKD_IR_OPCODE_WORDS ((SKD_IR_OPCODE_COUNT + 63) / 64)
 
 enum SKDIRSummaryFlag {
-	SKD_IR_SUMMARY_CONST_OPS = 1, // a compile-time op is in the body
-	SKD_IR_SUMMARY_RETURNS   = 2  // a return is in the body
+	SKD_IR_SUMMARY_CONST_OPS = 1,
+	SKD_IR_SUMMARY_RETURNS   = 2
 };
 typedef enum SKDIRSummaryFlag SKDIRSummaryFlag;
 
-// Results of a function's body, computed in one walk and stored until the function is edited or the
-// ids of the module are renumbered, with a bit per opcode in the body.
+// Results of a function's body, valid until the function is edited or the IDs of the module are
+// renumbered.
 struct SKDIRSummary {
 	SKDUint64  opcodes[SKD_IR_OPCODE_WORDS];
-	SKDUint32* names;    // functions called, then globals named, backed by the module arena
-	SKDLength  calls;    // functions called at the start of 'names'
-	SKDLength  count;    // of 'names'
-	SKDLength  capacity; // of 'names'
-	SKDLength  insts;    // instructions in the body
-	SKDLength  units;    // 1 + results + operands of each instruction
-	SKDUint16  effects;  // SKDIRPassEffect of the body, calls left out
-	SKDUint8   flags;    // SKDIRSummaryFlag
+	SKDUint32* names;   // functions called, then globals named, backed by the module arena
+	SKDLength  calls;   // functions called at the start of 'names'
+	SKDLength  count;
+	SKDLength  capacity;
+	SKDLength  insts;
+	SKDLength  units;   // 1 + results + operands of each instruction
+	SKDUint16  effects; // SKDIRPassEffect of the body, calls left out
+	SKDUint8   flags;   // SKDIRSummaryFlag
 	SKDBool    stale;
-	SKDUint32  epoch;    // of the module when computed
+	SKDUint32  epoch;
 };
 
 typedef SKDMap(const SKDIRFunction*, SKDIRSummary) SKDIRSummaries;
@@ -708,7 +708,6 @@ SKD_INLINE SKDUint32 skd_ir_index(const SKDIRInst* inst, SKDLength index) {
 	return skd_slice_load(skd_ir_operands(inst), index);
 }
 
-// Count the literal operands before 'index'.
 SKD_INLINE SKDLength skd_ir_rank(const SKDIRInst* inst, SKDLength index) {
 	const SKDUint32* const words = &inst->word;
 	const SKDLength head = SKD_MIN(index, 4);
@@ -963,15 +962,10 @@ typedef struct SKDIRFlow SKDIRFlow;
 typedef void (*SKDIRFlowTransfer)(SKDIRFlow* flow, SKDUint32 number);
 
 struct SKDIRUse {
-	SKDUint32 number; // of the instruction reading the value
-	SKDUint32 next;   // the next use of the same value plus one, or 0
+	SKDUint32 number;
+	SKDUint32 next; // the next use of the same value plus one, or 0
 };
 
-// A forward flow over the instructions of a function, numbered in the order skd_ir_visit visits
-// them. The transfer of a pending instruction joins the facts of its operands into its results.
-// When the facts of a value grow, the instructions reading it are made pending again by
-// skd_ir_flow_changed. Facts grow until nothing is pending. Each instruction is visited once per
-// change of what it reads.
 struct SKDIRFlow {
 	const SKDIRFunction* fn;
 	SKDContext*          ctx;
@@ -980,7 +974,7 @@ struct SKDIRFlow {
 	SKDVec(SKDIRUse)     uses;    // backed by a scratch arena of the context
 	SKDVec(SKDIRInst*)   insts;   // by number, backed by a scratch arena of the context
 	SKDVec(SKDUint32)    pending; // instructions by number, backed by a scratch arena of the context
-	SKDBitset            queued;  // the instructions in pending
+	SKDBitset            queued;
 	SKDIRFlowTransfer    transfer;
 	void*                udata;
 };
@@ -1156,7 +1150,7 @@ struct SKDIREditor {
 	SKDVec(SKDIRValueInfo) infos;                  // backed by a scratch arena of the context
 	SKDVec(SKDIREdit)      edits;                  // backed by a scratch arena of the context
 	SKDStatus              status;                 // edits are no-ops once it is not OK
-	SKDBool                rewritten;              // the body was stored again since the edits began
+	SKDBool                rewritten;
 	SKDType                none_type;
 	SKDIRValueInfo         none_info;
 	SKDIRBlock             none_block;
