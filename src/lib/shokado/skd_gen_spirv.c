@@ -2859,8 +2859,10 @@ static void skd_spirv_entry(SKDSPIRV* spirv) {
 	const SKDUint32 signature = skd_spirv_intern_type(spirv, SKD_SPV_OP_TYPE_FUNCTION, &type, 1);
 	const SKDUint32 words[4] = { type, id, 0, signature };
 	skd_spirv_begin(spirv, entry);
-	if (skd_slice_length(entry->outputs) > SKD_COUNTOF(spirv->outputs)) {
-		skd_spirv_fail(spirv, "the entry point has too many bindings for SPIR-V");
+	if (skd_slice_length(entry->outputs) > SKD_SPIRV_OUTPUT_LIMIT) {
+		skd_spirv_fail(spirv, "'{}' has too many outputs ({}). SPIR-V only allows a maximum of {}",
+			entry->symbol.name, (SKDUint64)skd_slice_length(entry->outputs),
+			(SKDUint64)SKD_SPIRV_OUTPUT_LIMIT);
 	}
 	skd_spirv_emit(spirv, SKD_SPIRV_HEAD, SKD_SPV_OP_FUNCTION, words, 4);
 	skd_spirv_name(spirv, id, entry->symbol.name);

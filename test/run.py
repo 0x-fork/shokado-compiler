@@ -1402,6 +1402,16 @@ def opengl_heaps():
 			error=r"OpenGL has no heap for 'Groups'")
 
 
+# Entry points with up to SKD_SPIRV_OUTPUT_LIMIT outputs, position included, are generated for
+# SPIR-V.
+@test
+def spirv_outputs():
+	sbc = compile('spirv-outputs', name='outputs')
+	spirv(work('outputs.spv'), 'vulkan1.3', '--entry=fits', sbc)
+	expect.fails(skd_llc, '--target=spirv', '--entry=over', sbc, '-o', NULL,
+		error=r"'over' has too many outputs \(17\)\. SPIR-V only allows a maximum of 16")
+
+
 # Stored handles are generated for SPIR-V in every environment and for GLSL. Handles bound to an
 # entry point cannot be stored. Combined image samplers are for Vulkan alone. A sampled texture
 # joined in the shader has no combined handle to store. Samplers stored alone are refused for
