@@ -897,7 +897,9 @@ def bits_reads():
 @test
 def invert_loops():
 	sbc = compile('optinvert-loops', name='invert-loops')
-	expect(skd_opt(sbc)).has(r'^invert *7$')
+	once = work('invert-loops.opt.sbc')
+	expect(skd_opt(sbc, '-o', once)).has(r'^invert *7$')
+	expect(skd_opt(once)).has(r'^invert *0$')
 
 
 @test
