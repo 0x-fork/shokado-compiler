@@ -941,8 +941,6 @@ void skd_ir_spread_mark(SKDIRSpread* spread, SKDIRValue value);
 void skd_ir_spread_run(SKDIRSpread* spread);
 SKD_API SKDBool skd_ir_find_symbol(SKDIRModule* module, SKDContext* ctx, SKDString name,
                                    SKDIRSymbolKind kind, SKDLength* cursor, SKDUint32* id);
-const SKDIRGlobal* skd_ir_loaded_constant(const SKDIRModule* module, const SKDIRFunction* fn,
-                                          const SKDIRInst* inst, SKDLength* first);
 SKD_API SKDBool skd_ir_visit(const SKDIRFunction* function, const SKDIRBlock* block,
                              SKDIRVisit visit, void* udata);
 SKD_API SKDUint32 skd_ir_fast_imply(SKDUint32 fast);

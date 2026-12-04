@@ -315,11 +315,16 @@ static SKDBool skd_ir_instance_operand(SKDIRInstancer* instancer, const SKDIRFun
 }
 
 // Compile-time values of a template are worked out as it is cloned, and scalars become literals.
+// Reference constants are read by evaluation and are not passed to calls or bound to parameters.
 static SKDConst skd_ir_instance_eval_operand(const SKDIRInstancer* instancer,
                                              const SKDIRFunction* source, const SKDIRInst* inst,
                                              SKDLength id, SKDUint64* storage)
 {
-	return skd_ir_eval_operand(instancer->module, source, instancer->constants, inst, id, storage);
+	const SKDIRModule* const module = instancer->module;
+	const SKDType* const type = skd_ir_operand_type(module, source, inst, id);
+	return type->kind == SKD_TYPE_KIND_REFERENCE
+		? skd_agg(SKDConst){ type, { SKD_NULLPTR, 0 } }
+		: skd_ir_eval_operand(module, source, instancer->constants, inst, id, storage);
 }
 
 // Whether 'inst' is decided by an operand marked in 'values'. The operands an instruction is
@@ -416,24 +421,23 @@ static SKDBool skd_ir_instance_fold(SKDIRInstancer* instancer, const SKDIRFuncti
 	return true;
 }
 
+// Faults on compile-time operands are errors, as in sema and in a 'const fn'.
 static SKDBool skd_ir_instance_evaluate(SKDIRInstancer* instancer, const SKDIRFunction* source,
-                                        const SKDIRInst* inst)
+                                        const SKDIRInst* inst, SKDLocation at, SKDBool* folded)
 {
-	SKDIRModule* const module = instancer->module;
-	const SKDIRValue result = skd_ir_result(inst);
-	const SKDType* const type = skd_ir_value_type(source, result);
-	SKDLength first = 0;
-	const SKDIRGlobal* const loaded = skd_ir_loaded_constant(module, source, inst, &first);
-	if (loaded && !skd_ir_global_is_unset(loaded)) {
-		const SKDLanes values = { skd_slice_data(loaded->data) + first, skd_const_count(type) };
-		instancer->constants[result] = skd_agg(SKDConst){ type, values };
-	}
+	const SKDType* const type = skd_ir_value_type(source, skd_ir_result(inst));
 	const SKDAllocator* const allocator = &instancer->scratch->allocator;
-	if (skd_ir_result_count(module, source, inst) != 1 || skd_type_is_generic(type)) {
-		return false;
+	SKDString reason;
+	if (skd_ir_result_count(instancer->module, source, inst) != 1 || skd_type_is_generic(type)) {
+		return true;
 	}
-	return skd_ir_eval_value(instancer->ctx, &instancer->eval, instancer->constants, inst, allocator)
-	    && skd_ir_instance_fold(instancer, source, inst);
+	const SKDIREvalResult evaluated = skd_ir_eval_value(instancer->ctx, &instancer->eval,
+		instancer->constants, inst, allocator, &reason);
+	if (evaluated == SKD_IR_EVAL_UNDEFINED) {
+		return skd_ir_instance_fail(instancer, at, "{}", reason);
+	}
+	*folded = evaluated == SKD_IR_EVAL_OK && skd_ir_instance_fold(instancer, source, inst);
+	return true;
 }
 
 static SKDBool skd_ir_instance_define_undefined(SKDIRInstancer* instancer, SKDUint32 id,
@@ -566,8 +570,10 @@ static SKDBool skd_ir_instance_build(SKDIRInstancer* instancer, const SKDIRFunct
 	SKDBool folded = false;
 	skd_ir_builder_locate(builder, at);
 	if (evaluates && opcode != SKD_IR_CALL && opcode != SKD_IR_CALL_CONST
-	 && skd_ir_instance_evaluate(instancer, source, inst))
+	 && !skd_ir_instance_evaluate(instancer, source, inst, at, &folded))
 	{
+		return false;
+	} else if (folded) {
 		return true;
 	}
 	for skd_slice_enumerate(i, operands) {

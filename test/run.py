@@ -1839,9 +1839,9 @@ def feature_resources():
 @test
 def feature_values():
 	sbc = compile('features-const', '--opt', name='features-const')
-	expect(skd_dis(sbc, '-o', '-')).count(r'if\.const|loop\.const', 4)
+	expect(skd_dis(sbc, '-o', '-')).count(r'if\.const|loop\.const', 8)
 	expect(skd_llc('--target=glsl', '--opt', '--feature=Lighting.Shadows=true',
-		'--feature=Lighting.Passes=3', sbc, '-o', '-')).has(r'= 23\.5')
+		'--feature=Lighting.Passes=3', sbc, '-o', '-')).has(r'= 215\.5')
 	expect(skd_llc('--target=glsl', '--opt', '--feature=Lighting.Shadows=false',
 		'--feature=Lighting.Passes=1', sbc, '-o', '-')).has(r'= 2\.5')
 	expect.fails(skd_llc, '--feature=Lighting.Shadows=true', '--feature=Lighting.Passes=9', sbc,

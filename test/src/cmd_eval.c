@@ -157,7 +157,7 @@ static SKDBool eval_case(const SKDIRModule* module, const SKDIRFunction* fn, con
 		operands[skip + k] = skd_agg(SKDConst){ type, { &lanes[k], 1 } };
 	}
 	out = 0;
-	const SKDIREvalResult made = skd_ir_eval(&eval, inst, operands, &out, &reason);
+	const SKDIREvalResult made = skd_ir_eval(&eval, inst, operands, &out, SKD_NULLPTR, &reason);
 	return made == EVAL_RESULTS[flags][test->want]
 	    && (test->want == EVAL_UNSUPPORTED || out == eval_value(test->type, test->value));
 }

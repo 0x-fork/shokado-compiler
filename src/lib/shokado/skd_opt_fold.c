@@ -35,7 +35,8 @@ static SKDConst skd_opt_fold_operand(const SKDOptFold* fold, const SKDIRInst* in
 
 static void skd_opt_fold_eval(SKDOptFold* fold, const SKDIRInst* inst) {
 	const SKDAllocator* const scratch = &fold->pass.scratch->allocator;
-	skd_ir_eval_value(fold->pass.ctx, &fold->eval, fold->constants, inst, scratch);
+	SKDString reason;
+	skd_ir_eval_value(fold->pass.ctx, &fold->eval, fold->constants, inst, scratch, &reason);
 }
 
 static void skd_opt_fold_extract(SKDOptFold* fold, SKDIRInst* inst, SKDIRValue result) {
@@ -118,33 +119,6 @@ static void skd_opt_fold_logic(SKDOptFold* fold, const SKDIRInst* inst, SKDIRVal
 	}
 }
 
-static void skd_opt_fold_load(SKDOptFold* fold, const SKDIRInst* inst, SKDIRValue result) {
-	const SKDIRFunction* const fn = fold->pass.function;
-	const SKDIRInst* source = skd_ir_value_def(fn, skd_ir_index(inst, 0));
-	SKDLength offset = 0;
-	while (source && skd_ir_opcode(source) == SKD_IR_ACCESS) {
-		const SKDIRValue base = skd_ir_index(source, 0);
-		const SKDType* const type = skd_type_nonref(skd_ir_value_type(fn, base));
-		if (!skd_ir_is_constant(fn, source, 1)) {
-			return;
-		}
-		offset += skd_const_offset(type, skd_ir_index(source, 1));
-		source = skd_ir_value_def(fn, base);
-	}
-	if (!source || skd_ir_opcode(source) != SKD_IR_GLOBAL) {
-		return;
-	}
-	const SKDIRGlobal* const global =
-		skd_slice_load(fold->pass.module->globals, skd_ir_index(source, 0));
-	if (global->storage != SKD_IR_STORAGE_CONSTANT || skd_ir_global_is_unset(global)) {
-		return;
-	}
-	const SKDType* const type = skd_opt_fold_type(fold, result);
-	SKDUint64* const data = skd_slice_data(global->data) + offset;
-	fold->constants[result].type = type;
-	fold->constants[result].values = skd_agg(SKDLanes){ data, skd_const_count(type) };
-}
-
 static void skd_opt_fold_value(SKDOptFold* fold, SKDIRInst* inst) {
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
 	const SKDIRValue result = skd_ir_result(inst);
@@ -156,7 +130,6 @@ static void skd_opt_fold_value(SKDOptFold* fold, SKDIRInst* inst) {
 	case SKD_IR_SELECT: skd_opt_fold_select(fold, inst, result); return;
 	case SKD_IR_EXTRACT: skd_opt_fold_extract(fold, inst, result); break;
 	case SKD_IR_LAND: case SKD_IR_LOR: skd_opt_fold_logic(fold, inst, result); break;
-	case SKD_IR_LOAD: skd_opt_fold_load(fold, inst, result); break;
 	default: skd_opt_fold_eval(fold, inst); break;
 	}
 	const SKDConst* const constant = skd_opt_fold_constant(fold, result);

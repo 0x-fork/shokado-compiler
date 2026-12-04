@@ -615,27 +615,6 @@ static SKDBool skd_ir_check_unset_read(void* udata, SKDIRInst* inst) {
 	return true;
 }
 
-const SKDIRGlobal* skd_ir_loaded_constant(const SKDIRModule* module, const SKDIRFunction* fn,
-                                          const SKDIRInst* inst, SKDLength* first)
-{
-	*first = 0;
-	if (skd_ir_opcode(inst) != SKD_IR_LOAD) {
-		return SKD_NULLPTR;
-	}
-	const SKDIRInst* source = skd_ir_value_def(fn, skd_ir_index(inst, 0));
-	for (; source && skd_ir_opcode(source) == SKD_IR_ACCESS && skd_ir_is_literal_at(source, 1);
-	     source = skd_ir_value_def(fn, skd_ir_index(source, 0)))
-	{
-		const SKDType* const base = skd_type_nonref(skd_ir_value_type(fn, skd_ir_index(source, 0)));
-		*first += skd_const_offset(base, skd_ir_index(source, 1));
-	}
-	if (!source || skd_ir_opcode(source) != SKD_IR_GLOBAL) {
-		return SKD_NULLPTR;
-	}
-	const SKDIRGlobal* const global = skd_slice_load(module->globals, skd_ir_index(source, 0));
-	return global->storage == SKD_IR_STORAGE_CONSTANT ? global : SKD_NULLPTR;
-}
-
 static SKDIRSymbol* skd_ir_symbol_at(SKDIRModule* module, SKDUint32 kind, SKDLength id) {
 	if (kind == SKD_IR_SYMBOL_FUNCTION) {
 		return &skd_slice_load(module->functions, id)->symbol;

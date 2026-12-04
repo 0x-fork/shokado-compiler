@@ -14,6 +14,7 @@ struct SKDIREvalCall {
 	const SKDType*   type;
 	const SKDConst*  x;
 	SKDUint64*       out;
+	SKDConst*        view; // reference result: a slice of the data referred to
 	SKDString*       reason;
 };
 
@@ -84,6 +85,36 @@ static SKDIREvalResult skd_ir_eval_extract(const SKDIREvalCall* call) {
 	const SKDLength size = sizeof(SKDUint64) * skd_const_count(call->type);
 	skd_memory_copy(call->out, skd_slice_data(x[0].values) + slot, size);
 	return skd_ir_eval_result(call, faults);
+}
+
+static SKDIREvalResult skd_ir_eval_global(const SKDIREvalCall* call) {
+	if (!call->view) {
+		return SKD_IR_EVAL_UNSUPPORTED;
+	}
+	const SKDIRModule* const module = call->eval->module;
+	const SKDIRGlobal* const global = skd_slice_load(module->globals, skd_const_lane(call->x, 0));
+	if (global->storage != SKD_IR_STORAGE_CONSTANT || skd_ir_global_is_unset(global)) {
+		return SKD_IR_EVAL_UNSUPPORTED;
+	}
+	*call->view = skd_agg(SKDConst){ global->symbol.type, global->data };
+	return SKD_IR_EVAL_OK;
+}
+
+static SKDIREvalResult skd_ir_eval_access(const SKDIREvalCall* call) {
+	const SKDConst* const x = call->x;
+	const SKDType* const type = skd_type_nonref(call->type);
+	SKDVMFaults faults = 0;
+	if (!call->view || !skd_ir_eval_has_value(&x[0]) || !skd_ir_eval_has_value(&x[1])) {
+		return SKD_IR_EVAL_UNSUPPORTED;
+	}
+	const SKDLength slot = skd_ir_eval_member(x[0].type, skd_const_lane(&x[1], 0), &faults);
+	const SKDLanes values = { skd_slice_data(x[0].values) + slot, skd_const_count(type) };
+	*call->view = skd_agg(SKDConst){ type, values };
+	return skd_ir_eval_result(call, faults);
+}
+
+static SKDIREvalResult skd_ir_eval_load(const SKDIREvalCall* call) {
+	return skd_ir_eval_construct(call);
 }
 
 static SKDIREvalResult skd_ir_eval_insert(const SKDIREvalCall* call) {
@@ -362,18 +393,19 @@ SKDIREvalResult skd_ir_eval_opcode(const SKDIREval* eval, SKDIROpcode opcode, co
                                    const SKDConst* operands, SKDLength count, SKDUint64* out,
                                    SKDString* reason)
 {
-	const SKDIREvalCall call = { eval, opcode, count, type, operands, out, reason };
+	const SKDIREvalCall call = { eval, opcode, count, type, operands, out, SKD_NULLPTR, reason };
 	return SKD_IR_EVAL_OPS[opcode](&call);
 }
 
 SKDIREvalResult skd_ir_eval(const SKDIREval* eval, const SKDIRInst* inst, const SKDConst* operands,
-                            SKDUint64* out, SKDString* reason)
+                            SKDUint64* out, SKDConst* view, SKDString* reason)
 {
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
 	const SKDLength first = skd_ir_names_type(opcode);
 	const SKDType* const type = skd_ir_value_type(eval->function, skd_ir_result(inst));
 	const SKDLength count = skd_slice_length(skd_ir_operands(inst)) - first;
-	return skd_ir_eval_opcode(eval, opcode, type, operands + first, count, out, reason);
+	const SKDIREvalCall call = { eval, opcode, count, type, operands + first, out, view, reason };
+	return SKD_IR_EVAL_OPS[opcode](&call);
 }
 
 SKDConst skd_ir_eval_operand(const SKDIRModule* module, const SKDIRFunction* function,
@@ -419,36 +451,50 @@ SKDBool skd_ir_eval_fold(const SKDIRModule* module, const SKDIRFunction* functio
 		operands[i] = skd_agg(SKDConst){ literal.type, { &literals[i], 1 } };
 		generic = generic || skd_type_is_generic(literal.type);
 	}
-	if (generic || skd_ir_eval(&eval, inst, operands, &out, &reason) != SKD_IR_EVAL_OK) {
+	if (generic) {
+		return false;
+	} else if (skd_ir_eval(&eval, inst, operands, &out, SKD_NULLPTR, &reason) != SKD_IR_EVAL_OK) {
 		return false;
 	}
 	*folded = skd_ir_eval_literal(&eval, type, out);
 	return true;
 }
 
-SKDBool skd_ir_eval_value(SKDContext* ctx, const SKDIREval* eval, SKDConst* constants,
-                          const SKDIRInst* inst, const SKDAllocator* allocator)
+// In the 'refers' column of tab/ir_typing.inl, GLOBAL and ACCESS are the evaluated opcodes with
+// reference results.
+SKDIREvalResult skd_ir_eval_value(SKDContext* ctx, const SKDIREval* eval, SKDConst* constants,
+                                  const SKDIRInst* inst, const SKDAllocator* allocator,
+                                  SKDString* reason)
 {
 	const SKDIRModule* const module = eval->module;
 	const SKDIRFunction* const fn = eval->function;
 	const SKDIRValue result = skd_ir_result(inst);
 	const SKDType* const type = skd_ir_value_type(fn, result);
 	const SKDLength count = skd_slice_length(skd_ir_operands(inst));
-	SKDString reason = skd_string_make(SKD_NULLPTR, 0);
 	SKDConst operands[SKD_IR_LIMIT];
 	SKDUint64 literals[SKD_IR_LIMIT];
-	if (!skd_ir_evaluates(skd_ir_opcode(inst)) || !skd_const_bounded(type)) {
-		return false;
+	if (!skd_ir_evaluates(skd_ir_opcode(inst)) || !skd_const_bounded(skd_type_nonref(type))) {
+		return SKD_IR_EVAL_UNSUPPORTED;
 	}
 	for (SKDLength i = 0; i < count; i++) {
 		operands[i] = skd_ir_eval_operand(module, fn, constants, inst, i, &literals[i]);
 	}
+	if (type->kind == SKD_TYPE_KIND_REFERENCE) {
+		SKDConst view;
+		const SKDIREvalResult evaluated =
+			skd_ir_eval(eval, inst, operands, SKD_NULLPTR, &view, reason);
+		if (evaluated == SKD_IR_EVAL_OK) {
+			constants[result] = view;
+		}
+		return evaluated;
+	}
 	const SKDLength lanes = skd_const_count(type);
 	SKDUint64* const out = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint64, lanes, false);
-	if (skd_ir_eval(eval, inst, operands, out, &reason) != SKD_IR_EVAL_OK) {
+	const SKDIREvalResult evaluated = skd_ir_eval(eval, inst, operands, out, SKD_NULLPTR, reason);
+	if (evaluated != SKD_IR_EVAL_OK) {
 		SKD_FREE_ARRAY(allocator, out, SKDUint64, lanes);
-		return false;
+		return evaluated;
 	}
 	constants[result] = skd_agg(SKDConst){ type, { out, lanes } };
-	return true;
+	return SKD_IR_EVAL_OK;
 }

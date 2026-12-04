@@ -572,12 +572,20 @@ static void skd_ir_verify_phi(SKDIRVerifier* verifier, const SKDIRInst* phi,
 	}
 }
 
+// References to constant data are compile-time operands of evaluated instructions and are not
+// compile-time values.
 static SKDBool skd_ir_verify_is_constant(const SKDIRVerifier* verifier, const SKDIRInst* inst,
                                          SKDLength first, SKDLength last)
 {
+	const SKDIRFunction* const fn = verifier->function;
+	const SKDBool reads = skd_ir_evaluates(skd_ir_opcode(inst));
 	for (SKDLength i = first; i < last; i++) {
 		const SKDUint32 value = skd_ir_index(inst, i);
-		if (!skd_ir_is_literal_at(inst, i) && !skd_bitset_test(&verifier->constant, value)) {
+		if (skd_ir_is_literal_at(inst, i)) {
+			continue;
+		} else if (!skd_bitset_test(&verifier->constant, value)
+		        || (!reads && skd_ir_value_type(fn, value)->kind == SKD_TYPE_KIND_REFERENCE))
+		{
 			return false;
 		}
 	}
@@ -593,9 +601,11 @@ static SKDBool skd_ir_verify_is_compile_time(const SKDIRVerifier* verifier, cons
 	const SKDIRFunction* const fn = verifier->function;
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
 	const SKDLength count = skd_slice_length(skd_ir_operands(inst));
-	SKDLength first = 0;
-	if (opcode == SKD_IR_IV_CONST || skd_ir_loaded_constant(verifier->module, fn, inst, &first)) {
+	if (opcode == SKD_IR_IV_CONST) {
 		return true;
+	} else if (opcode == SKD_IR_GLOBAL) {
+		const SKDUint32 id = skd_ir_index(inst, 0);
+		return skd_slice_load(verifier->module->globals, id)->storage == SKD_IR_STORAGE_CONSTANT;
 	} else if (opcode == SKD_IR_CALL || opcode == SKD_IR_CALL_CONST) {
 		return skd_ir_verify_calls_const_fn(verifier, inst)
 		    && skd_ir_verify_is_constant(verifier, inst, 1, count);

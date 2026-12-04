@@ -687,6 +687,69 @@ static SKDBool verify_fold(Suite* suite, enum Fold which) {
 	return ok || suite_fail(suite, "fold {}: wanted the folded lanes", NAMES[which]);
 }
 
+static SKDDiagnostic verify_locate(const void* udata, SKDLocation at) {
+	(void)udata;
+	(void)at;
+	return skd_diagnostic_bare(SKD_STATUS_INVALID);
+}
+
+// Instantiate and then verify, as bto-c does, a constant if that stores 7 when an element of a
+// constant table at a literal index is over 2.
+static SKDBool verify_table(Suite* suite, SKDUint32 index, SKDBool stores, SKDString message) {
+	static const SKDUint64 TABLE[] = { 1, 2, 3, 4 };
+	SKDContext* const ctx = &suite->host.context;
+	const SKDEvalOptions options = skd_eval_default_options();
+	const SKDIRFeatures none = { SKD_NULLPTR, 0 };
+	const SKDIROperand global = skd_ir_literal(1);
+	SKDIRModule module;
+	SKDIRBuilder b;
+	skd_ir_module_init(&module, ctx);
+	const SKDType* const u32 = verify_intern(&module, ctx, skd_type_scalar(SKD_SCALAR_KIND_UINT, 32));
+	const SKDType* const b32 = verify_intern(&module, ctx, skd_type_scalar(SKD_SCALAR_KIND_BOOL, 32));
+	const SKDType* const array = verify_sequential(&module, ctx, SKD_TYPE_KIND_ARRAY, u32, 4);
+	const SKDType* const table = verify_reference(&module, ctx, array, SKD_SPACE_CONSTANT);
+	const SKDType* const cell = verify_reference(&module, ctx, u32, SKD_SPACE_CONSTANT);
+	const SKDType* const slot = verify_reference(&module, ctx, u32, SKD_SPACE_STORAGE);
+	SKDBool ok = verify_compute(&b, &module, ctx, verify_buffer(&module, ctx, u32)) != SKD_NULLPTR;
+	if (ok) {
+		skd_ir_constant_define(&b, SKD_STRING("table"), array, TABLE, SKD_COUNTOF(TABLE));
+		const SKDIROperand base = skd_ir_build_value(&b, SKD_IR_GLOBAL, table, &global, 1);
+		const SKDIROperand at = skd_ir_build_binary(&b, SKD_IR_ACCESS, cell, base,
+			skd_ir_literal(index));
+		const SKDIROperand read = skd_ir_build_unary(&b, SKD_IR_LOAD, u32, at);
+		const SKDIROperand pair[2] = { read, skd_ir_build_u32(&b, 2) };
+		const SKDIROperand over = skd_ir_build_typed(&b, SKD_IR_UGT, b32, u32, pair, 2);
+		const SKDUint32 then = skd_ir_build_if_const(&b, over);
+		skd_ir_block_begin(&b, then);
+		const SKDIROperand o[2] = {
+			skd_ir_build_binary(&b, SKD_IR_ACCESS, slot, skd_ir_value(1), skd_ir_literal(0)),
+			skd_ir_build_u32(&b, 7)
+		};
+		skd_ir_build(&b, SKD_IR_STORE, o, 2, SKD_NULLPTR, 0);
+		skd_ir_build_terminator(&b, SKD_IR_YIELD, SKD_NULLPTR, 0);
+		skd_ir_block_end(&b);
+		skd_ir_block_begin(&b, then + 1);
+		skd_ir_build_terminator(&b, SKD_IR_YIELD, SKD_NULLPTR, 0);
+		skd_ir_block_end(&b);
+		ok = verify_finish(&b);
+	}
+	suite_clear_diagnostics(suite);
+	const SKDStatus status = ok
+		? skd_ir_instantiate(&module, none, &options, ctx, verify_locate, SKD_NULLPTR)
+		: SKD_STATUS_INVALID;
+	if (skd_string_length(message) != 0) {
+		ok = ok && status != SKD_STATUS_OK && suite_reported(suite, message);
+	} else {
+		const SKDIRFunction* const f = verify_find(&module, SKD_STRING("main"));
+		ok = ok && status == SKD_STATUS_OK && skd_ir_verify(&module, ctx) == SKD_STATUS_OK
+		  && (verify_first(f, SKD_IR_STORE) != SKD_NULLPTR) == stores;
+	}
+	skd_ir_module_fini(&module);
+	const SKDString want = skd_string_length(message) != 0 ? message : SKD_STRING("no error");
+	return verify_clear_passed(suite, ok)
+	    || suite_fail(suite, "table at index {}: wanted '{}'", index, want);
+}
+
 static SKDBool verify_aliased_record(Suite* suite, const SKDIRModule* source) {
 	static const SKDString MESSAGE = SKD_STRING_INIT("record names another instruction");
 	SKDContext* const ctx = &suite->host.context;
@@ -1201,6 +1264,9 @@ static SKDBool verify_test(Suite* suite) {
 	ok = ok && verify_deep(suite, SKD_TYPE_DEPTH - 1, SKD_STRING(""))
 	  && verify_deep(suite, SKD_TYPE_DEPTH, SKD_STRING("the IR image is damaged"))
 	  && verify_fold(suite, LANES) && verify_fold(suite, SELECT) && verify_fold(suite, LOGIC)
+	  && verify_table(suite, 0, false, SKD_STRING(""))
+	  && verify_table(suite, 3, true, SKD_STRING(""))
+	  && verify_table(suite, 4, false, SKD_STRING("out of range index"))
 	  && verify_aliased_record(suite, &modules.modules[0]) && verify_edges(suite, images[0])
 	  && verify_dag_refused(suite, 48) && verify_dag(suite, 29, 0) && verify_dag(suite, 16, 8)
 	  && verify_generic(suite) && verify_feature(suite) && verify_callee_type(suite, &modules)
