@@ -5,14 +5,12 @@
 #include <skd_opt.h>
 #include <skd_gen.h>
 #include <skd_ir_verify.h>
-#include <bto_parse.h>
-#include <bto_sema.h>
 
 typedef struct Mutation Mutation;
 
 enum Field {
 	STAGES, SCOPE, MODES, INPUT, OUTPUT, BINDING, GLOBAL, STORE, OPCODE, OPERAND, ARGUMENT, BLOCK,
-	TUPLE, NAME, TYPE, PRIMITIVE, UNBOUND, EDGE
+	TUPLE, NAME, TYPE, PRIMITIVE, UNBOUND, EDGE, ARITY
 };
 
 enum Fold { LANES, SELECT, LOGIC };
@@ -52,6 +50,7 @@ static const Mutation VERIFY_MUTATIONS[] = {
 	VERIFY_MUTATION(0, "fill", STORE, 2, SKD_IR_BIND_CONSTANT, "store: has operands"),
 	VERIFY_MUTATION(0, "paint", OPCODE, SKD_IR_CONSTRUCT, SKD_IR_FSIN,
 		"fsin: has operands or results its opcode does not allow"),
+	VERIFY_MUTATION(0, "paint", ARITY, 0, 0, "the IR image is damaged"),
 	VERIFY_MUTATION(0, "paint", OPCODE, SKD_IR_GLOBAL, SKD_IR_ALLOCA,
 		"alloca: isn't with the allocas at the top of the body"),
 	VERIFY_MUTATION(0, "soften", OPCODE, SKD_IR_FSMOOTHSTEP, SKD_IR_FSTEP,
@@ -119,16 +118,6 @@ static const LiteralCase VERIFY_LITERAL_CASES[] = {
 };
 
 static const SKDLength VERIFY_TOTAL_AT = 4 * (1 + 3 + 10);
-
-static SKDIRFunction* verify_find(const SKDIRModule* module, SKDString name) {
-	for skd_slice_each(SKDIRFunction* const, elem, module->functions) {
-		SKDIRFunction* const fn = *elem;
-		if (skd_string_equal(fn->symbol.name, name)) {
-			return fn;
-		}
-	}
-	return SKD_NULLPTR;
-}
 
 static SKDIRInst* verify_first(const SKDIRFunction* fn, SKDUint32 opcode) {
 	const SKDIRInsts insts = skd_ir_body(fn)->insts;
@@ -209,7 +198,7 @@ static const SKDType* verify_reference(SKDIRModule* module, SKDContext* ctx, con
 }
 
 static SKDBool verify_mutate(SKDIRModule* module, SKDContext* ctx, const Mutation* mutation) {
-	SKDIRFunction* const fn = verify_find(module, mutation->function);
+	SKDIRFunction* const fn = suite_function(module->functions, mutation->function, SKD_NULLPTR);
 	SKDIRGlobal* const global = verify_bound(module, mutation->index);
 	SKDIRGlobal* const unbound = verify_unbound(module);
 	const SKDType* parts[2] = { SKD_NULLPTR, SKD_NULLPTR };
@@ -226,6 +215,11 @@ static SKDBool verify_mutate(SKDIRModule* module, SKDContext* ctx, const Mutatio
 	case NAME: fn->symbol.name = SKD_STRING("a\n#error "); return true;
 	case PRIMITIVE: fn->opcode = mutation->value; return true;
 	case EDGE: return verify_take_edge(fn);
+	case ARITY: {
+		SKDType* const signature = (SKDType*)fn->symbol.type;
+		signature->as.signature.arity = (SKDUint8)skd_slice_length(signature->parts);
+		return true;
+	}
 	case UNBOUND: unbound->binding.kind = (SKDUint8)mutation->value; return true;
 	case TYPE:
 		slot = &fn->symbol.type;
@@ -340,7 +334,6 @@ static SKDBool verify_deep(Suite* suite, SKDLength nesting, SKDString message) {
 	SKDIRGlobal* globals = &global;
 	SKDIRModule source;
 	SKDIRModule module;
-	SKDString bytes;
 	if (!types || !parts || !ones || !units) {
 		return false;
 	}
@@ -361,9 +354,7 @@ static SKDBool verify_deep(Suite* suite, SKDLength nesting, SKDString message) {
 	skd_ir_module_init(&module, ctx);
 	source.globals = skd_agg(SKDIRGlobals){ &globals, 1 };
 	suite_clear_diagnostics(suite);
-	if (suite_write_image(suite, &source, &bytes) == SKD_STATUS_OK
-	 && bytecode_read_memory(&module, bytes, ctx) == SKD_STATUS_OK)
-	{
+	if (bytecode_copy(&module, &source, ctx) == SKD_STATUS_OK) {
 		skd_ir_verify(&module, ctx);
 	}
 	source.globals = skd_agg(SKDIRGlobals){ SKD_NULLPTR, 0 };
@@ -381,6 +372,7 @@ static SKDBool verify_kind_parts(Suite* suite, SKDTypeKind kind) {
 	SKDContext* const ctx = &suite->host.context;
 	SKDString names[1] = { SKD_STRING_INIT("a") };
 	SKDUint64 offsets[1] = { 0 };
+	SKDLength lanes[1] = { 0 };
 	SKDType field = kind == SKD_TYPE_KIND_SCALAR
 		? skd_type_scalar(SKD_SCALAR_KIND_UINT, 32)
 		: skd_type_compose(kind, SKD_NULLPTR, 0);
@@ -390,11 +382,11 @@ static SKDBool verify_kind_parts(Suite* suite, SKDTypeKind kind) {
 	SKDIRGlobal* globals = &global;
 	SKDIRModule source;
 	SKDIRModule module;
-	SKDString bytes;
 	const SKDString message = SKD_STRING("the IR image is damaged");
 	structure.as.structure.name = SKD_STRING("S");
 	structure.as.structure.names = names;
 	structure.as.structure.offsets = offsets;
+	structure.as.structure.lanes = lanes;
 	structure.as.structure.layout = SKD_LAYOUT_STD430;
 	skd_memory_fill(&global, 0, sizeof global);
 	global.symbol.name = SKD_STRING("g");
@@ -405,9 +397,7 @@ static SKDBool verify_kind_parts(Suite* suite, SKDTypeKind kind) {
 	skd_ir_module_init(&module, ctx);
 	source.globals = skd_agg(SKDIRGlobals){ &globals, 1 };
 	suite_clear_diagnostics(suite);
-	if (suite_write_image(suite, &source, &bytes) == SKD_STATUS_OK) {
-		bytecode_read_memory(&module, bytes, ctx);
-	}
+	bytecode_copy(&module, &source, ctx);
 	source.globals = skd_agg(SKDIRGlobals){ SKD_NULLPTR, 0 };
 	skd_ir_module_fini(&source);
 	skd_ir_module_fini(&module);
@@ -687,12 +677,6 @@ static SKDBool verify_fold(Suite* suite, enum Fold which) {
 	return ok || suite_fail(suite, "fold {}: wanted the folded lanes", NAMES[which]);
 }
 
-static SKDDiagnostic verify_locate(const void* udata, SKDLocation at) {
-	(void)udata;
-	(void)at;
-	return skd_diagnostic_bare(SKD_STATUS_INVALID);
-}
-
 // Instantiate and then verify, as bto-c does, a constant if that stores 7 when an element of a
 // constant table at a literal index is over 2.
 static SKDBool verify_table(Suite* suite, SKDUint32 index, SKDBool stores, SKDString message) {
@@ -735,12 +719,13 @@ static SKDBool verify_table(Suite* suite, SKDUint32 index, SKDBool stores, SKDSt
 	}
 	suite_clear_diagnostics(suite);
 	const SKDStatus status = ok
-		? skd_ir_instantiate(&module, none, &options, ctx, verify_locate, SKD_NULLPTR)
+		? skd_ir_instantiate(&module, none, &options, ctx, skd_diagnostic_locate_none, SKD_NULLPTR)
 		: SKD_STATUS_INVALID;
 	if (skd_string_length(message) != 0) {
 		ok = ok && status != SKD_STATUS_OK && suite_reported(suite, message);
 	} else {
-		const SKDIRFunction* const f = verify_find(&module, SKD_STRING("main"));
+		const SKDString name = SKD_STRING("main");
+		const SKDIRFunction* const f = suite_function(module.functions, name, SKD_NULLPTR);
 		ok = ok && status == SKD_STATUS_OK && skd_ir_verify(&module, ctx) == SKD_STATUS_OK
 		  && (verify_first(f, SKD_IR_STORE) != SKD_NULLPTR) == stores;
 	}
@@ -767,7 +752,8 @@ static SKDBool verify_aliased_record(Suite* suite, const SKDIRModule* source) {
 	skd_memory_copy(&functions, skd_slice_data(bytes) + header - 48, sizeof functions);
 	skd_ir_module_init(&module, ctx);
 	if (bytecode_read_memory(&module, bytes, ctx) == SKD_STATUS_OK) {
-		const SKDIRFunction* const fn = verify_find(&module, SKD_STRING("paint"));
+		const SKDString name = SKD_STRING("paint");
+		const SKDIRFunction* const fn = suite_function(module.functions, name, SKD_NULLPTR);
 		const SKDUint8* const base = (const SKDUint8*)skd_slice_data(module.functions) - functions;
 		for skd_slice_each(const SKDIRValueInfo, value, fn->values) {
 			const SKDUint8* const inst = (const SKDUint8*)value->def;
@@ -904,11 +890,9 @@ static SKDBool verify_callee_type(Suite* suite, SuiteModules* modules) {
 	SKDContext* const ctx = &suite->host.context;
 	SKDIRModule* built = SKD_NULLPTR;
 	SKDIRModule module;
-	SKDString bytes;
-	SKDBool ok = suite_build(suite, modules, PATH, &built) == SKD_STATUS_OK
-	          && suite_write_image(suite, built, &bytes) == SKD_STATUS_OK;
+	SKDBool ok = suite_build(suite, modules, PATH, &built) == SKD_STATUS_OK;
 	skd_ir_module_init(&module, ctx);
-	ok = ok && bytecode_read_memory(&module, bytes, ctx) == SKD_STATUS_OK;
+	ok = ok && bytecode_copy(&module, built, ctx) == SKD_STATUS_OK;
 	SKDIRFunction* const caller = ok ? verify_caller(&module) : SKD_NULLPTR;
 	if (caller) {
 		skd_slice_addr(caller->callees, 0)->type = SKD_NULLPTR;
@@ -1062,7 +1046,7 @@ static SKDBool verify_uncloned(Suite* suite) {
 		skd_ir_function_begin(&b, SKD_STRING("take"), take, SKD_IR_LINKAGE_INTERNAL, false);
 		ok = verify_finish(&b) && skd_ir_verify(&module, ctx) == SKD_STATUS_OK;
 	}
-	skd_stream_init(&stream, SKD_NULLPTR, suite_discard);
+	skd_stream_init(&stream, SKD_NULLPTR, host_discard);
 	for (SKDLength n = SKD_COUNTOF(TARGETS), i = 0; ok && i < n; i++) {
 		suite_clear_diagnostics(suite);
 		ok = suite_gen(suite, &module, TARGETS[i], &options, &stream) != SKD_STATUS_OK
@@ -1143,15 +1127,6 @@ static SKDBool verify_literal_case(Suite* suite, const LiteralCase* test) {
 	    || suite_fail(suite, "{} on place {}: wanted '{}'", name, test->space, want);
 }
 
-static SKDIRFunction* verify_template(const SKDIRModule* module, SKDString name) {
-	for skd_slice_each(SKDIRFunction* const, elem, module->templates) {
-		if (skd_string_equal((*elem)->symbol.name, name)) {
-			return *elem;
-		}
-	}
-	return SKD_NULLPTR;
-}
-
 // Make a template read from an image return two values and call it in a constant. The template
 // still verifies and its instance does not.
 static SKDBool verify_untrusted_instance(Suite* suite) {
@@ -1165,16 +1140,14 @@ static SKDBool verify_untrusted_instance(Suite* suite) {
 	SuiteModules modules;
 	SKDIRModule consts;
 	SKDIRModule module;
-	SKDString bytes;
-	BTOAST ast;
-	BTOParser parser;
 	suite_modules_init(&modules, ctx);
 	skd_ir_module_init(&consts, ctx);
 	skd_ir_module_init(&module, ctx);
 	SKDBool ok = suite_build(suite, &modules, PATH, &built) == SKD_STATUS_OK
-	          && suite_write_image(suite, built, &bytes) == SKD_STATUS_OK
-	          && bytecode_read_memory(&consts, bytes, ctx) == SKD_STATUS_OK;
-	SKDIRFunction* const tripled = ok ? verify_template(&consts, SKD_STRING("tripled")) : SKD_NULLPTR;
+	          && bytecode_copy(&consts, built, ctx) == SKD_STATUS_OK;
+	SKDIRFunction* const tripled = ok
+		? suite_function(consts.templates, SKD_STRING("tripled"), SKD_NULLPTR)
+		: SKD_NULLPTR;
 	const SKDIRInsts insts = tripled ? skd_ir_body(tripled)->insts : skd_agg(SKDIRInsts){ 0, 0 };
 	SKDIRSlot* const tail = skd_slice_length(insts) != 0
 		? skd_slice_addr(insts, skd_slice_length(insts) - 1)
@@ -1186,14 +1159,10 @@ static SKDBool verify_untrusted_instance(Suite* suite) {
 	ok = tail && skd_ir_verify(&consts, ctx) == SKD_STATUS_OK;
 	if (ok) {
 		const SKDIRModule* const imports[1] = { &consts };
+		const SKDIRModules given = { imports, 1 };
 		suite_clear_diagnostics(suite);
-		bto_ast_init(&ast, ctx);
-		bto_parse_init(&parser, &ast);
-		ok = bto_parse(&parser, SKD_STRING("instance.bento"), SOURCE, ctx) == SKD_STATUS_OK
-		  && bto_sema(&ast, skd_agg(SKDIRModules){ imports, 1 }, &module, SKD_NULLPTR, ctx)
-		     != SKD_STATUS_OK
+		ok = suite_sema(SKD_STRING("instance.bento"), SOURCE, given, &module, ctx) != SKD_STATUS_OK
 		  && suite_reported(suite, MESSAGE);
-		bto_ast_fini(&ast);
 	}
 	skd_ir_module_fini(&module);
 	skd_ir_module_fini(&consts);

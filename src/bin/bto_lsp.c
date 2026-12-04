@@ -1,5 +1,4 @@
 #include "bto_host.h"
-#include "bto_sema.h"
 
 #define LSP_MAX_DEPTH          64
 #define LSP_MAX_CONTENT_LENGTH ((SKDLength)64 << 20)
@@ -9,11 +8,11 @@ typedef struct Server   Server;
 typedef struct Check    Check;
 
 struct Document {
-	SKDString         uri;
-	SKDString         path;
-	SKDString         text;
-	SKDVec(SKDLength) lines; // offset where each line of the text starts
-	Check*            check;
+	SKDString uri;
+	SKDString path;
+	SKDString text;
+	SKDLines  lines; // where each line of the text starts, line 0 at 0 for the client
+	Check*    check;
 };
 
 struct Server {
@@ -28,7 +27,6 @@ struct Check {
 	Host            host;
 	HostImports     imports;
 	BTOAST          ast;
-	BTOParser       parser;
 	SKDIRModule     module;
 	const Document* document;
 	SKDStream*      out;
@@ -257,23 +255,16 @@ static SKDString lsp_receive(SKDArena* arena) {
 
 static void lsp_print_position(SKDStream* out, const Document* document, SKDLength offset) {
 	const SKDString text = document->text;
-	const SKDLength* const starts = document->lines;
-	SKDLength line = 0;
+	SKDUint32 line = 0;
+	SKDUint32 column = 0;
 	SKDUint64 character = 0;
 	offset = SKD_MIN(offset, skd_string_length(text));
-	for (SKDLength high = skd_vec_length(document->lines); high - line > 1;) {
-		const SKDLength middle = line + (high - line) / 2;
-		if (starts[middle] <= offset) {
-			line = middle;
-		} else {
-			high = middle;
-		}
-	}
-	for (SKDLength i = starts[line]; i < offset; i++) {
+	skd_lines_find(&document->lines, offset, &line, &column);
+	for (SKDLength i = offset + 1 - column; i < offset; i++) {
 		const SKDUint8 c = skd_slice_load(text, i);
 		character += ((c & 0xc0) != 0x80) + (c >= 0xf0);
 	}
-	skd_fmt(out, "{{\"line\":{},\"character\":{}}}", (SKDUint64)line, character);
+	skd_fmt(out, "{{\"line\":{},\"character\":{}}}", (SKDUint64)line - 1, character);
 }
 
 static void lsp_print_range(SKDStream* out, const Document* document, SKDLength start,
@@ -355,17 +346,11 @@ static void lsp_check_init(Check* check, const Server* server, const Document* d
 	for (SKDLength n = server->n_paths, i = 0; i < n; i++) {
 		host_add_search_path(&check->imports, server->paths[i]);
 	}
-	SKDContext* const ctx = &check->host.context;
-	bto_ast_init(&check->ast, ctx);
-	skd_ir_module_init(&check->module, ctx);
-	bto_parse_init(&check->parser, &check->ast);
-	bto_parse(&check->parser, document->path, document->text, ctx);
-	if (check->ast.root
-	 && host_read_imports(&check->host, &check->imports, &check->ast) == SKD_STATUS_OK)
-	{
-		const SKDIRModules given = { check->imports.given, check->imports.n_modules };
-		bto_sema(&check->ast, given, &check->module, SKD_NULLPTR, ctx);
-	}
+	check->host.file = document->path;
+	bto_ast_init(&check->ast, &check->host.context);
+	skd_ir_module_init(&check->module, &check->host.context);
+	host_compile(&check->host, &check->imports, &check->ast, document->text, &check->module,
+		SKD_NULLPTR);
 }
 
 static void lsp_check_fini(Check* check) {
@@ -516,34 +501,23 @@ static void lsp_free(Server* server, SKDString* string) {
 	*string = skd_string_make(SKD_NULLPTR, 0);
 }
 
+static void lsp_free_lines(Server* server, Document* document) {
+	const SKDLocations starts = document->lines.starts;
+	SKD_FREE_ARRAY(&server->heap, skd_slice_data(starts), SKDLocation, skd_slice_length(starts));
+	skd_memory_fill(&document->lines, 0, sizeof document->lines);
+}
+
 static void lsp_close(Server* server, Document* document) {
 	lsp_check_delete(server, document);
 	lsp_free(server, &document->uri);
 	lsp_free(server, &document->path);
 	lsp_free(server, &document->text);
-	skd_vec_delete(document->lines);
+	lsp_free_lines(server, document);
 	*document = skd_vec_pop(server->documents);
 }
 
 static SKDString lsp_uri(SKDString params, SKDArena* arena) {
 	return json_string(json_member(json_member(params, "textDocument"), "uri"), arena);
-}
-
-// Index where each line of the text starts. A line ends at '\n' or at a '\r' not followed by one.
-static SKDBool lsp_index_lines(Server* server, Document* document) {
-	const SKDString text = document->text;
-	if (!document->lines && !skd_vec_new(SKD_NULLPTR, document->lines, &server->heap, 64)) {
-		return false;
-	}
-	skd_vec_clear(document->lines);
-	SKDBool indexed = skd_vec_push(SKD_NULLPTR, document->lines, 0);
-	for (SKDLength n = skd_string_length(text), i = 0; indexed && i < n; i++) {
-		const SKDUint8 c = skd_slice_load(text, i);
-		if (c == '\n' || (c == '\r' && skd_string_at(text, i + 1) != '\n')) {
-			indexed = skd_vec_push(SKD_NULLPTR, document->lines, i + 1);
-		}
-	}
-	return indexed;
 }
 
 static Document* lsp_add(Server* server, SKDString uri, SKDString path) {
@@ -593,9 +567,11 @@ static void lsp_sync(Server* server, SKDString params, SKDString text, SKDArena*
 	}
 	lsp_check_delete(server, found);
 	lsp_free(server, &found->text);
+	lsp_free_lines(server, found);
 	if (skd_slice_clone(SKD_NULLPTR, &found->text, &server->heap, contents)
-	 && lsp_index_lines(server, found))
+	 && skd_lines_init(SKD_NULLPTR, &found->lines, &server->heap, found->text))
 	{
+		skd_slice_store(found->lines.starts, 0, 0);
 		lsp_publish(server, found->uri, found);
 	} else {
 		lsp_close(server, found);
@@ -621,7 +597,8 @@ static void lsp_answer_request(const Server* server, SKDString method, SKDString
 		const SKDLength character = json_number(json_member(position, "character"));
 		const SKDLength length = skd_string_length(text);
 		const BTOASTNode* const root = document->check ? document->check->ast.root : SKD_NULLPTR;
-		SKDLength at = line < skd_vec_length(document->lines) ? document->lines[line] : length;
+		const SKDLocations starts = document->lines.starts;
+		SKDLength at = line < skd_slice_length(starts) ? skd_slice_load(starts, line) : length;
 		for (SKDLength units = 0; at < length && units < character; at++) {
 			const SKDUint8 c = skd_slice_load(text, at);
 			if (skd_char_is_break(c)) {

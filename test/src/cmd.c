@@ -21,10 +21,9 @@ static SKDString suite_clone(Suite* suite, SKDString text) {
 
 static void suite_display(void* udata, const SKDDiagnostic* diagnostic) {
 	Suite* const suite = (Suite*)udata;
-	const SuiteDiagnostic copy = {
-		diagnostic->kind, suite_clone(suite, diagnostic->file), diagnostic->line,
-		suite_clone(suite, diagnostic->message)
-	};
+	SKDDiagnostic copy = *diagnostic;
+	copy.file = suite_clone(suite, diagnostic->file);
+	copy.message = suite_clone(suite, diagnostic->message);
 	if (!skd_vec_push(SKD_NULLPTR, suite->diagnostics, copy)) {
 		host_display(&suite->host, diagnostic);
 	}
@@ -72,18 +71,9 @@ void suite_end(Suite* suite, SKDString name, SKDBool ok) {
 	}
 	suite->failed++;
 	skd_fmt(out, "FAIL {} {}ms\n", name, took);
-	for skd_vec_each(const SuiteDiagnostic, diagnostic, suite->diagnostics) {
-		const SKDBool file = skd_string_length(diagnostic->file) != 0;
+	for skd_vec_each(const SKDDiagnostic, diagnostic, suite->diagnostics) {
 		skd_stream_print(out, SKD_STRING("  "));
-		if (file) {
-			skd_fmt(out, "{}:", diagnostic->file);
-		}
-		if (diagnostic->line != 0) {
-			skd_fmt(out, "{}:", diagnostic->line);
-		}
-		const SKDString gap = file ? SKD_STRING(" ") : SKD_STRING("");
-		const SKDString kind = skd_diagnostic_kind_name(diagnostic->kind);
-		skd_fmt(out, "{}{}: {}\n", gap, kind, diagnostic->message);
+		host_print_diagnostic(out, diagnostic->file, diagnostic);
 	}
 }
 
@@ -93,7 +83,7 @@ void suite_clear_diagnostics(Suite* suite) {
 
 SKDBool suite_reported(const Suite* suite, SKDString needle) {
 	SKDLength at = 0;
-	for skd_vec_each(const SuiteDiagnostic, diagnostic, suite->diagnostics) {
+	for skd_vec_each(const SKDDiagnostic, diagnostic, suite->diagnostics) {
 		if (skd_string_find(diagnostic->message, needle, &at)) {
 			return true;
 		}
@@ -101,9 +91,18 @@ SKDBool suite_reported(const Suite* suite, SKDString needle) {
 	return false;
 }
 
-SKDStatus suite_discard(SKDStream* stream, SKDOffset offset, const void* data, SKDUint64 length) {
-	(void)stream, (void)offset, (void)data, (void)length;
-	return SKD_STATUS_OK;
+// The function named name in functions, or null. Its index is stored in id when id isn't null.
+SKDIRFunction* suite_function(SKDIRFunctions functions, SKDString name, SKDUint32* id) {
+	for skd_slice_enumerate(i, functions) {
+		SKDIRFunction* const fn = skd_slice_load(functions, i);
+		if (skd_string_equal(fn->symbol.name, name)) {
+			if (id) {
+				*id = (SKDUint32)i;
+			}
+			return fn;
+		}
+	}
+	return SKD_NULLPTR;
 }
 
 static SKDStatus suite_copy_result(Suite* suite, SKDBufferStream* buffer, SKDStatus status,
@@ -169,10 +168,25 @@ void suite_modules_fini(SuiteModules* modules) {
 	skd_ir_module_fini(&modules->linked);
 }
 
-static SKDStatus suite_load_std(Suite* suite) {
-	SKDContext* const ctx = &suite->host.context;
+// Source parsed and, once it parses, given to sema with imports into module.
+SKDStatus suite_sema(SKDString path, SKDString source, SKDIRModules imports, SKDIRModule* module,
+                     SKDContext* ctx)
+{
 	BTOAST ast;
 	BTOParser parser;
+	bto_ast_init(&ast, ctx);
+	bto_parse_init(&parser, &ast);
+	SKDStatus status = bto_parse(&parser, path, source, ctx);
+	if (status == SKD_STATUS_OK) {
+		status = bto_sema(&ast, imports, module, SKD_NULLPTR, ctx);
+	}
+	bto_ast_fini(&ast);
+	return status;
+}
+
+static SKDStatus suite_load_std(Suite* suite) {
+	SKDContext* const ctx = &suite->host.context;
+	const SKDIRModules none = { SKD_NULLPTR, 0 };
 	if (suite->std_tried) {
 		return suite->std_status;
 	}
@@ -183,14 +197,7 @@ static SKDStatus suite_load_std(Suite* suite) {
 		(void)suite_fail(suite, "{}: {}", suite->std_path, skd_status_string(status));
 		return suite->std_status = status;
 	}
-	bto_ast_init(&ast, ctx);
-	bto_parse_init(&parser, &ast);
-	status = bto_parse(&parser, suite->std_path, suite->std_source, ctx);
-	if (status == SKD_STATUS_OK) {
-		status = bto_sema(&ast, skd_agg(SKDIRModules){ SKD_NULLPTR, 0 }, &suite->std, SKD_NULLPTR, ctx);
-	}
-	bto_ast_fini(&ast);
-	return suite->std_status = status;
+	return suite->std_status = suite_sema(suite->std_path, suite->std_source, none, &suite->std, ctx);
 }
 
 const SKDIRModule* suite_std(Suite* suite) {
@@ -363,15 +370,13 @@ static SKDBool suite_round_trip(Suite* suite, const SKDIRModule* module, SKDStri
 	SKDContext* const ctx = &suite->host.context;
 	SKDIRModule image;
 	SKDIRModule clone;
-	SKDString bytes;
 	SKDString before;
 	SKDString after;
 	SKDString cloned;
 	skd_ir_module_init(&image, ctx);
 	skd_ir_module_init(&clone, ctx);
 	const SKDBool ok = suite_print(suite, module, &before) == SKD_STATUS_OK
-	                && suite_write_image(suite, module, &bytes) == SKD_STATUS_OK
-	                && skd_ir_image_read(&image, bytes, ctx) == SKD_STATUS_OK
+	                && bytecode_copy(&image, module, ctx) == SKD_STATUS_OK
 	                && skd_ir_verify(&image, ctx) == SKD_STATUS_OK
 	                && suite_print(suite, &image, &after) == SKD_STATUS_OK
 	                && (skd_string_equal(before, after)

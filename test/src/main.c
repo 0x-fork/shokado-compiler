@@ -25,6 +25,7 @@ typedef struct MainDevice  MainDevice;
 typedef struct MainConfigs MainConfigs;
 typedef struct MainView    MainView;
 typedef struct MainSamples MainSamples;
+typedef struct MainReach   MainReach;
 
 enum MainMode { MAIN_COMPILE, MAIN_VERIFY, MAIN_EXECUTE, MAIN_GRAPHICS, MAIN_COMPUTE, MAIN_MODES };
 
@@ -69,6 +70,13 @@ struct MainDevice {
 struct MainSamples {
 	const SKDIRFunction* fn;
 	SKDUint8*            samples;
+};
+
+struct MainReach {
+	SKDIRModule* module;
+	SKDContext*  ctx;
+	SKDBitset    functions;
+	SKDBitset    globals;
 };
 
 struct MainConfigs {
@@ -286,44 +294,54 @@ static SKDBool main_mark_sample(void* udata, SKDIRInst* inst) {
 	return true;
 }
 
-static void main_mark_samples(const SKDIRModule* module, const SKDUint8* reached, SKDUint8* samples)
-{
+static void main_mark_samples(const MainReach* reach, SKDUint8* samples) {
 	MainSamples visit = { SKD_NULLPTR, samples };
-	for skd_slice_enumerate(i, module->functions) {
-		visit.fn = skd_slice_load(module->functions, i);
-		if (reached[i]) {
+	for skd_slice_enumerate(i, reach->module->functions) {
+		visit.fn = skd_slice_load(reach->module->functions, i);
+		if (skd_bitset_test(&reach->functions, i)) {
 			skd_ir_visit(visit.fn, skd_ir_body(visit.fn), main_mark_sample, &visit);
 		}
 	}
 }
 
-static const SKDUint8* main_reach(Suite* suite, const SKDIRModule* module, const SKDIRFunction* fn)
+static void main_reach_execute(void* udata) {
+	MainReach* const reach = (MainReach*)udata;
+	skd_ir_reach(reach->module, &reach->functions, &reach->globals, reach->ctx);
+}
+
+static SKDBool main_reach(Suite* suite, SKDIRModule* module, const SKDIRFunction* fn,
+                          MainReach* reach)
 {
-	const SKDLength count = skd_slice_length(module->functions) + skd_slice_length(module->globals);
-	SKDUint8* const marks =
-		(SKDUint8*)skd_alloc(SKD_NULLPTR, &suite->arena.allocator, count + 1, 1, true);
-	const SKDLength size = sizeof(SKDUint32) * (skd_slice_length(module->functions) + 1);
-	SKDUint32* const stack = (SKDUint32*)skd_arena_alloc(&suite->arena, size, SKD_ALIGNOF(SKDUint32));
-	if (marks && stack) {
-		skd_ir_reach(module, fn, marks, stack);
+	const SKDAllocator* const allocator = &suite->arena.allocator;
+	const SKDIRFunctions functions = module->functions;
+	reach->module = module;
+	reach->ctx = &suite->host.context;
+	if (!skd_bitset_init(SKD_NULLPTR, &reach->functions, allocator, skd_slice_length(functions))
+	 || !skd_bitset_init(SKD_NULLPTR, &reach->globals, allocator, skd_slice_length(module->globals)))
+	{
+		return false;
 	}
-	return marks;
+	for skd_slice_enumerate(i, functions) {
+		if (skd_slice_load(functions, i) == fn) {
+			skd_bitset_mark(&reach->functions, i);
+		}
+	}
+	return skd_context_execute(reach->ctx, main_reach_execute, reach) == SKD_STATUS_OK;
 }
 
 static SKDBool main_reflect(Suite* suite, MainShaders* shaders, const SKDIRFunction* fn,
                             enum MainUse use)
 {
-	const SKDIRModule* const module = shaders->module;
+	SKDIRModule* const module = shaders->module;
 	const SKDIRBindCounts counts = skd_ir_bind_counts(module);
-	const SKDUint8* const marks = main_reach(suite, module, fn);
-	const SKDUint8* const reached = marks ? marks + skd_slice_length(module->functions) : marks;
 	const SKDLength globals = skd_slice_length(module->globals);
 	SKDUint8* const samples =
 		(SKDUint8*)skd_alloc(SKD_NULLPTR, &suite->arena.allocator, globals + 1, 1, true);
-	if (!marks || !samples) {
+	MainReach reach;
+	if (!samples || !main_reach(suite, module, fn, &reach)) {
 		return false;
 	}
-	main_mark_samples(module, marks, samples);
+	main_mark_samples(&reach, samples);
 	for (SKDLength n = globals, i = 0; i < n; i++) {
 		const SKDIRGlobal* const global = skd_slice_load(module->globals, i);
 		const SKDIRBinding binding = global->binding;
@@ -368,7 +386,7 @@ static SKDBool main_reflect(Suite* suite, MainShaders* shaders, const SKDIRFunct
 			binding.number, (SKDUint32)skd_ir_bind_slot(counts, binding), kind,
 			samples[i] & SKD_IR_SAMPLE_COMPARED ? RHI_FILTER_COMPARE : RHI_FILTER_NEAREST
 		};
-		if (!reached[i] || global->storage != SKD_IR_STORAGE_BOUND) {
+		if (!skd_bitset_test(&reach.globals, i) || global->storage != SKD_IR_STORAGE_BOUND) {
 			continue;
 		} else if (!frame && !floats && !image && !sampled) {
 			const SKDString kind = skd_ir_bind_row((SKDIRBind)binding.kind)->name;
@@ -966,15 +984,16 @@ static void main_graphics(Suite* suite, const MainOptions* options, SKDString pa
 	SKDBool ok = suite_load(suite, &modules, path) == SKD_STATUS_OK
 	          && main_shaders(suite, &modules.linked, MAIN_RASTER, &raster);
 	raster.first = options->first;
-	const SKDIRModule* const module = &modules.linked;
+	SKDIRModule* const module = &modules.linked;
 	const SKDIRFunction* const entry = ok ? main_entry(module, RHI_STAGE_COMPUTE) : SKD_NULLPTR;
-	const SKDUint8* const marks = entry ? main_reach(suite, module, entry) : SKD_NULLPTR;
-	const SKDUint8* const reached = marks ? marks + skd_slice_length(module->functions) : marks;
+	MainReach reach;
+	const SKDBool reached = entry && main_reach(suite, module, entry, &reach);
 	SKDBool images = false;
 	for (SKDLength n = reached ? skd_slice_length(module->globals) : 0, i = 0; i < n; i++) {
 		const SKDIRGlobal* const global = skd_slice_load(module->globals, i);
-		images = images || (reached[i] && global->storage == SKD_IR_STORAGE_BOUND
-		                 && global->binding.kind == SKD_IR_BIND_IMAGE);
+		images = images
+		      || (skd_bitset_test(&reach.globals, i) && global->storage == SKD_IR_STORAGE_BOUND
+		          && global->binding.kind == SKD_IR_BIND_IMAGE);
 	}
 	if (images) {
 		ok = main_shaders(suite, &modules.linked, MAIN_IMAGE, &image);

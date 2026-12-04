@@ -507,6 +507,11 @@ static const SKDUint16 SKD_LLVMBC_CODES[] = {
 #include "tab/ir_opcode.inl"
 };
 
+static const SKDUint8 SKD_LLVMBC_FAST[][2] = {
+#define SKD(name, text, selector, llvm, dxil, ...) { dxil, llvm },
+#include "tab/ir_fast.inl"
+};
+
 #define skd_llvmbc_append(gen, array, from, count) \
 	(skd_vec_resize((gen)->base.ctx, (gen)->array, skd_vec_length((gen)->array) + (count)), \
 	 skd_memory_copy((gen)->array + skd_vec_length((gen)->array) - (count), (from), \
@@ -622,10 +627,10 @@ static SKDScalarType skd_llvmbc_lane(const SKDType* type) {
 	return skd_type_scalar_of(skd_type_underlying(type));
 }
 
-SKDUint32 skd_llvmbc_lower_struct(SKDLLVMBCGen* gen, const SKDType* type, SKDBool packed) {
+static SKDUint32 skd_llvmbc_lower_struct(SKDLLVMBCGen* gen, const SKDType* type) {
 	const SKDLength mark = skd_vec_length(gen->scratch);
 	const SKDTypes fields = skd_type_params(type);
-	skd_llvmbc_add(gen, packed);
+	skd_llvmbc_add(gen, false);
 	for skd_slice_each(const SKDType* const, elem, fields) {
 		skd_llvmbc_add(gen, (SKDUint64)skd_llvmbc_lower(gen, *elem) - 1);
 	}
@@ -652,7 +657,7 @@ static SKDUint32 skd_llvmbc_lower_kind(SKDLLVMBCGen* gen, const SKDType* type) {
 	} else if (type->kind == SKD_TYPE_KIND_ARRAY || type->kind == SKD_TYPE_KIND_TABLE) {
 		return skd_llvmbc_array(gen, skd_type_length(type), skd_llvmbc_lower(gen, skd_type_elem(type)));
 	} else if (type->kind == SKD_TYPE_KIND_STRUCT) {
-		return skd_llvmbc_lower_struct(gen, type, false);
+		return skd_llvmbc_lower_struct(gen, type);
 	} else if (type->kind == SKD_TYPE_KIND_REFERENCE) {
 		const SKDType* const target = skd_type_nonref(type);
 		const SKDSpace space = skd_type_space_of(type)->as.space;
@@ -663,7 +668,7 @@ static SKDUint32 skd_llvmbc_lower_kind(SKDLLVMBCGen* gen, const SKDType* type) {
 	} else if (type->kind == SKD_TYPE_KIND_TUPLE) {
 		return skd_slice_length(type->parts) == 0
 			? skd_llvmbc_void(gen)
-			: skd_llvmbc_lower_struct(gen, type, false);
+			: skd_llvmbc_lower_struct(gen, type);
 	} else if (skd_type_is_handle(type) && gen->target->lower_resource) {
 		return gen->target->lower_resource(gen->udata, type);
 	} else if (skd_type_is_handle(type)) {
@@ -682,32 +687,6 @@ SKDUint32 skd_llvmbc_lower(SKDLLVMBCGen* gen, const SKDType* type) {
 	found = skd_llvmbc_lower_kind(gen, type);
 	skd_table_insert(gen->base.ctx, &gen->lowered, key, found);
 	return found;
-}
-
-// Alignment by the rules of LLVM. Three lane vectors are padded to four and bools are one byte.
-SKDUint32 skd_llvmbc_alignment(const SKDType* type) {
-	SKDUint32 most = 1;
-	type = skd_type_underlying(type);
-	switch (type->kind) {
-	case SKD_TYPE_KIND_ARRAY: case SKD_TYPE_KIND_TABLE:
-		return skd_llvmbc_alignment(skd_type_elem(type));
-	case SKD_TYPE_KIND_STRUCT:
-		for skd_slice_each(const SKDType* const, elem, skd_type_params(type)) {
-			const SKDUint32 align = skd_llvmbc_alignment(*elem);
-			most = SKD_MAX(most, align);
-		}
-		return most;
-	case SKD_TYPE_KIND_SCALAR: case SKD_TYPE_KIND_VECTOR: case SKD_TYPE_KIND_MATRIX: {
-		const SKDScalarType scalar = skd_type_scalar_of(type);
-		const SKDUint32 lanes = type->kind == SKD_TYPE_KIND_MATRIX
-			? skd_type_rows(type)
-			: skd_type_lanes(type);
-		return scalar.kind == SKD_SCALAR_KIND_BOOL
-			? 1
-			: scalar.bits / 8 * (lanes == 3 ? 4 : lanes);
-	}
-	default: return most;
-	}
 }
 
 static SKDBool skd_llvmbc_constant_equal(const void* udata, SKDUint32 index, const void* key) {
@@ -1649,7 +1628,7 @@ SKDUint64 skd_llvmbc_alloca(SKDLLVMBCGen* gen, SKDUint32 allocated, SKDUint32 al
 
 SKDUint64 skd_llvmbc_local(SKDLLVMBCGen* gen, const SKDType* target) {
 	const SKDUint32 allocated = skd_llvmbc_lower(gen, target);
-	return skd_llvmbc_alloca(gen, allocated, skd_llvmbc_alignment(target));
+	return skd_llvmbc_alloca(gen, allocated, target->natural);
 }
 
 // extract and insert at a literal index within the aggregate use the index in the record. Vectors
@@ -1733,7 +1712,7 @@ static SKDUint64 skd_llvmbc_variable(SKDLLVMBCGen* gen, SKDUint32 index, const S
 	variable.length = skd_vec_length(gen->names) - variable.name;
 	variable.pointer = skd_llvmbc_lower(gen, type);
 	variable.space = gen->target->address_spaces[skd_type_space_of(type)->as.space];
-	variable.align = skd_llvmbc_alignment(target);
+	variable.align = target->natural;
 	skd_vec_push(ctx, gen->variables, variable);
 	const SKDLength last = skd_vec_length(gen->variables) - 1;
 	gen->variable_of[index] = SKD_LLVMBC_REF(SKD_LLVMBC_REF_VARIABLE, last);
@@ -1906,7 +1885,7 @@ static SKDUint64 skd_llvmbc_translate_op(SKDLLVMBCGen* gen, const SKDIRInst* ins
 			const SKDUint64 stored = opcode == SKD_IR_STORE ? skd_llvmbc_value(gen, inst, 1) : 0;
 			return skd_llvmbc_buffer(gen, address, address->offset, pointee, stored);
 		}
-		const SKDUint32 align = skd_llvmbc_alignment(pointee);
+		const SKDUint32 align = pointee->natural;
 		const SKDUint64 pointer = skd_llvmbc_value(gen, inst, 0);
 		if (opcode == SKD_IR_LOAD) {
 			return skd_llvmbc_load(gen, pointer, skd_llvmbc_lower(gen, type), align);
@@ -2077,11 +2056,42 @@ static void skd_llvmbc_loop(SKDLLVMBCGen* gen, const SKDIRInst* inst) {
 	}
 }
 
+static SKDBool skd_llvmbc_is_split(const SKDLLVMBCGen* gen, const SKDIRInst* inst) {
+	const SKDIROpcode opcode = skd_ir_opcode(inst);
+	if (gen->target->flags & SKD_LLVMBC_SPLIT_AGGREGATES) {
+		return true;
+	} else if (opcode != SKD_IR_LOAD && opcode != SKD_IR_STORE) {
+		return false;
+	}
+	return skd_llvmbc_in_buffer(skd_llvmbc_operand_type(gen, inst, 0));
+}
+
+// The parts of the aggregates split into their leaves are counted as each instruction is
+// translated.
+static void skd_llvmbc_count_split(SKDLLVMBCGen* gen, const SKDIRInst* inst) {
+	if (!skd_llvmbc_is_split(gen, inst)) {
+		return;
+	}
+	const SKDType* const type = skd_ir_opcode(inst) == SKD_IR_STORE
+		? skd_llvmbc_operand_type(gen, inst, 1)
+		: skd_llvmbc_result_type(gen, inst);
+	const SKDTypeKind kind = type ? type->kind : SKD_TYPE_KIND_SCALAR;
+	const SKDBool aggregate = kind == SKD_TYPE_KIND_STRUCT || kind == SKD_TYPE_KIND_ARRAY
+		|| kind == SKD_TYPE_KIND_TABLE;
+	const SKDUint64 parts = aggregate ? type->nodes : 0;
+	if (parts > SKD_CONST_LIMIT - gen->n_parts) {
+		skd_llvmbc_fail(gen, "structs and arrays in this module need more than {} parts in {}",
+			(SKDUint64)SKD_CONST_LIMIT, gen->target->name);
+	}
+	gen->n_parts += parts;
+}
+
 // PHIs after an if have a value from each arm that yields. PHIs after a loop have one from each
 // break.
 static void skd_llvmbc_translate_inst(SKDLLVMBCGen* gen, const SKDIRInst* inst, SKDIROpcode after) {
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
 	const SKDIRValue result = skd_ir_result(inst);
+	skd_llvmbc_count_split(gen, inst);
 	if (opcode == SKD_IR_PHI) {
 		const SKDUint32* const labels = after == SKD_IR_IF
 			? gen->last_if.labels
@@ -2118,7 +2128,7 @@ static void skd_llvmbc_translate_block(SKDLLVMBCGen* gen, const SKDIRBlock* bloc
 		SKDUint64 flags = 0;
 		SKDIROpcode after = SKD_IR_NOP;
 		for (SKDUint32 i = 0; i < SKD_IR_FAST_COUNT; i++) {
-			flags |= fast >> i & 1 ? gen->target->fast[i] : 0;
+			flags |= fast >> i & 1 ? SKD_LLVMBC_FAST[i][gen->target->version] : 0;
 		}
 		for (SKDLength n = skd_slice_length(block->insts), i = from; i < n; i++) {
 			const SKDIRInst* const inst = skd_slice_addr(block->insts, i)->inst;
@@ -2179,39 +2189,6 @@ static void skd_llvmbc_define(SKDLLVMBCGen* gen, SKDUint32 index) {
 	skd_vec_push(ctx, gen->functions, function);
 }
 
-static SKDBool skd_llvmbc_is_split(const SKDLLVMBCGen* gen, const SKDIRInst* inst) {
-	const SKDIROpcode opcode = skd_ir_opcode(inst);
-	if (gen->target->flags & SKD_LLVMBC_SPLIT_AGGREGATES) {
-		return true;
-	} else if (opcode != SKD_IR_LOAD && opcode != SKD_IR_STORE) {
-		return false;
-	}
-	return skd_llvmbc_in_buffer(skd_llvmbc_operand_type(gen, inst, 0));
-}
-
-static void skd_llvmbc_check_parts(SKDLLVMBCGen* gen, const SKDIRFunction* fn) {
-	for skd_slice_each(SKDIRBlock* const, block, fn->blocks) {
-		for skd_slice_each(const SKDIRSlot, slot, (*block)->insts) {
-			const SKDIRInst* const inst = slot->inst;
-			if (!skd_llvmbc_is_split(gen, inst)) {
-				continue;
-			}
-			const SKDType* const type = skd_ir_opcode(inst) == SKD_IR_STORE
-				? skd_llvmbc_operand_type(gen, inst, 1)
-				: skd_llvmbc_result_type(gen, inst);
-			const SKDTypeKind kind = type ? type->kind : SKD_TYPE_KIND_SCALAR;
-			const SKDBool aggregate = kind == SKD_TYPE_KIND_STRUCT || kind == SKD_TYPE_KIND_ARRAY
-				|| kind == SKD_TYPE_KIND_TABLE;
-			const SKDUint64 parts = aggregate ? type->nodes : 0;
-			if (parts > SKD_CONST_LIMIT - gen->n_parts) {
-				skd_llvmbc_fail(gen, "structs and arrays in this module need more than {} parts in {}",
-					(SKDUint64)SKD_CONST_LIMIT, gen->target->name);
-			}
-			gen->n_parts += parts;
-		}
-	}
-}
-
 static void skd_llvmbc_translate_function(SKDLLVMBCGen* gen, SKDUint32 index, SKDUint32 result) {
 	SKDContext* const ctx = gen->base.ctx;
 	const SKDIRFunction* const fn = skd_slice_load(gen->base.module->functions, index);
@@ -2219,7 +2196,6 @@ static void skd_llvmbc_translate_function(SKDLLVMBCGen* gen, SKDUint32 index, SK
 	const SKDLength values = skd_slice_length(fn->values);
 	gen->base.function = fn;
 	gen->body.blocks = 0;
-	skd_llvmbc_check_parts(gen, fn);
 	SKD_LLVMBC_RANGES(SKD_LLVMBC_OPEN)
 	skd_vec_resize(ctx, gen->values, values);
 	skd_vec_resize(ctx, gen->addresses, values);
@@ -2255,18 +2231,6 @@ static void skd_llvmbc_translate_function(SKDLLVMBCGen* gen, SKDUint32 index, SK
 #undef SKD_LLVMBC_CLOSE
 #undef SKD_LLVMBC_OPEN
 #undef SKD_LLVMBC_RANGES
-
-static SKDBool skd_llvmbc_order_inst(void* udata, SKDIRInst* inst) {
-	SKDLLVMBCGen* const gen = (SKDLLVMBCGen*)udata;
-	if (skd_ir_opcode(inst) != SKD_IR_CALL) {
-		return true;
-	}
-	const SKDUint32 callee = skd_ir_index(inst, 0);
-	if (!gen->function_of[callee]) {
-		skd_vec_push(gen->base.ctx, gen->stack, callee);
-	}
-	return true;
-}
 
 static SKDString skd_llvmbc_string_text(const SKDLLVMBCGen* gen, SKDLength index) {
 	const SKDLength start = gen->strings[index];
@@ -2946,7 +2910,12 @@ void skd_llvmbc_translate(SKDLLVMBCGen* gen, SKDUint32 result) {
 			skd_gen_check(&gen->base, fn);
 			gen->function_of[index] = 1;
 			skd_vec_push(ctx, gen->stack, index);
-			skd_ir_visit(fn, skd_ir_body(fn), skd_llvmbc_order_inst, gen);
+			const SKDIRSummary* const summary = skd_ir_summary(gen->base.module, fn, ctx);
+			for (SKDLength i = 0; i < summary->calls; i++) {
+				if (!gen->function_of[summary->names[i]]) {
+					skd_vec_push(ctx, gen->stack, summary->names[i]);
+				}
+			}
 		}
 	}
 	for skd_vec_each(const SKDUint32, function, gen->order) {

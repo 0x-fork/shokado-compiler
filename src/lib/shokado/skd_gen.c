@@ -251,6 +251,19 @@ void skd_gen_check_scope(const SKDGenerator* generator, SKDUint32 scope, SKDStat
 	}
 }
 
+// Test for a construct of literals and values marked in 'constants'.
+SKDBool skd_gen_is_constant(const SKDIRInst* inst, const SKDBool* constants) {
+	if (skd_ir_opcode(inst) != SKD_IR_CONSTRUCT) {
+		return false;
+	}
+	for skd_slice_enumerate(i, skd_ir_operands(inst)) {
+		if (!skd_ir_is_literal_at(inst, i) && !constants[skd_ir_index(inst, i)]) {
+			return false;
+		}
+	}
+	return true;
+}
+
 void skd_gen_check(SKDGenerator* generator, const SKDIRFunction* fn) {
 	SKDContext* const ctx = generator->ctx;
 	const SKDTypes params = skd_type_params(fn->symbol.type);
@@ -259,7 +272,7 @@ void skd_gen_check(SKDGenerator* generator, const SKDIRFunction* fn) {
 			"'{}' is imported and cannot be called until the module that exports it is linked",
 			fn->symbol.name);
 	}
-	const SKDIRGlobal* const unset = skd_ir_find_unset(generator->module, fn);
+	const SKDIRGlobal* const unset = skd_ir_find_unset(generator->module, fn, ctx);
 	if (unset) {
 		skd_fail(ctx, SKD_STATUS_GEN, "'{}' has no value until the IR is instantiated with it",
 			unset->symbol.name);

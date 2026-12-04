@@ -14,8 +14,7 @@ struct SKDLowerSimd {
 	SKDLowerFlags      flags;
 	SKDVec(SKDIRSlot)* into;
 	const SKDIRBlock*  block;
-	SKDUint32          block_id;
-	SKDUint32*         ballot_blocks;
+	const SKDIRSite*   sites; // of the walk, from skd_ir_pass_sites
 	SKDIRSlot*         slot;
 	const SKDType*     ballot;
 };
@@ -534,7 +533,10 @@ static void skd_lower_simd_visit_scan(SKDLowerSimd* simd) {
 
 static void skd_lower_simd_visit_count(SKDLowerSimd* simd) {
 	const SKDIRInst* const inst = simd->slot->inst;
-	const SKDBool same_block = simd->ballot_blocks[skd_ir_index(inst, 0)] == simd->block_id;
+	const SKDIRValue ballot = skd_ir_index(inst, 0);
+	const SKDIRInst* const def = skd_ir_value_def(simd->pass.function, ballot);
+	const SKDBool same_block = def && skd_ir_opcode(def) == SKD_IR_SIMDBALLOT
+	                        && ballot < simd->pass.values && simd->sites[ballot].block == simd->block;
 	if (same_block && skd_ir_index(inst, 1) == SKD_IR_SCAN_INCLUSIVE
 	 && skd_lower_simd_has(simd, SKD_LOWER_BIT_SIMDPREFIX))
 	{
@@ -578,21 +580,16 @@ static void skd_lower_simd_function(SKDIRPass* pass) {
 	SKDContext* const ctx = pass->ctx;
 	SKDLowerSimd* const simd = (SKDLowerSimd*)pass;
 	const SKDIRBlocks blocks = pass->function->blocks;
-	const SKDAllocator* const scratch = &pass->scratch->allocator;
-	simd->ballot_blocks = SKD_ALLOC_ARRAY(ctx, scratch, SKDUint32, pass->values, true);
+	simd->sites = skd_ir_pass_sites(pass);
 	for (SKDLength n = skd_slice_length(blocks), i = 0; i < n; i++) {
 		SKDIRBlock* const block = skd_slice_load(blocks, i);
 		const SKDLength before = pass->changed;
 		const SKDLength n_insts = skd_slice_length(block->insts);
 		SKDVec(SKDIRSlot) out = skd_acquire_scratch_vec(ctx, SKDIRSlot, n_insts);
 		simd->block = block;
-		simd->block_id = (SKDUint32)i + 1;
 		simd->into = &out;
 		for (SKDLength at = 0; at < n_insts; at++) {
 			SKDIRSlot slot = skd_slice_load(block->insts, at);
-			if (skd_ir_opcode(slot.inst) == SKD_IR_SIMDBALLOT) {
-				simd->ballot_blocks[skd_ir_result(slot.inst)] = simd->block_id;
-			}
 			simd->slot = &slot;
 			skd_lower_simd_visit(simd);
 			skd_vec_push(ctx, out, slot);
@@ -607,7 +604,6 @@ struct SKDLowerGroups {
 	SKDIRPass    pass;
 	SKDIROperand values[2]; // id and count of the simdgroup in the workgroup
 	SKDUint32    counter;   // global index of the workgroup counter
-	SKDLength    index;     // of the function being lowered
 };
 
 static const SKDUint16 SKD_LOWER_SIMD_GROUPS = SKD_IR_PASS_EFFECT_GROUP_ID
@@ -664,7 +660,7 @@ static void skd_lower_simd_groups_function(SKDIRPass* pass) {
 	static const SKDType* const TYPES[2] = { &SKD_TYPE_U32, &SKD_TYPE_U32 };
 	SKDLowerGroups* const groups = (SKDLowerGroups*)pass;
 	SKDIRFunction* const fn = pass->function;
-	const SKDUint16 effect = pass->effects[groups->index];
+	const SKDUint16 effect = pass->effects[pass->function_id];
 	if (!(effect & SKD_LOWER_SIMD_GROUPS)) {
 		return;
 	} else if (fn->stage != SKD_IR_STAGE_NONE) {
@@ -697,28 +693,17 @@ static void skd_lower_simd_groups_function(SKDIRPass* pass) {
 static void skd_lower_simd_groups(SKDIRModule* module, SKDContext* ctx) {
 	SKDLowerGroups groups;
 	SKDIRGlobal counter;
-	SKDUint16 effects = 0;
 	skd_memory_fill(&groups, 0, sizeof groups);
 	skd_memory_fill(&counter, 0, sizeof counter);
 	skd_ir_pass_init(&groups.pass, module, ctx);
 	groups.pass.concrete = true;
-	skd_ir_pass_effects(&groups.pass);
-	for skd_slice_enumerate(i, module->functions) {
-		effects |= groups.pass.effects[i];
-	}
-	if (effects & SKD_LOWER_SIMD_GROUPS) {
+	if (skd_ir_pass_effects(&groups.pass) & SKD_LOWER_SIMD_GROUPS) {
 		counter.symbol.name = SKD_STRING("simdgroups");
 		counter.symbol.type = &SKD_TYPE_U32;
 		counter.storage = SKD_IR_STORAGE_WORKGROUP;
 		groups.counter = (SKDUint32)skd_slice_length(module->globals);
 		skd_ir_add_globals(module, ctx, &counter, 1);
-		for skd_slice_enumerate(i, module->functions) {
-			SKDIRFunction* const fn = skd_slice_load(module->functions, i);
-			groups.index = i;
-			if (skd_ir_body(fn)) {
-				skd_ir_pass_run_function(&groups.pass, fn, skd_lower_simd_groups_function);
-			}
-		}
+		skd_ir_pass_run(&groups.pass, skd_lower_simd_groups_function);
 	}
 	skd_ir_pass_fini(&groups.pass);
 }
@@ -730,6 +715,9 @@ void skd_lower_simd(SKDIRModule* module, SKDLowerFlags flags, SKDContext* ctx) {
 	if (skd_lower_has(flags, SKD_LOWER_BIT_SIMDGROUPS)) {
 		skd_lower_simd_groups(module, ctx);
 	}
+	SKDUint64 wants[SKD_IR_OPCODE_WORDS] = { 0 };
+	skd_ir_opcodes_add(wants, SKD_IR_SIMDELECT, SKD_IR_SIMDBNE);
+	skd_ir_opcodes_add(wants, SKD_IR_INPUT, SKD_IR_INPUT);
 	skd_type_intern_vector(&module->types, ctx, SKD_TYPE_U32.as.scalar, 4, &simd.ballot);
-	skd_lower_run(&simd.pass, module, ctx, skd_lower_simd_function);
+	skd_ir_pass_apply(&simd.pass, module, ctx, skd_lower_simd_function, wants, true);
 }

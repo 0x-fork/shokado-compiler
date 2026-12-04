@@ -73,11 +73,6 @@ static const SKDAllocator BUDGET = {
 	budget_alloc, budget_realloc, budget_free, SKD_NULLPTR
 };
 
-static SKDStatus discard(SKDStream* stream, SKDOffset offset, const void* data, SKDUint64 length) {
-	(void)stream, (void)offset, (void)data, (void)length;
-	return SKD_STATUS_OK;
-}
-
 // Every message is formatted. As much of the start of the latest one as fits is copied to message.
 static SKDUint8 message[512];
 static SKDLength message_length;
@@ -215,12 +210,6 @@ static void generate(const SKDIRModule* module, SKDStream* stream) {
 
 static SKDUint64 zeros[256];
 
-static SKDDiagnostic located(const void* udata, SKDLocation at) {
-	(void)udata;
-	(void)at;
-	return skd_diagnostic_bare(SKD_STATUS_INVALID);
-}
-
 static SKDBool by_value(const SKDType* type) {
 	return type->kind != SKD_TYPE_KIND_REFERENCE && skd_const_bounded(type);
 }
@@ -258,47 +247,21 @@ static void call(SKDVMLoader* loader, const SKDIRFunction* fn, SKDUint32 entry) 
 	}
 }
 
-static SKDStatus compile_vm(const SKDIRModule* module, SKDVMLoader* loader, SKDBufferStream* image,
-                            SKDWords* entries)
-{
-	SKDGenOptions options = skd_gen_default_options();
-	SKDString bytes = skd_string_make(SKD_NULLPTR, 0);
-	SKDIRModule clone;
-	options.opt = SKD_OPT_MEM2REG;
-	options.origin = skd_vm_loader_origin(loader);
-	skd_ir_module_init(&clone, &context);
-	SKDStatus status = skd_ir_module_clone(&clone, module, &context);
-	if (status != SKD_STATUS_OK) {
-		goto cleanup;
-	}
-	status = skd_gen(SKD_STRING("VM"), &clone, &options, &image->stream, &context);
-	if (status != SKD_STATUS_OK) {
-		goto cleanup;
-	}
-	status = skd_buffer_stream_result(image, &bytes);
-	if (status != SKD_STATUS_OK) {
-		goto cleanup;
-	}
-	status = skd_vm_loader_load(loader, bytes, entries, SKD_LOCATION_NONE);
-cleanup:
-	skd_ir_module_fini(&clone);
-	return status;
-}
-
 static void run_checked(const SKDIRModule* module, SKDBool checked) {
+	const SKDWords none = { SKD_NULLPTR, 0 };
+	SKDWords entries = none;
 	SKDVMLoader loader;
-	SKDBufferStream image;
-	SKDWords entries = { SKD_NULLPTR, 0 };
-	skd_vm_loader_init(&loader, 1 << 20, checked, located, SKD_NULLPTR, &context);
-	skd_buffer_stream_init(&image, SKD_NULLPTR, &BUDGET);
-	if (compile_vm(module, &loader, &image, &entries) != SKD_STATUS_OK) {
-		goto cleanup;
+	SKDIRModule clone;
+	skd_vm_loader_init(&loader, 1 << 20, checked, skd_diagnostic_locate_none, SKD_NULLPTR, &context);
+	skd_ir_module_init(&clone, &context);
+	if (skd_ir_module_clone(&clone, module, &context) == SKD_STATUS_OK
+	 && skd_vm_loader_compile(&loader, &clone, none, &entries, SKD_LOCATION_NONE) == SKD_STATUS_OK)
+	{
+		for (SKDLength n = skd_slice_length(module->functions), i = 0; i < n; i++) {
+			call(&loader, skd_slice_load(module->functions, i), skd_slice_load(entries, i));
+		}
 	}
-	for (SKDLength n = skd_slice_length(module->functions), i = 0; i < n; i++) {
-		call(&loader, skd_slice_load(module->functions, i), skd_slice_load(entries, i));
-	}
-cleanup:
-	skd_buffer_stream_fini(&image);
+	skd_ir_module_fini(&clone);
 	skd_vm_loader_fini(&loader);
 }
 
@@ -314,7 +277,7 @@ static void trusted(SKDIRModule* module) {
 	SKDOptStats stats;
 	SKDIRModule output;
 	const SKDIRModule* const given[1] = { module };
-	skd_stream_init(&stream, SKD_NULLPTR, discard);
+	skd_stream_init(&stream, SKD_NULLPTR, host_discard);
 	skd_ir_print(&stream, module);
 	skd_ir_image_write(module, &stream, &context);
 	run(module);

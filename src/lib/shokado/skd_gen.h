@@ -21,16 +21,6 @@ enum SKDGenExtension {
 };
 typedef enum SKDGenExtension SKDGenExtension;
 
-enum SKDGenKind {
-	SKD_GEN_KIND_ANY,
-	SKD_GEN_KIND_BOOL,
-	SKD_GEN_KIND_INT,
-	SKD_GEN_KIND_SINT,
-	SKD_GEN_KIND_UINT,
-	SKD_GEN_KIND_FLOAT,
-	SKD_GEN_KIND_NUMBER
-};
-
 enum SKDLowerBit {
 #define SKD(name, ...) SKD_LOWER_BIT_##name,
 #include "tab/lower_pass.inl"
@@ -147,16 +137,6 @@ struct SKDLower {
 		skd_ir_pass_each(pass, skd_lower_##name##_visit); \
 	}
 
-SKD_INLINE SKDLength skd_lower_run(SKDIRPass* pass, SKDIRModule* module, SKDContext* ctx,
-                                   SKDIRPassWalk walk)
-{
-	skd_ir_pass_init(pass, module, ctx);
-	pass->concrete = true;
-	skd_ir_pass_run(pass, walk);
-	skd_ir_pass_fini(pass);
-	return pass->changed;
-}
-
 SKD_INLINE const SKDType* skd_lower_intern_vector(SKDIRPass* pass, SKDScalarType scalar,
                                                   SKDUint32 lanes)
 {
@@ -171,6 +151,11 @@ SKD_INLINE const SKDType* skd_lower_intern_reference(SKDIRPass* pass, const SKDT
 	const SKDType* reference = SKD_NULLPTR;
 	skd_type_intern_reference(&pass->module->types, pass->ctx, target, space, &reference);
 	return reference;
+}
+
+SKD_INLINE SKDLowerPlace skd_lower_site(const SKDIRSite* sites, SKDIRValue value) {
+	const SKDLowerPlace place = { sites[value].block, sites[value].index };
+	return place;
 }
 
 SKD_INLINE SKDIRValue skd_lower_value_at(const SKDIRInst* inst, SKDLength index) {
@@ -285,7 +270,7 @@ typedef void (*SKDGenEnter)(void* udata, const SKDIRFunction* fn);
 typedef void (*SKDGenVisit)(void* udata, SKDIRInst* inst);
 
 struct SKDGenerator {
-	const SKDIRModule*   module;
+	SKDIRModule*         module;
 	const SKDGenOptions* options;
 	SKDStream*           stream;
 	SKDContext*          ctx;
@@ -315,6 +300,7 @@ SKDStatus skd_gen_execute(SKDGenerator* generator, SKDLength size, SKDGenerator 
                           void (*execute)(void* udata));
 void skd_gen_check(SKDGenerator* generator, const SKDIRFunction* fn);
 void skd_gen_check_scope(const SKDGenerator* generator, SKDUint32 scope, SKDStatus status);
+SKDBool skd_gen_is_constant(const SKDIRInst* inst, const SKDBool* constants);
 SKDLayoutRule skd_gen_buffer_layout(const SKDType* contents);
 SKDString skd_gen_layout_name(SKDLayoutRule rule);
 SKDLayoutRule skd_gen_check_gl_buffer(SKDGenerator* generator, SKDIRBind bind, const SKDType* type);

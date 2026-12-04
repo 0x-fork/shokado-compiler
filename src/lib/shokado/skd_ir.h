@@ -18,6 +18,7 @@ typedef struct SKDIRBindCounts   SKDIRBindCounts;
 typedef struct SKDIRCallee       SKDIRCallee;
 typedef struct SKDIRGlobal       SKDIRGlobal;
 typedef struct SKDIRSymbol       SKDIRSymbol;
+typedef struct SKDIRSummary      SKDIRSummary;
 typedef struct SKDIRSymbolTable  SKDIRSymbolTable;
 typedef struct SKDIRFeature      SKDIRFeature;
 typedef struct SKDIRBlock        SKDIRBlock;
@@ -165,7 +166,6 @@ struct SKDIROpcodeRow {
 	SKDBool     commutes;
 	SKDUint8    effect;
 	SKDOperator op;
-	SKDUint8    pick;
 	SKDUint8    results;
 	SKDUint8    least;
 	SKDUint8    most;
@@ -516,6 +516,63 @@ struct SKDIRSymbolTable {
 	SKDLength   lengths[SKD_IR_SYMBOL_COUNT];
 };
 
+enum SKDIRPassEffect {
+	SKD_IR_PASS_EFFECT_CONVERGENT  = SKD_IR_EFFECT_CONVERGENT,
+	SKD_IR_PASS_EFFECT_IMPURE      = SKD_IR_EFFECT_IMPURE,
+	SKD_IR_PASS_EFFECT_READS       = 1u << 2,
+	SKD_IR_PASS_EFFECT_DEMOTES     = 1u << 3,
+	SKD_IR_PASS_EFFECT_WRITES      = 1u << 4,
+	SKD_IR_PASS_EFFECT_KILLS       = 1u << 5,
+	SKD_IR_PASS_EFFECT_HELPER      = 1u << 6,
+	SKD_IR_PASS_EFFECT_GROUP_ID    = 1u << 7,
+	SKD_IR_PASS_EFFECT_GROUP_COUNT = 1u << 8
+};
+typedef enum SKDIRPassEffect SKDIRPassEffect;
+
+#define SKD_IR_OPCODE_WORDS ((SKD_IR_OPCODE_COUNT + 63) / 64)
+
+enum SKDIRSummaryFlag {
+	SKD_IR_SUMMARY_CONST_OPS = 1, // a compile-time op is in the body
+	SKD_IR_SUMMARY_RETURNS   = 2  // a return is in the body
+};
+typedef enum SKDIRSummaryFlag SKDIRSummaryFlag;
+
+// Results of a function's body, computed in one walk and stored until the function is edited or the
+// ids of the module are renumbered, with a bit per opcode in the body.
+struct SKDIRSummary {
+	SKDUint64  opcodes[SKD_IR_OPCODE_WORDS];
+	SKDUint32* names;    // functions called, then globals named, backed by the module arena
+	SKDLength  calls;    // functions called at the start of 'names'
+	SKDLength  count;    // of 'names'
+	SKDLength  capacity; // of 'names'
+	SKDLength  insts;    // instructions in the body
+	SKDLength  units;    // 1 + results + operands of each instruction
+	SKDUint16  effects;  // SKDIRPassEffect of the body, calls left out
+	SKDUint8   flags;    // SKDIRSummaryFlag
+	SKDBool    stale;
+	SKDUint32  epoch;    // of the module when computed
+};
+
+typedef SKDMap(const SKDIRFunction*, SKDIRSummary) SKDIRSummaries;
+
+SKD_INLINE void skd_ir_opcodes_add(SKDUint64* set, SKDUint32 first, SKDUint32 last) {
+	for (SKDUint32 opcode = first; opcode <= last; opcode++) {
+		set[opcode / 64] |= 1ull << opcode % 64;
+	}
+}
+
+SKD_INLINE SKDBool skd_ir_opcodes_has(const SKDUint64* set, SKDUint32 opcode) {
+	return (set[opcode / 64] >> opcode % 64 & 1) != 0;
+}
+
+SKD_INLINE SKDBool skd_ir_opcodes_meet(const SKDUint64* set, const SKDUint64* other) {
+	SKDUint64 both = 0;
+	for (SKDLength i = 0; i < SKD_IR_OPCODE_WORDS; i++) {
+		both |= set[i] & other[i];
+	}
+	return both != 0;
+}
+
 struct SKDIRFunction {
 	SKDIRSymbol     symbol;
 	SKDIRValueInfos values;
@@ -557,19 +614,21 @@ struct SKDIRFile {
 };
 
 struct SKDIRModule {
-	SKDArena         arena;    // backed by skd_ir_module_init's context's system allocator
-	SKDString        name;     // empty for a program
-	SKDIRNames       imports;  // modules imported from
-	SKDIRAliases     aliases;  // exported types, by exported name
+	SKDArena         arena;     // backed by skd_ir_module_init's context's system allocator
+	SKDString        name;      // empty for a program
+	SKDIRNames       imports;   // modules imported from
+	SKDIRAliases     aliases;   // exported types, by exported name
 	SKDIRFiles       files;
 	SKDIRFunctions   functions;
 	SKDIRFunctions   templates;
 	SKDIRGlobals     globals;
-	SKDTypes         named;    // types instructions name, by number
-	SKDTable         naming;   // named, by type
-	SKDLength        capacity; // the capacity of named
+	SKDTypes         named;     // types instructions name, by number
+	SKDTable         naming;    // named, by type
+	SKDLength        capacity;  // the capacity of named
 	SKDTypeTable     types;
 	SKDIRSymbolTable symbols;
+	SKDIRSummaries   summaries; // of each function asked for, backed by the arena
+	SKDUint32        epoch;     // moved when the ids of functions and globals are renumbered
 };
 
 #define SKD_IR_STAGE_ALL ((1u << SKD_IR_STAGE_COUNT) - 2u) // all but none
@@ -649,10 +708,16 @@ SKD_INLINE SKDUint32 skd_ir_index(const SKDIRInst* inst, SKDLength index) {
 	return skd_slice_load(skd_ir_operands(inst), index);
 }
 
+// Count the literal operands before 'index'.
 SKD_INLINE SKDLength skd_ir_rank(const SKDIRInst* inst, SKDLength index) {
-	SKDLength rank = 0;
-	for (SKDLength i = 0; i < index; i++) {
-		rank += skd_ir_is_literal_at(inst, i);
+	const SKDUint32* const words = &inst->word;
+	const SKDLength head = SKD_MIN(index, 4);
+	SKDLength rank = skd_popcount(words[0] >> SKD_IR_LITERAL_SHIFT & ((1u << head) - 1));
+	SKDLength rest = (words[0] & SKD_IR_MORE) != 0 && index > 4 ? index - 4 : 0;
+	for (const SKDUint32* word = words + 1; rest != 0; word++) {
+		const SKDLength n = SKD_MIN(rest, 32);
+		rank += skd_popcount(n == 32 ? *word : *word & ((1u << n) - 1));
+		rest -= n;
 	}
 	return rank;
 }
@@ -837,8 +902,6 @@ SKD_API SKDBool skd_ir_is_constant(const SKDIRFunction* function, const SKDIRIns
                                    SKDLength index);
 SKD_API const SKDIRInst* skd_ir_operand_def(const SKDIRFunction* function, const SKDIRInst* inst,
                                             SKDLength index);
-SKD_API SKDBool skd_ir_is_constant_operand(const SKDIRFunction* function, const SKDIRInst* inst,
-                                           SKDLength index);
 SKD_API SKDUint32 skd_ir_result_count(const SKDIRModule* module, const SKDIRFunction* function,
                                       const SKDIRInst* inst);
 SKD_API SKDString skd_ir_stage_name(SKDIRStage stage);
@@ -860,9 +923,12 @@ SKD_API SKDLength skd_ir_merge_immediates(SKDContext* ctx, void* items, SKDLengt
 SKD_API SKDBool skd_ir_immediates(const SKDIRModule* module, SKDContext* ctx,
                                   SKDVec(SKDIRImmediate)* members);
 SKD_API SKDLength skd_ir_immediate_member(const SKDVec(SKDIRImmediate) members, SKDUint64 offset);
-SKD_API void skd_ir_reach(const SKDIRModule* module, const SKDIRFunction* fn, SKDUint8* marks,
-                          SKDUint32* stack);
-SKD_API void skd_ir_handles(const SKDIRModule* module, const SKDIRFunction* fn, SKDUint8* kinds);
+SKD_API void skd_ir_reach(SKDIRModule* module, SKDBitset* functions, SKDBitset* globals,
+                          SKDContext* ctx);
+SKD_API void skd_ir_handles(const SKDIRModule* module, const SKDIRFunction* fn, SKDUint8* kinds,
+                            SKDContext* ctx);
+SKD_API SKDIRValue skd_ir_trace(const SKDIRFunction* function, SKDIRValue value,
+                                const SKDIROpcode* through, SKDLength count);
 SKD_API SKDIRValue skd_ir_handle_root(const SKDIRFunction* fn, SKDIRValue pointer);
 SKD_API const SKDIRInst* skd_ir_image_source(const SKDIRFunction* fn, SKDIRValue image);
 SKD_API void skd_ir_mark_sample(const SKDIRFunction* fn, const SKDIRInst* inst, SKDUint8* marks);
@@ -882,63 +948,72 @@ SKD_API SKDBool skd_ir_inst_new(SKDContext* ctx, const SKDAllocator* allocator, 
 SKD_API void skd_ir_rebuild(SKDIRModule* module, SKDContext* ctx, SKDIRFunction* function,
                             SKDIRSlot* slot, SKDIROpcode opcode, const SKDIROperand* operands,
                             SKDUint32 count);
-SKD_API void skd_ir_rewrite(SKDIRModule* module, SKDContext* ctx, SKDIRFunction* function,
-                            SKDIRSlot* slot, SKDIROperand* replace, SKDLength count);
 SKD_API void skd_ir_store_operand(SKDIRInst* inst, SKDLength index, SKDIROperand operand);
 SKD_API SKDBool skd_ir_falls_through(const SKDIRFunction* function, const SKDIRInst* inst);
-SKDBool skd_ir_has_const_ops(const SKDIRFunction* fn);
-const SKDIRGlobal* skd_ir_find_unset(const SKDIRModule* module, const SKDIRFunction* fn);
+SKD_API const SKDIRSummary* skd_ir_summary(SKDIRModule* module, const SKDIRFunction* fn,
+                                           SKDContext* ctx);
+SKD_API void skd_ir_edited(const SKDIRModule* module, const SKDIRFunction* fn);
+SKD_API void skd_ir_renumbered(SKDIRModule* module);
+const SKDIRGlobal* skd_ir_find_unset(SKDIRModule* module, const SKDIRFunction* fn, SKDContext* ctx);
 void skd_ir_find_nonuniform(const SKDIRModule* module, const SKDIRFunction* fn, SKDBitset* values,
                             SKDContext* ctx);
 
 typedef struct SKDIRUse  SKDIRUse;
-typedef struct SKDIRUses SKDIRUses;
+typedef struct SKDIRFlow SKDIRFlow;
+typedef void (*SKDIRFlowTransfer)(SKDIRFlow* flow, SKDUint32 number);
 
 struct SKDIRUse {
-	SKDIRInst* inst;
-	SKDUint32  next; // the next use of the same value plus one, or 0
+	SKDUint32 number; // of the instruction reading the value
+	SKDUint32 next;   // the next use of the same value plus one, or 0
 };
 
-// The instructions that read each value of a function.
-struct SKDIRUses {
-	SKDContext*      ctx;
-	SKDArena*        scratch;
-	SKDUint32*       heads; // first use of each value plus one, or 0
-	SKDVec(SKDIRUse) list;  // backed by a scratch arena of the context
+// A forward flow over the instructions of a function, numbered in the order skd_ir_visit visits
+// them. The transfer of a pending instruction joins the facts of its operands into its results.
+// When the facts of a value grow, the instructions reading it are made pending again by
+// skd_ir_flow_changed. Facts grow until nothing is pending. Each instruction is visited once per
+// change of what it reads.
+struct SKDIRFlow {
+	const SKDIRFunction* fn;
+	SKDContext*          ctx;
+	SKDArena*            scratch;
+	SKDUint32*           heads;   // first use of each value plus one, or 0
+	SKDVec(SKDIRUse)     uses;    // backed by a scratch arena of the context
+	SKDVec(SKDIRInst*)   insts;   // by number, backed by a scratch arena of the context
+	SKDVec(SKDUint32)    pending; // instructions by number, backed by a scratch arena of the context
+	SKDBitset            queued;  // the instructions in pending
+	SKDIRFlowTransfer    transfer;
+	void*                udata;
 };
 
-void skd_ir_uses_init(SKDIRUses* uses, const SKDIRFunction* fn, SKDContext* ctx);
-void skd_ir_uses_fini(SKDIRUses* uses);
+void skd_ir_flow_init(SKDIRFlow* flow, const SKDIRFunction* fn, SKDIRFlowTransfer transfer,
+                      void* udata, SKDContext* ctx);
+void skd_ir_flow_fini(SKDIRFlow* flow);
+void skd_ir_flow_push(SKDIRFlow* flow, SKDUint32 number);
+void skd_ir_flow_push_all(SKDIRFlow* flow);
+void skd_ir_flow_changed(SKDIRFlow* flow, SKDIRValue value);
+void skd_ir_flow_run(SKDIRFlow* flow);
 
-SKD_INLINE const SKDIRUse* skd_ir_uses_first(const SKDIRUses* uses, SKDIRValue value) {
-	const SKDUint32 at = uses->heads[value];
-	return at ? &uses->list[at - 1] : SKD_NULLPTR;
+SKD_INLINE SKDIRInst* skd_ir_flow_inst(const SKDIRFlow* flow, SKDUint32 number) {
+	return flow->insts[number];
 }
 
-SKD_INLINE const SKDIRUse* skd_ir_uses_next(const SKDIRUses* uses, const SKDIRUse* use) {
-	return use->next ? &uses->list[use->next - 1] : SKD_NULLPTR;
+SKD_INLINE SKDLength skd_ir_flow_count(const SKDIRFlow* flow) {
+	return skd_vec_length(flow->insts);
 }
-
-#define skd_ir_uses_each(id, uses, value) \
-	(const SKDIRUse* id = skd_ir_uses_first((uses), (value)); id; id = skd_ir_uses_next((uses), id))
 
 typedef struct SKDIRSpread SKDIRSpread;
 
 // Values of a function marked as depending on others. A mark on a value is copied to the results of
 // every instruction with it as an operand, and to the variable it is stored to.
 struct SKDIRSpread {
-	const SKDIRModule*   module;
-	const SKDIRFunction* fn;
-	SKDBitset*           values;
-	SKDIRUses            uses;
-	SKDVec(SKDIRValue)   pending; // marked values with marks not copied yet, backed by a scratch arena of the context
+	const SKDIRModule* module;
+	SKDBitset*         values;
+	SKDIRFlow          flow;
 };
 
 void skd_ir_spread_init(SKDIRSpread* spread, const SKDIRModule* module, const SKDIRFunction* fn,
                         SKDBitset* values, SKDContext* ctx);
-void skd_ir_spread_fini(SKDIRSpread* spread);
 void skd_ir_spread_mark(SKDIRSpread* spread, SKDIRValue value);
-void skd_ir_spread_run(SKDIRSpread* spread);
 SKD_API SKDBool skd_ir_find_symbol(SKDIRModule* module, SKDContext* ctx, SKDString name,
                                    SKDIRSymbolKind kind, SKDLength* cursor, SKDUint32* id);
 SKD_API SKDBool skd_ir_visit(const SKDIRFunction* function, const SKDIRBlock* block,
@@ -1081,6 +1156,7 @@ struct SKDIREditor {
 	SKDVec(SKDIRValueInfo) infos;                  // backed by a scratch arena of the context
 	SKDVec(SKDIREdit)      edits;                  // backed by a scratch arena of the context
 	SKDStatus              status;                 // edits are no-ops once it is not OK
+	SKDBool                rewritten;              // the body was stored again since the edits began
 	SKDType                none_type;
 	SKDIRValueInfo         none_info;
 	SKDIRBlock             none_block;

@@ -72,14 +72,20 @@ static SKDBool skd_opt_ifconv_is_convertible(const SKDIRPass* pass, const SKDIRB
 		if (arm->fast != block->fast || skd_ir_opcode(tail) != SKD_IR_YIELD) {
 			return false;
 		}
+		n_moved += skd_slice_length(arm->insts) - 1;
+	}
+	if (n_moved > SKD_OPT_IFCONV_LIMIT) {
+		return false;
+	}
+	for (SKDLength i = 0; i < 2; i++) {
+		const SKDIRBlock* const arm = skd_ir_block(fn, inst, i);
 		for (SKDLength n = skd_slice_length(arm->insts) - 1, j = 0; j < n; j++) {
 			if (!skd_opt_ifconv_speculates(pass, skd_slice_addr(arm->insts, j)->inst)) {
 				return false;
 			}
 		}
-		n_moved += skd_slice_length(arm->insts) - 1;
 	}
-	return n_moved <= SKD_OPT_IFCONV_LIMIT;
+	return true;
 }
 
 static void skd_opt_ifconv_insts(SKDIRPass* pass, SKDIRBlock* block) {
@@ -130,8 +136,5 @@ static void skd_opt_ifconv_function(SKDIRPass* pass) {
 
 void skd_opt_ifconv(SKDIRModule* module, SKDLength* converted, SKDContext* ctx) {
 	SKDIRPass pass;
-	skd_ir_pass_init(&pass, module, ctx);
-	skd_ir_pass_run(&pass, skd_opt_ifconv_function);
-	*converted += pass.changed;
-	skd_ir_pass_fini(&pass);
+	*converted += skd_ir_pass_apply(&pass, module, ctx, skd_opt_ifconv_function, SKD_NULLPTR, false);
 }

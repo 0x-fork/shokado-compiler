@@ -29,7 +29,7 @@ void skd_eval_init(SKDEval* evaluator, const SKDEvalOptions* options, SKDIRLocat
 void skd_eval_fini(SKDEval* evaluator);
 void skd_eval_acquire(SKDEval* evaluator);
 void skd_eval_release(SKDEval* evaluator);
-SKDStatus skd_eval_call(SKDEval* evaluator, const SKDIRModule* module, SKDUint32 function,
+SKDStatus skd_eval_call(SKDEval* evaluator, SKDIRModule* module, SKDUint32 function,
                         const SKDConst* args, SKDConst* result, SKDLocation from);
 
 SKD_EXTERN_C_END

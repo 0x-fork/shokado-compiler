@@ -135,9 +135,23 @@ static void skd_lower_cubes_fini(SKDLowerCubes* cubes) {
 	skd_ir_pass_fini(&cubes->pass);
 }
 
+// Every type of a module is interned in it. A module with no cube storage image among its types has
+// nothing to lower.
+static SKDBool skd_lower_cubes_any(const SKDIRModule* module) {
+	for skd_vec_each(const SKDType* const, type, module->types.types.keys) {
+		if (skd_lower_cubes_is(*type)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void skd_lower_cubes(SKDIRModule* module, SKDLowerFlags flags, SKDContext* ctx) {
 	(void)flags;
 	SKDLowerCubes cubes;
+	if (!skd_lower_cubes_any(module)) {
+		return;
+	}
 	skd_lower_cubes_init(&cubes, module, ctx);
 	skd_ir_pass_run(&cubes.pass, skd_lower_cubes_function);
 	for skd_slice_each(SKDIRGlobal* const, global, module->globals) {

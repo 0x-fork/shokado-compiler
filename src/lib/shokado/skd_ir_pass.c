@@ -1,6 +1,7 @@
 #include "skd_ir_pass.h"
 #include "skd_context.h"
 #include "skd_system.h"
+#include "skd_ir_eval.h"
 
 void skd_ir_pass_init(SKDIRPass* pass, SKDIRModule* module, SKDContext* ctx) {
 	skd_memory_fill(pass, 0, sizeof *pass);
@@ -15,29 +16,27 @@ void skd_ir_pass_fini(SKDIRPass* pass) {
 	skd_ir_editor_fini(&pass->editor);
 }
 
-static void skd_ir_pass_rewrite_block(const SKDIRPass* pass, SKDIRBlock* block, SKDLength* folded) {
+// The values read are marked in 'read', when it is given, as each instruction is rewritten. The
+// last round folds nothing. Its marks are those of the function as it is left.
+static void skd_ir_pass_rewrite_block(const SKDIRPass* pass, SKDIRBlock* block, SKDLength* folded,
+                                      SKDBitset* read)
+{
 	for (; block; block = skd_ir_next(pass->function, block)) {
 		for skd_slice_each(SKDIRSlot, elem, block->insts) {
 			const SKDIRInst* const inst = elem->inst;
 			const SKDBool live = skd_ir_opcode(inst) != SKD_IR_NOP;
 			skd_ir_pass_rewrite(pass, elem);
 			*folded += live && skd_ir_opcode(elem->inst) == SKD_IR_NOP;
+			for skd_slice_enumerate(i, skd_ir_operands(elem->inst)) {
+				if (read && !skd_ir_is_literal_at(elem->inst, i)) {
+					skd_bitset_mark(read, skd_ir_index(elem->inst, i));
+				}
+			}
 			for (SKDUint32 m = skd_ir_opcode_blocks(skd_ir_opcode(inst)), j = 0; j < m; j++) {
-				skd_ir_pass_rewrite_block(pass, skd_ir_block(pass->function, inst, j), folded);
+				skd_ir_pass_rewrite_block(pass, skd_ir_block(pass->function, inst, j), folded, read);
 			}
 		}
 	}
-}
-
-static SKDBool skd_ir_pass_mark_reads(void* udata, SKDIRInst* inst) {
-	SKDBitset* const read = (SKDBitset*)udata;
-	const SKDIRValues operands = skd_ir_operands(inst);
-	for skd_slice_enumerate(i, operands) {
-		if (!skd_ir_is_literal_at(inst, i)) {
-			skd_bitset_mark(read, skd_slice_load(operands, i));
-		}
-	}
-	return true;
 }
 
 // Nops are dropped, and so are undefs nothing reads when read is given.
@@ -75,6 +74,7 @@ void skd_ir_pass_run_function(SKDIRPass* pass, SKDIRFunction* function, SKDIRPas
 	pass->function = function;
 	pass->values = skd_slice_length(function->values);
 	pass->drop_undefs = false;
+	pass->sites = SKD_NULLPTR;
 	skd_ir_edit_begin(&pass->editor, function);
 	pass->scratch = skd_acquire_scratch(ctx);
 	pass->replace = skd_acquire_scratch_vec(ctx, SKDIROperand, pass->values);
@@ -84,15 +84,18 @@ void skd_ir_pass_run_function(SKDIRPass* pass, SKDIRFunction* function, SKDIRPas
 	if (pass->changed == changed) {
 		goto cleanup;
 	}
+	skd_ir_edited(pass->module, function);
 	pass->values = skd_slice_length(function->values);
 	skd_vec_resize(ctx, pass->replace, pass->values);
-	while (folded != 0) {
-		folded = 0;
-		skd_ir_pass_rewrite_block(pass, body, &folded);
-	}
 	if (pass->drop_undefs) {
 		skd_bitset_init(ctx, &read, &pass->scratch->allocator, pass->values);
-		skd_ir_visit(function, body, skd_ir_pass_mark_reads, &read);
+	}
+	while (folded != 0) {
+		folded = 0;
+		if (pass->drop_undefs) {
+			skd_bitset_clear_range(&read, 0, read.size);
+		}
+		skd_ir_pass_rewrite_block(pass, body, &folded, pass->drop_undefs ? &read : SKD_NULLPTR);
 	}
 	skd_ir_pass_tidy(pass, pass->drop_undefs ? &read : SKD_NULLPTR, body);
 	skd_ir_compact(ctx, function, &pass->scratch->allocator);
@@ -101,14 +104,46 @@ cleanup:
 	skd_release_scratch(ctx, pass->scratch);
 }
 
+// The site and uses of every value are found in one walk over the blocks of the function.
+SKDIRSite* skd_ir_pass_sites(SKDIRPass* pass) {
+	const SKDIRFunction* const fn = pass->function;
+	if (pass->sites) {
+		return pass->sites;
+	}
+	pass->sites = SKD_ALLOC_ARRAY(pass->ctx, &pass->scratch->allocator, SKDIRSite, pass->values + 1,
+		true);
+	for skd_slice_each(const SKDIRValue, arg, fn->args) {
+		pass->sites[*arg].block = skd_ir_body(fn);
+	}
+	for skd_slice_each(SKDIRBlock* const, block, fn->blocks) {
+		for skd_slice_enumerate(at, (*block)->insts) {
+			const SKDIRInst* const inst = skd_slice_addr((*block)->insts, at)->inst;
+			const SKDIRValue result = skd_ir_result(inst);
+			for skd_slice_enumerate(i, skd_ir_operands(inst)) {
+				const SKDIRValue value = skd_ir_is_literal_at(inst, i) ? 0 : skd_ir_index(inst, i);
+				pass->sites[value].uses += value != 0 && value < pass->values;
+			}
+			for (SKDUint32 n = skd_ir_pass_results(pass, inst), j = 0; j < n; j++) {
+				pass->sites[result + j].block = *block;
+				pass->sites[result + j].index = at;
+			}
+		}
+	}
+	return pass->sites;
+}
+
 void skd_ir_pass_run(SKDIRPass* pass, SKDIRPassWalk walk) {
 	const SKDIRFunctions lists[2] = { pass->module->functions, pass->module->templates };
 	for (SKDLength n = pass->concrete ? 1 : 2, i = 0; i < n; i++) {
-		for skd_slice_each(SKDIRFunction* const, elem, lists[i]) {
-			if (!skd_ir_body(*elem)) {
-				continue;
+		for (SKDLength m = skd_slice_length(lists[i]), id = 0; id < m; id++) {
+			SKDIRFunction* const fn = skd_slice_load(lists[i], id);
+			const SKDBool wanted = !pass->wants
+			                    || skd_ir_opcodes_meet(pass->wants,
+			                           skd_ir_summary(pass->module, fn, pass->ctx)->opcodes);
+			pass->function_id = id;
+			if (skd_ir_body(fn) && wanted) {
+				skd_ir_pass_run_function(pass, fn, walk);
 			}
-			skd_ir_pass_run_function(pass, *elem, walk);
 		}
 	}
 }
@@ -166,8 +201,40 @@ void skd_ir_pass_remove(SKDIRPass* pass, SKDIRInst* inst, SKDIROperand with) {
 	skd_ir_inst_nop(inst);
 }
 
+// Operands are replaced, and an instruction with a replaced operand or only literals is folded when
+// it can be.
 void skd_ir_pass_rewrite(const SKDIRPass* pass, SKDIRSlot* slot) {
-	skd_ir_rewrite(pass->module, pass->ctx, pass->function, slot, pass->replace, pass->values);
+	SKDIRModule* const module = pass->module;
+	SKDIRFunction* const fn = pass->function;
+	SKDIROperand* const replace = pass->replace;
+	const SKDLength count = pass->values;
+	SKDIRInst* const inst = slot->inst;
+	const SKDUint32 n = inst->word >> SKD_IR_COUNT_SHIFT;
+	const SKDIRValue result = skd_ir_result(inst);
+	SKDIROperand operands[SKD_IR_LIMIT];
+	SKDIROperand folded;
+	SKDBool literals = true;
+	SKDBool changed = false;
+	for (SKDUint32 i = 0; i < n; i++) {
+		SKDIROperand operand = skd_ir_operand(inst, i);
+		literals = literals && operand.literal;
+		// Follow the chain to its end because a replacement may itself be replaced.
+		while (!operand.literal && operand.word < count && !skd_ir_is_none(replace[operand.word])) {
+			operand = replace[operand.word];
+			changed = true;
+		}
+		operands[i] = operand;
+	}
+	if (changed) {
+		skd_ir_rebuild(module, pass->ctx, fn, slot, skd_ir_opcode(inst), operands, n);
+	} else if (!literals) {
+		return;
+	}
+	if (result < count && skd_ir_eval_fold(module, fn, slot->inst, &folded)) {
+		replace[result] = folded;
+		skd_ir_inst_erase(module, fn, slot->inst);
+		skd_ir_inst_nop(slot->inst);
+	}
 }
 
 static void skd_ir_pass_remove_incoming(SKDIRSlot* phis, SKDLength count, SKDLength edge) {
@@ -221,6 +288,7 @@ void skd_ir_pass_cut(SKDIRPass* pass, const SKDIRBlock* block, SKDLength at) {
 void skd_ir_pass_store(SKDIRPass* pass, SKDIRBlock* block, SKDVec(SKDIRSlot) out, SKDBool changed) {
 	if (changed) {
 		skd_slice_clone(pass->ctx, &block->insts, &pass->module->arena.allocator, skd_vec_slice(out));
+		pass->editor.rewritten |= block == skd_ir_body(pass->function);
 	}
 	skd_release_scratch_vec(pass->ctx, out);
 }
@@ -235,94 +303,51 @@ void skd_ir_pass_prune_incoming(const SKDIRPass* pass, const SKDIRInst* branch, 
 	}
 }
 
-typedef struct SKDIRPassEffects SKDIRPassEffects;
-
-struct SKDIRPassEffects {
-	SKDContext*          ctx;
-	const SKDIRFunction* function;
-	SKDUint16*           effect;
-	SKDVec(SKDUint32)    callees;
-};
-
-static SKDBool skd_ir_pass_classify(void* udata, SKDIRInst* inst) {
-	SKDIRPassEffects* const fx = (SKDIRPassEffects*)udata;
-	const SKDIROpcode op = skd_ir_opcode(inst);
-	const SKDUint32 effect = skd_ir_effect(inst);
-	const SKDBool memory = op == SKD_IR_LOAD || op == SKD_IR_STORE;
-	const SKDType* const ref =
-		skd_ir_value_type(fx->function, memory ? skd_ir_index(inst, 0) : SKD_IR_VALUE_NONE);
-	if (op == SKD_IR_CALL) {
-		skd_vec_push(fx->ctx, fx->callees, skd_ir_index(inst, 0));
-	} else if (op == SKD_IR_IMGLOAD || (op == SKD_IR_LOAD && !skd_type_in(ref, SKD_SPACE_CONSTANT))) {
-		*fx->effect |= SKD_IR_PASS_EFFECT_READS;
-	} else if ((effect & SKD_IR_EFFECT_IMPURE) && (op < SKD_IR_IF || op == SKD_IR_KILL)) {
-		*fx->effect |= SKD_IR_PASS_EFFECT_IMPURE;
-	}
-	*fx->effect |= (SKDUint16)(effect & SKD_IR_EFFECT_CONVERGENT);
-	if (op == SKD_IR_DEMOTE) {
-		*fx->effect |= SKD_IR_PASS_EFFECT_DEMOTES;
-	} else if (op == SKD_IR_KILL) {
-		*fx->effect |= SKD_IR_PASS_EFFECT_KILLS;
-	} else if (op == SKD_IR_ISHELPERLANE) {
-		*fx->effect |= SKD_IR_PASS_EFFECT_HELPER;
-	} else if (op == SKD_IR_IMGSTORE || (op == SKD_IR_STORE && !skd_type_in(ref, SKD_SPACE_THREAD))) {
-		*fx->effect |= SKD_IR_PASS_EFFECT_WRITES;
-	} else if (op == SKD_IR_INPUT && skd_ir_index(inst, 0) == SKD_IR_CONTEXT_SIMDGROUPID) {
-		*fx->effect |= SKD_IR_PASS_EFFECT_GROUP_ID;
-	} else if (op == SKD_IR_INPUT && skd_ir_index(inst, 0) == SKD_IR_CONTEXT_SIMDGROUPCOUNT) {
-		*fx->effect |= SKD_IR_PASS_EFFECT_GROUP_COUNT;
-	}
-	return true;
-}
-
-void skd_ir_pass_effects(SKDIRPass* pass) {
+// The effects of every function, calls included, and their union.
+SKDUint16 skd_ir_pass_effects(SKDIRPass* pass) {
 	SKDContext* const ctx = pass->ctx;
-	const SKDIRModule* const module = pass->module;
+	SKDIRModule* const module = pass->module;
 	const SKDAllocator* const allocator = &pass->arena->allocator;
 	const SKDLength count = skd_slice_length(module->functions);
 	SKDUint16* const effects = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint16, count + 1, true);
-	SKDLength* const starts = SKD_ALLOC_ARRAY(ctx, allocator, SKDLength, count + 1, false);
-	SKDLength* const next = SKD_ALLOC_ARRAY(ctx, allocator, SKDLength, count + 1, true);
+	SKDLength* const visited = SKD_ALLOC_ARRAY(ctx, allocator, SKDLength, count + 1, true);
 	SKDUint32* const stack = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, false);
 	SKDUint32* const order = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, false);
+	const SKDIRSummary** const summaries =
+		SKD_ALLOC_ARRAY(ctx, allocator, const SKDIRSummary*, count + 1, false);
 	SKDLength done = 0;
-	SKDIRPassEffects fx;
+	SKDUint16 all = 0;
 	SKDBitset seen;
-	skd_memory_fill(&fx, 0, sizeof fx);
-	fx.ctx = ctx;
-	fx.callees = skd_acquire_scratch_vec(ctx, SKDUint32, 64);
 	skd_bitset_init(ctx, &seen, allocator, count);
 	for (SKDLength i = 0; i < count; i++) {
-		fx.function = skd_slice_load(module->functions, i);
-		fx.effect = &effects[i];
-		starts[i] = skd_vec_length(fx.callees);
-		*fx.effect = skd_ir_body(fx.function) ? 0 : SKD_IR_PASS_EFFECT_IMPURE;
-		skd_ir_visit(fx.function, skd_ir_body(fx.function), skd_ir_pass_classify, &fx);
+		summaries[i] = skd_ir_summary(module, skd_slice_load(module->functions, i), ctx);
+		effects[i] = summaries[i]->effects;
 	}
-	starts[count] = skd_vec_length(fx.callees);
-	skd_memory_copy(next, starts, sizeof(SKDLength) * count);
 	for (SKDLength root = 0; root < count; root++) {
 		SKDLength depth = !skd_bitset_test(&seen, root);
 		stack[0] = (SKDUint32)root;
 		skd_bitset_mark(&seen, root);
 		while (depth != 0) {
 			const SKDUint32 fn = stack[depth - 1];
-			const SKDLength at = next[fn];
-			if (at == starts[fn + 1]) {
+			const SKDUint32 callee = visited[fn] < summaries[fn]->calls
+				? summaries[fn]->names[visited[fn]]
+				: 0;
+			if (visited[fn] == summaries[fn]->calls) {
 				order[done++] = fn;
+				all |= effects[fn];
 				depth--;
-			} else if (!skd_bitset_test(&seen, fx.callees[at])) {
-				skd_bitset_mark(&seen, fx.callees[at]);
-				stack[depth++] = fx.callees[at];
+			} else if (!skd_bitset_test(&seen, callee)) {
+				skd_bitset_mark(&seen, callee);
+				stack[depth++] = callee;
 			} else {
-				effects[fn] |= effects[fx.callees[at]];
-				next[fn]++;
+				effects[fn] |= effects[callee];
+				visited[fn]++;
 			}
 		}
 	}
 	pass->effects = effects;
 	pass->order = order;
-	skd_release_scratch_vec(ctx, fx.callees);
+	return all;
 }
 
 SKDUint16 skd_ir_pass_effect_of(const SKDUint16* effects, const SKDIRInst* inst) {

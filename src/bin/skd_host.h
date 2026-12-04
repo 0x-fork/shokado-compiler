@@ -14,8 +14,9 @@ SKD_EXTERN_C_BEGIN
 
 #define HOST_LIMIT 64
 
-typedef struct Host       Host;
-typedef struct HostOutput HostOutput;
+typedef struct Host Host;
+
+typedef SKDStatus (*HostAction)(Host* host, SKDIRModule* module);
 
 struct Host {
 	SKDAllocator  heap;
@@ -26,12 +27,9 @@ struct Host {
 	SKDContext    context;  // built on system and reporter
 	SKDString     file;     // file shown for a diagnostic without one, or empty
 	SKDString     profile;  // where the stages timed are written, or empty
-};
-
-struct HostOutput {
-	SKDFileStream file;
-	SKDStream*    stream; // the file stream or stdout
-	SKDFile*      handle; // or none for stdout
+	SKDString     output;   // given with -o, or empty
+	SKDString     paths[HOST_LIMIT];
+	SKDLength     n_paths;
 };
 
 void* host_alloc(void* udata, SKDLength size, SKDLength alignment);
@@ -43,33 +41,35 @@ SKDAllocator host_heap(void);
 SKDStream* host_stdin(void);
 SKDStream* host_stdout(void);
 SKDStream* host_stderr(void);
+SKDStatus host_discard(SKDStream* stream, SKDOffset offset, const void* data, SKDUint64 length);
 SKDBool host_flush(void);
 int host_print_usage(SKDString text);
 
 SKDString host_string(const char* text);
+void host_free_string(SKDString string);
 SKDBool host_is_stdio(SKDString path);
 SKDString host_display_name(SKDString path);
 SKDBool host_parse_profile(Host* host, SKDString arg);
 SKDBool host_parse_math(SKDString list, SKDUint32* flags);
-SKDBool host_parse_arguments(Host* host, int argc, char** argv, SKDString* path, SKDString* output);
+SKDBool host_parse_argument(Host* host, int argc, char** argv, int* i, SKDLength limit);
+SKDBool host_parse_arguments(Host* host, int argc, char** argv, SKDLength limit);
 SKDBool host_alloc_output_name(SKDString input, SKDString from, SKDString to, SKDString* name);
-void host_free_output_name(SKDString name);
 SKDBool host_alloc_program_directory(SKDString* directory);
-void host_free_program_directory(SKDString directory);
 
 void host_init(Host* host);
 void host_fini(Host* host);
-SKDStatus host_write_profile(Host* host);
+int host_exit(Host* host, SKDStatus status);
+int host_main(int argc, char** argv, SKDString name, HostAction action);
+void host_print_diagnostic(SKDStream* out, SKDString file, const SKDDiagnostic* diagnostic);
 void host_display(void* udata, const SKDDiagnostic* diagnostic);
 SKDStatus host_report(Host* host, SKDString path, SKDStatus status);
-SKDStatus host_load(const SKDSystem* system, SKDString path, const SKDAllocator* heap,
-                    SKDString* bytes);
-SKDStatus host_open(Host* host, SKDString path, HostOutput* output);
-SKDStatus host_close(const Host* host, SKDString path, HostOutput* output);
+SKDStatus host_open(Host* host, SKDString path, SKDFileStream* output);
+SKDStatus host_close(const Host* host, SKDString path, SKDFileStream* output);
 
 SKDStatus bytecode_write(Host* host, const SKDIRModule* module, SKDString path);
 SKDStatus bytecode_read(Host* host, SKDString path, SKDIRModule* module);
 SKDStatus bytecode_read_memory(SKDIRModule* module, SKDString bytes, SKDContext* ctx);
+SKDStatus bytecode_copy(SKDIRModule* to, const SKDIRModule* from, SKDContext* ctx);
 
 SKD_EXTERN_C_END
 

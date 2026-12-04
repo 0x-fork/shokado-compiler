@@ -60,8 +60,6 @@ struct BTOLexer {
 };
 
 SKD_API const BTOTokenRow* bto_token_row(BTOTokenKind kind);
-SKD_API SKDUint64 bto_lex_literal(BTOTokenKind token, SKDString text, const SKDType* type,
-                                  SKDBool negate);
 
 SKD_API void bto_lex_init(BTOLexer* lexer, SKDString source);
 SKD_API SKDLength bto_lex_tokens(BTOLexer* lexer, BTOToken* tokens, SKDLength count);

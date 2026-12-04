@@ -4,7 +4,6 @@
 #include <skd_math.h>
 #include <skd_vm_loader.h>
 #include <skd_gen.h>
-#include <skd_opt.h>
 
 #define VM_MEMORY (1 << 18)
 #define VM_STEPS  100000
@@ -91,12 +90,6 @@ static const VMCase VM_CASES[] = {
 	{ SKD_STRING_INIT("masks"), { 5 }, { 4294967295.0, 4294967290.0, 0, 1 } }
 };
 
-static SKDDiagnostic vm_locate(const void* udata, SKDLocation at) {
-	(void)udata;
-	(void)at;
-	return skd_diagnostic_bare(SKD_STATUS_INVALID);
-}
-
 static void vm_kinds(const SKDType* type, SKDScalarKind* kinds, SKDLength* count) {
 	if (type->kind == SKD_TYPE_KIND_STRUCT || type->kind == SKD_TYPE_KIND_TUPLE) {
 		for skd_slice_each(const SKDType* const, part, type->parts) {
@@ -116,43 +109,24 @@ static SKDUint64 vm_value(SKDScalarKind kind, SKDFloat64 x) {
 	return kind == SKD_SCALAR_KIND_SINT ? (SKDUint64)(SKDSint64)x : (SKDUint64)x;
 }
 
-static const SKDIRFunction* vm_find(const SKDIRModule* module, SKDString name, SKDUint32* id) {
-	for skd_slice_enumerate(i, module->functions) {
-		const SKDIRFunction* const fn = skd_slice_load(module->functions, i);
-		if (skd_string_equal(fn->symbol.name, name)) {
-			*id = (SKDUint32)i;
-			return fn;
-		}
-	}
-	return SKD_NULLPTR;
-}
-
 static SKDStatus vm_run(Suite* suite, const SKDIRModule* module, SKDVMLoader* loader,
                         SKDUint32 function, const SKDConst* args, SKDConst* result)
 {
+	SKDContext* const ctx = &suite->host.context;
 	const SKDType* const type = skd_slice_load(module->functions, function)->symbol.type;
-	SKDGenOptions options = skd_gen_default_options();
-	SKDString bytes = skd_string_make(SKD_NULLPTR, 0);
-	SKDWords entries = { SKD_NULLPTR, 0 };
-	SKDBufferStream image;
-	options.opt = SKD_OPT_MEM2REG;
-	options.origin = skd_vm_loader_origin(loader);
-	skd_buffer_stream_init(&image, SKD_NULLPTR, &suite->host.heap);
-	SKDStatus status = suite_gen(suite, module, SKD_STRING("VM"), &options, &image.stream);
-	if (status != SKD_STATUS_OK) {
-		goto cleanup;
+	const SKDWords none = { SKD_NULLPTR, 0 };
+	SKDWords entries = none;
+	SKDIRModule clone;
+	skd_ir_module_init(&clone, ctx);
+	SKDStatus status = skd_ir_module_clone(&clone, module, ctx);
+	if (status == SKD_STATUS_OK) {
+		status = skd_vm_loader_compile(loader, &clone, none, &entries, SKD_LOCATION_NONE);
 	}
-	status = skd_buffer_stream_result(&image, &bytes);
-	if (status != SKD_STATUS_OK) {
-		goto cleanup;
-	}
-	status = skd_vm_loader_load(loader, bytes, &entries, SKD_LOCATION_NONE);
 	if (status == SKD_STATUS_OK) {
 		const SKDUint32 entry = skd_slice_load(entries, function);
 		status = skd_vm_loader_call(loader, entry, type, args, result, VM_STEPS, SKD_LOCATION_NONE);
 	}
-cleanup:
-	skd_buffer_stream_fini(&image);
+	skd_ir_module_fini(&clone);
 	return status;
 }
 
@@ -173,7 +147,7 @@ static SKDBool vm_case(Suite* suite, const SKDIRModule* module, const VMCase* te
 	SKDLength count = 0;
 	SKDLength at = 0;
 	SKDUint32 id = 0;
-	const SKDIRFunction* const fn = vm_find(module, test->name, &id);
+	const SKDIRFunction* const fn = suite_function(module->functions, test->name, &id);
 	if (!fn) {
 		return suite_fail(suite, "there is no function '{}' to run", test->name);
 	}
@@ -192,7 +166,7 @@ static SKDBool vm_case(Suite* suite, const SKDIRModule* module, const VMCase* te
 	SKDVMLoader loader;
 	const SKDLength mark = skd_vec_length(suite->diagnostics);
 	const SKDLength memory = test->memory != 0 ? test->memory : VM_MEMORY;
-	skd_vm_loader_init(&loader, memory, checked, vm_locate, SKD_NULLPTR, ctx);
+	skd_vm_loader_init(&loader, memory, checked, skd_diagnostic_locate_none, SKD_NULLPTR, ctx);
 	const SKDStatus status = vm_run(suite, module, &loader, id, args, &result);
 	skd_vm_loader_fini(&loader);
 	if (skd_string_length(test->error) != 0) {

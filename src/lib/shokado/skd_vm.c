@@ -250,13 +250,6 @@ static SKDFloat32 skd_vm_alu_math2(SKDFloat32 (*math)(SKDFloat32, SKDFloat32), S
 	return skd_vm_alu_quiet(result, nans);
 }
 
-static SKDUint64 skd_vm_alu_bcount(SKDUint64 x) {
-	x = x - (x >> 1 & 0x5555555555555555ull);
-	x = (x & 0x3333333333333333ull) + (x >> 2 & 0x3333333333333333ull);
-	x = (x + (x >> 4)) & 0x0f0f0f0f0f0f0f0full;
-	return x * 0x0101010101010101ull >> 56;
-}
-
 static SKDUint64 skd_vm_alu_rotate(SKDUint64 x, SKDUint64 n, SKDUint32 bits) {
 	return x << (n & (bits - 1)) | x >> ((0u - n) & (bits - 1));
 }
@@ -1011,32 +1004,6 @@ SKDStatus skd_vm_run(SKDVM* vm, SKDUint64 entry) {
 	}
 	return vm->status;
 #endif
-}
-
-SKDUint32 skd_vm_place(const SKDType* type, SKDUint64* at) {
-	const SKDUint64 offset = SKD_ALIGN(*at, type->align);
-	*at = offset + type->size;
-	return (SKDUint32)offset;
-}
-
-SKDTypes skd_vm_results(const SKDType* signature) {
-	const SKDType* const result = skd_type_result(signature);
-	return result->kind == SKD_TYPE_KIND_TUPLE
-		? result->parts
-		: skd_agg(SKDTypes){ skd_slice_data(signature->parts), 1 };
-}
-
-SKDUint64 skd_vm_convention(const SKDType* signature, SKDUint32* params, SKDUint32* results) {
-	const SKDTypes inputs = skd_type_params(signature);
-	const SKDTypes outputs = skd_vm_results(signature);
-	SKDUint64 at = 0;
-	for skd_slice_enumerate(i, inputs) {
-		params[i] = skd_vm_place(skd_slice_load(inputs, i), &at);
-	}
-	for skd_slice_enumerate(i, outputs) {
-		results[i] = skd_vm_place(skd_slice_load(outputs, i), &at);
-	}
-	return SKD_ALIGN(at, 16);
 }
 
 SKDBool skd_vm_load_value(const SKDVM* vm, const SKDType* type, const SKDUint8* at,

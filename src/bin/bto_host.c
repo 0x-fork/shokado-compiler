@@ -1,5 +1,4 @@
 #include "bto_host.h"
-#include "skd_ir_verify.h"
 
 void host_imports_init(HostImports* imports) {
 	imports->paths[0] = SKD_STRING(".");
@@ -12,9 +11,7 @@ void host_imports_fini(HostImports* imports) {
 	for (SKDLength n = imports->n_modules, i = 0; i < n; i++) {
 		skd_ir_module_fini(&imports->modules[i]);
 	}
-	if (skd_slice_data(imports->program)) {
-		host_free_program_directory(imports->program);
-	}
+	host_free_string(imports->program);
 }
 
 SKDBool host_add_search_path(HostImports* imports, SKDString path) {
@@ -72,9 +69,6 @@ static SKDStatus host_read_import(Host* host, HostImports* imports, SKDString na
 		status = bytecode_read(host, path, module);
 		imports->n_modules++;
 	}
-	if (status == SKD_STATUS_OK) {
-		status = skd_ir_verify(module, &host->context);
-	}
 	if (status == SKD_STATUS_OK && !skd_string_equal(module->name, name)) {
 		skd_report(&host->context, at, "{} contains module '{}', not '{}'", path, module->name, name);
 		status = SKD_STATUS_INVALID;
@@ -117,4 +111,20 @@ SKDStatus host_read_imports(Host* host, HostImports* imports, const BTOAST* ast)
 		imports->given[i] = &imports->modules[i];
 	}
 	return SKD_STATUS_OK;
+}
+
+// Source of host->file parsed into ast, and given to sema into module with the modules it imports.
+// Sema runs over a tree that failed to parse, and the failure to parse is returned over its own.
+SKDStatus host_compile(Host* host, HostImports* imports, BTOAST* ast, SKDString source,
+                       SKDIRModule* module, const BTOSemaOptions* options)
+{
+	BTOParser parser;
+	bto_parse_init(&parser, ast);
+	const SKDStatus parsed = bto_parse(&parser, host->file, source, &host->context);
+	SKDStatus status = ast->root ? host_read_imports(host, imports, ast) : parsed;
+	if (status == SKD_STATUS_OK) {
+		const SKDIRModules given = { imports->given, imports->n_modules };
+		status = bto_sema(ast, given, module, options, &host->context);
+	}
+	return parsed != SKD_STATUS_OK ? parsed : status;
 }

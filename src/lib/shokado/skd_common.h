@@ -498,6 +498,7 @@ SKD_API void skd_lines_find(const SKDLines* lines, SKDLength offset, SKDUint32* 
 SKD_API SKDDiagnostic skd_diagnostic_make(SKDStatus status, SKDString file, const SKDLines* lines,
                                           SKDOffset offset);
 SKD_API SKDDiagnostic skd_diagnostic_bare(SKDStatus status);
+SKD_API SKDDiagnostic skd_diagnostic_locate_none(const void* udata, SKDLocation at);
 
 typedef SKDSint32 (*SKDCompare)(const void* udata, const void* a, const void* b);
 
@@ -559,6 +560,17 @@ SKD_INLINE SKDUint32 skd_ctz(SKDUint64 value) {
 		count++;
 	}
 	return count;
+#endif
+}
+
+SKD_INLINE SKDUint32 skd_popcount(SKDUint64 value) {
+#if defined(SKD_COMPILER_GCC) || defined(SKD_COMPILER_CLANG)
+	return (SKDUint32)__builtin_popcountll(value);
+#else
+	value -= value >> 1 & 0x5555555555555555ull;
+	value = (value & 0x3333333333333333ull) + (value >> 2 & 0x3333333333333333ull);
+	value = (value + (value >> 4)) & 0x0f0f0f0f0f0f0f0full;
+	return (SKDUint32)(value * 0x0101010101010101ull >> 56);
 #endif
 }
 

@@ -541,11 +541,9 @@ SKDSint32 skd_bigint_bits(const SKDBigint* big) {
 	if (length == 0) {
 		return 0;
 	}
-	SKDSint32 bits = (SKDSint32)(length - 1) * SKD_BIGINT_WORD_SIZE;
-	for (SKDBigintWord top = skd_array_load(*big, length - 1); top != 0; top >>= 1) {
-		bits++;
-	}
-	return bits;
+	const SKDBigintWord top = skd_array_load(*big, length - 1);
+	const SKDSint32 high = top != 0 ? 64 - (SKDSint32)skd_clz(top) : 0;
+	return (SKDSint32)(length - 1) * SKD_BIGINT_WORD_SIZE + high;
 }
 
 SKDDiagnostic skd_diagnostic_make(SKDStatus status, SKDString file, const SKDLines* lines,
@@ -560,4 +558,11 @@ SKDDiagnostic skd_diagnostic_make(SKDStatus status, SKDString file, const SKDLin
 
 SKDDiagnostic skd_diagnostic_bare(SKDStatus status) {
 	return skd_diagnostic_make(status, skd_string_make(SKD_NULLPTR, 0), SKD_NULLPTR, SKD_OFFSET_NONE);
+}
+
+// Locate callback for code with no source, where every location is reported as a bare diagnostic.
+SKDDiagnostic skd_diagnostic_locate_none(const void* udata, SKDLocation at) {
+	(void)udata;
+	(void)at;
+	return skd_diagnostic_bare(SKD_STATUS_INVALID);
 }

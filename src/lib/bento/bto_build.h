@@ -16,6 +16,8 @@ SKDStatus bto_build_part(BTOBuild* build, BTOASTNodes fns);
 SKDBool bto_build_find_function(const BTOBuild* build, const BTOASTNode* fn, SKDUint32* id);
 const SKDType* bto_build_instance_of(BTOBuild* build, const BTOASTNode* call);
 SKDStatus bto_build_rest(BTOBuild* build);
+void bto_build_provide(BTOBuild* build, const BTOASTNode* call, const BTOASTNode* const* providers,
+                       SKDLength count);
 
 SKD_EXTERN_C_END
 

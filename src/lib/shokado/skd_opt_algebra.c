@@ -12,14 +12,13 @@ typedef struct SKDOptAlgebraSite SKDOptAlgebraSite;
 typedef struct SKDOptTerm        SKDOptTerm;
 
 struct SKDOptAlgebra {
-	SKDIRPass    pass;
-	SKDUint32*   uses;   // backed by SKDIRPass::scratch
-	SKDIRBlock** blocks; // backed by the same arena as uses
-	SKDBitset    scope;
-	SKDUint32*   starts; // start of the rules for each opcode, in order, backed by SKDIRPass::arena
-	SKDUint16*   order;  // rules sorted by first opcode, backed by the same arena as starts
-	SKDUint8*    turns;  // count of commutative ops in each rule, backed by the same arena as starts
-	SKDUint16*   wants;
+	SKDIRPass  pass;
+	SKDIRSite* sites;  // of the walk, from skd_ir_pass_sites
+	SKDBitset  scope;
+	SKDUint32* starts; // start of the rules for each opcode, in order, backed by SKDIRPass::arena
+	SKDUint16* order;  // rules sorted by first opcode, backed by the same arena as starts
+	SKDUint8*  turns;  // count of commutative ops in each rule, backed by the same arena as starts
+	SKDUint16* wants;
 };
 
 struct SKDOptAlgebraSite {
@@ -66,12 +65,12 @@ static SKDBool skd_opt_algebra_is_counted(const SKDOptAlgebra* algebra, SKDOptTe
 }
 
 static SKDUint32 skd_opt_algebra_uses(const SKDOptAlgebra* algebra, SKDOptTerm term) {
-	return skd_opt_algebra_is_counted(algebra, term) ? algebra->uses[term.operand.word] : 0;
+	return skd_opt_algebra_is_counted(algebra, term) ? algebra->sites[term.operand.word].uses : 0;
 }
 
 static void skd_opt_algebra_add_uses(SKDOptAlgebra* algebra, SKDOptTerm term, SKDUint32 count) {
 	if (skd_opt_algebra_is_counted(algebra, term)) {
-		algebra->uses[term.operand.word] += count;
+		algebra->sites[term.operand.word].uses += count;
 	}
 }
 
@@ -119,7 +118,7 @@ static SKDBool skd_opt_algebra_allows(const SKDOptAlgebra* algebra, SKDUint32 fa
 	// The instruction of the operand is changed too. That requires the fast-math flags of both
 	// blocks, or just those of the site for a new value from the editor or a literal.
 	const SKDIRBlock* const block = skd_opt_algebra_is_counted(algebra, other)
-		? algebra->blocks[other.operand.word]
+		? algebra->sites[other.operand.word].block
 		: SKD_NULLPTR;
 	return (fast & wanted) == wanted && (!block || (skd_ir_block_fast(block) & wanted) == wanted);
 }
@@ -1066,41 +1065,17 @@ static void skd_opt_algebra_block(SKDOptAlgebra* algebra, SKDIRBlock* block) {
 	}
 }
 
-static void skd_opt_algebra_count(SKDOptAlgebra* algebra, SKDIRBlock* block) {
-	const SKDIRFunction* const fn = algebra->pass.function;
-	for (; block; block = skd_ir_next(fn, block)) {
-		for skd_slice_each(const SKDIRSlot, elem, block->insts) {
-			const SKDIRInst* const inst = elem->inst;
-			const SKDIRValues operands = skd_ir_operands(inst);
-			for skd_slice_enumerate(j, operands) {
-				if (!skd_ir_is_literal_at(inst, j)) {
-					algebra->uses[skd_slice_load(operands, j)]++;
-				}
-			}
-			for (SKDUint32 m = skd_ir_pass_results(&algebra->pass, inst), j = 0; j < m; j++) {
-				algebra->blocks[skd_ir_result(inst) + j] = block;
-			}
-			for (SKDUint32 m = skd_ir_opcode_blocks(skd_ir_opcode(inst)), j = 0; j < m; j++) {
-				skd_opt_algebra_count(algebra, skd_ir_block(fn, inst, j));
-			}
-		}
-	}
-}
-
 static void skd_opt_algebra_function(SKDIRPass* pass) {
 	SKDContext* const ctx = pass->ctx;
 	SKDOptAlgebra* const algebra = (SKDOptAlgebra*)pass;
 	const SKDIRFunction* const fn = pass->function;
 	SKDIRBlock* const body = skd_ir_body(fn);
 	const SKDAllocator* const allocator = &pass->scratch->allocator;
-	algebra->uses = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, pass->values, true);
-	algebra->blocks = SKD_ALLOC_ARRAY(ctx, allocator, SKDIRBlock*, pass->values, true);
+	algebra->sites = skd_ir_pass_sites(pass);
 	skd_bitset_init(ctx, &algebra->scope, allocator, pass->values);
 	for skd_slice_each(const SKDIRValue, arg, fn->args) {
-		algebra->blocks[*arg] = body;
 		skd_bitset_mark(&algebra->scope, *arg);
 	}
-	skd_opt_algebra_count(algebra, body);
 	skd_opt_algebra_block(algebra, body);
 }
 

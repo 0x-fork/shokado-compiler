@@ -97,8 +97,6 @@ struct SKDDXILDeps {
 
 struct SKDDXILValue {
 	SKDDXILDeps deps;
-	SKDDXILDeps memory;
-	SKDUint32   object;
 	SKDUint32   input;
 	SKDUint32   image;
 	SKDUint32   sampler;
@@ -211,6 +209,7 @@ struct SKDDXIL {
 	SKDIRBindCounts         counts;
 	SKDUint32               immediates;
 	SKDVec(SKDDXILValue)    values;
+	SKDTable                rows; // whether each aggregate fits its rows, by type and row
 	SKDBitset               nonuniform;
 	SKDDXILDeps             outputs_deps;
 	SKDUint32               context_inputs[SKD_IR_CONTEXT_COUNT];
@@ -227,11 +226,6 @@ struct SKDDXIL {
 static const SKDUint8 SKD_DXIL_SPACES[] = {
 #define SKD(name, text, air, dxil) dxil,
 #include "tab/space.inl"
-};
-
-static const SKDUint8 SKD_DXIL_FAST[] = {
-#define SKD(name, text, selector, llvm, dxil, ...) dxil,
-#include "tab/ir_fast.inl"
 };
 
 static const struct {
@@ -401,8 +395,6 @@ static const SKDDXILOp SKD_DXIL_SAMPLES[2][5] = {
 #define SKD_DXIL_LAYOUT16 \
 	"e-m:e-p:32:32-i1:32-i8:8-i16:16-i32:32-i64:64-f16:16-f32:32-f64:64-n8:16:32:64"
 
-#define skd_dxil_i32(dxil, v) skd_llvmbc_i32((dxil)->llvm, (v))
-#define skd_dxil_i8(dxil, v) skd_llvmbc_i8((dxil)->llvm, (v))
 
 static SKDUint64 skd_dxil_call(SKDDXIL* dxil, SKDDXILOp op, SKDString overload, SKDUint32 result,
                                SKDLLVMBCValues args)
@@ -411,7 +403,7 @@ static SKDUint64 skd_dxil_call(SKDDXIL* dxil, SKDDXILOp op, SKDString overload, 
 	const SKDString function = SKD_DXIL_OPS[op].function;
 	const SKDLength count = skd_slice_length(args);
 	SKDUint64 values[SKD_DXIL_ARGUMENTS + 1];
-	values[0] = skd_dxil_i32(dxil, SKD_DXIL_OPS[op].number);
+	values[0] = skd_llvmbc_i32(dxil->llvm, SKD_DXIL_OPS[op].number);
 	skd_memory_copy(values + 1, skd_slice_data(args), sizeof *values * count);
 	const SKDString name = skd_llvmbc_format(dxil->llvm, "dx.op.{}{}{}", function, dot, overload);
 	const SKDLLVMBCValues operands = { values, count + 1 };
@@ -450,8 +442,8 @@ static SKDUint64 skd_dxil_annotate(SKDDXIL* dxil, SKDUint64 handle, const SKDDXI
 	const SKDUint32 fields[2] = { i32, i32 };
 	const SKDString none = SKD_STRING("");
 	const SKDUint32 props = skd_dxil_named(dxil, "dx.types.ResourceProperties", none, fields, 2);
-	const SKDUint64 kind = skd_dxil_i32(dxil, view->basic);
-	const SKDUint64 detail = skd_dxil_i32(dxil, view->extra);
+	const SKDUint64 kind = skd_llvmbc_i32(gen, view->basic);
+	const SKDUint64 detail = skd_llvmbc_i32(gen, view->extra);
 	const SKDUint64 traits[2] = { kind, detail };
 	const SKDLLVMBCValues members = { traits, 2 };
 	const SKDUint64 args[2] = { handle, skd_llvmbc_constant_aggregate(gen, props, members) };
@@ -504,9 +496,9 @@ static SKDUint64 skd_dxil_handle(SKDDXIL* dxil, SKDUint32 id) {
 	const SKDDXILOp op = SKD_DXIL_OP_CREATE_HANDLE_FROM_BINDING;
 	const SKDDXILResource* const resource = &dxil->resources[id - 1];
 	const SKDUint32 bind = skd_dxil_named(dxil, "dx.types.ResBind", none, fields, 4);
-	const SKDUint64 number = skd_dxil_i32(dxil, resource->number);
-	const SKDUint64 space_id = skd_dxil_i32(dxil, resource->space);
-	const SKDUint64 class_id = skd_dxil_i8(dxil, resource->resource_class);
+	const SKDUint64 number = skd_llvmbc_i32(gen, resource->number);
+	const SKDUint64 space_id = skd_llvmbc_i32(gen, resource->space);
+	const SKDUint64 class_id = skd_llvmbc_i8(gen, resource->resource_class);
 	const SKDUint64 range[4] = { number, number, space_id, class_id };
 	const SKDLLVMBCValues bounds = { range, 4 };
 	const SKDUint64 binding = skd_llvmbc_constant_aggregate(gen, bind, bounds);
@@ -528,13 +520,14 @@ static SKDUint64 skd_dxil_binding_handle(SKDDXIL* dxil, SKDUint32* ids, SKDUint3
 	return skd_dxil_handle(dxil, ids[global]);
 }
 
-static SKDBool skd_dxil_has_layout(const SKDType* type) {
+static void skd_dxil_check_layout(SKDDXIL* dxil, const SKDType* type) {
 	static const SKDUint32 KINDS = 1u << SKD_TYPE_KIND_SCALAR | 1u << SKD_TYPE_KIND_VECTOR
 		| 1u << SKD_TYPE_KIND_MATRIX | 1u << SKD_TYPE_KIND_ARRAY | 1u << SKD_TYPE_KIND_TABLE
 		| 1u << SKD_TYPE_KIND_STRUCT | 1u << SKD_TYPE_KIND_ENUM | 1u << SKD_TYPE_KIND_DOMAIN
 		| 1u << SKD_TYPE_KIND_IMAGE | 1u << SKD_TYPE_KIND_SAMPLER;
-	const SKDUint32 widths = skd_type_widths(type);
-	return !(skd_type_kind_mask(type) & ~KINDS) && !(widths & 8);
+	if ((skd_type_kind_mask(type) & ~KINDS) || (skd_type_widths(type) & 8)) {
+		skd_dxil_fail(dxil, "the DXIL target cannot lay out '{}' in a buffer yet", type);
+	}
 }
 
 static SKDBool skd_dxil_in_rows(SKDContext* ctx, SKDTable* seen, const SKDType* type, SKDUint64 at);
@@ -551,22 +544,9 @@ static SKDBool skd_dxil_members_in_rows(SKDContext* ctx, SKDTable* seen, const S
 	return true;
 }
 
-static SKDBool skd_dxil_in_rows(SKDContext* ctx, SKDTable* seen, const SKDType* type, SKDUint64 at)
+static SKDBool skd_dxil_elements_in_rows(SKDContext* ctx, SKDTable* seen, const SKDType* type,
+                                         SKDUint64 at)
 {
-	type = skd_type_underlying(type);
-	const SKDUint64 row = at % 16;
-	const SKDUint64 key = skd_hash_u64(skd_hash_key(type), row);
-	SKDUint32 found = 0;
-	if (type->kind == SKD_TYPE_KIND_STRUCT && skd_table_find_key(seen, key, &found)) {
-		return found != 0;
-	} else if (type->kind == SKD_TYPE_KIND_STRUCT) {
-		const SKDBool fits = skd_dxil_members_in_rows(ctx, seen, type, at);
-		skd_table_insert(ctx, seen, key, fits);
-		return fits;
-	} else if (type->kind != SKD_TYPE_KIND_MATRIX && !skd_type_elem(type)) {
-		const SKDUint64 size = type->size;
-		return size > 16 ? row == 0 : row + size <= 16;
-	}
 	const SKDUint64 stride = skd_layout_stride(type);
 	const SKDType* const part = skd_type_member(type, 0);
 	for (SKDUint64 n = SKD_MIN(skd_type_length(type), 16), i = 0; i < n; i++) {
@@ -577,15 +557,32 @@ static SKDBool skd_dxil_in_rows(SKDContext* ctx, SKDTable* seen, const SKDType* 
 	return true;
 }
 
-static SKDBool skd_dxil_fits_rows(SKDDXIL* dxil, const SKDType* type, SKDUint64 at) {
-	SKDContext* const ctx = dxil->base.ctx;
-	if (skd_gen_buffer_layout(type) != SKD_LAYOUT_SCALAR) {
-		return true;
+// Whether every scalar of a type starting at 'at' stays within a 16-byte row. Aggregates are
+// remembered by type and row for the generator.
+static SKDBool skd_dxil_in_rows(SKDContext* ctx, SKDTable* seen, const SKDType* type, SKDUint64 at)
+{
+	type = skd_type_underlying(type);
+	const SKDUint64 row = at % 16;
+	const SKDUint64 key = skd_hash_u64(skd_hash_key(type), row);
+	const SKDBool leaf = type->kind != SKD_TYPE_KIND_STRUCT && type->kind != SKD_TYPE_KIND_MATRIX
+	                  && !skd_type_elem(type);
+	SKDUint32 found = 0;
+	if (leaf) {
+		const SKDUint64 size = type->size;
+		return size > 16 ? row == 0 : row + size <= 16;
+	} else if (skd_table_find_key(seen, key, &found)) {
+		return found != 0;
 	}
-	SKDTable seen = skd_acquire_scratch_table(ctx);
-	const SKDBool fits = skd_dxil_in_rows(ctx, &seen, type, at);
-	skd_release_scratch_table(ctx, &seen);
+	const SKDBool fits = type->kind == SKD_TYPE_KIND_STRUCT
+		? skd_dxil_members_in_rows(ctx, seen, type, at)
+		: skd_dxil_elements_in_rows(ctx, seen, type, at);
+	skd_table_insert(ctx, seen, key, fits);
 	return fits;
+}
+
+static SKDBool skd_dxil_fits_rows(SKDDXIL* dxil, const SKDType* type, SKDUint64 at) {
+	return skd_gen_buffer_layout(type) != SKD_LAYOUT_SCALAR
+	    || skd_dxil_in_rows(dxil->base.ctx, &dxil->rows, type, at);
 }
 
 static SKDDXILResource skd_dxil_constants(SKDDXIL* dxil, SKDString name, SKDUint32 body,
@@ -606,12 +603,10 @@ static SKDUint64 skd_dxil_resource(SKDDXIL* dxil, SKDUint32 index) {
 	SKDLLVMBCGen* const gen = dxil->llvm;
 	const SKDIRGlobal* const global = skd_slice_load(dxil->base.module->globals, index);
 	const SKDType* const target = global->symbol.type;
-	const SKDType* const type = skd_type_unsized(target) ? skd_type_elem(target) : target;
 	const SKDBool constant = global->binding.kind == SKD_IR_BIND_CONSTANT;
 	SKDDXILResource view;
-	if (!skd_dxil_has_layout(type)) {
-		return skd_dxil_fail(dxil, "the DXIL target cannot lay out '{}' in a buffer yet", target);
-	} else if (constant && !skd_dxil_fits_rows(dxil, target, 0)) {
+	skd_dxil_check_layout(dxil, target);
+	if (constant && !skd_dxil_fits_rows(dxil, target, 0)) {
 		return skd_dxil_fail(dxil,
 			"DXIL has no constant buffer for '{}' with a field across a 16-byte row", target);
 	}
@@ -670,9 +665,9 @@ static SKDUint64 skd_dxil_load_input(SKDDXIL* dxil, SKDUint32 id, const SKDType*
 	const SKDUint32 lane = skd_llvmbc_scalar(gen, loaded);
 	SKDUint64 parts[4];
 	for (SKDUint32 c = 0; c < columns; c++) {
-		const SKDUint64 element = skd_dxil_i32(dxil, id);
-		const SKDUint64 row = skd_dxil_i32(dxil, 0);
-		const SKDUint64 column = skd_dxil_i8(dxil, c);
+		const SKDUint64 element = skd_llvmbc_i32(gen, id);
+		const SKDUint64 row = skd_llvmbc_i32(gen, 0);
+		const SKDUint64 column = skd_llvmbc_i8(gen, c);
 		const SKDUint64 vertex = skd_llvmbc_constant_undef(gen, i32);
 		const SKDUint64 args[4] = { element, row, column, vertex };
 		const SKDLLVMBCValues values = { args, 4 };
@@ -706,7 +701,7 @@ static SKDUint64 skd_dxil_context(SKDDXIL* dxil, SKDIRContext context, const SKD
 		const SKDUint32 i32 = skd_llvmbc_int(gen, 32);
 		SKDUint64 parts[3];
 		for (SKDUint32 c = 0; c < lanes; c++) {
-			const SKDUint64 lane = skd_dxil_i32(dxil, c);
+			const SKDUint64 lane = skd_llvmbc_i32(gen, c);
 			const SKDLLVMBCValues values = { &lane, lanes > 1 };
 			parts[c] = skd_dxil_call(dxil, op, SKD_STRING(""), i32, values);
 		}
@@ -748,9 +743,9 @@ static SKDUint64 skd_dxil_lower_return(void* udata, const SKDIRInst* inst) {
 		const SKDUint32 lowered = skd_llvmbc_lower(gen, field);
 		const SKDUint64 part = skd_llvmbc_extract_value(gen, lowered, value, element->field);
 		for (SKDUint32 c = 0; c < element->columns; c++) {
-			const SKDUint64 at = skd_dxil_i32(dxil, i);
-			const SKDUint64 row = skd_dxil_i32(dxil, 0);
-			const SKDUint64 column = skd_dxil_i8(dxil, c);
+			const SKDUint64 at = skd_llvmbc_i32(gen, i);
+			const SKDUint64 row = skd_llvmbc_i32(gen, 0);
+			const SKDUint64 column = skd_llvmbc_i8(gen, c);
 			const SKDUint64 stored = array
 				? skd_llvmbc_extract_value(gen, lane, part, element->lane + c)
 				: skd_dxil_lane(gen, lane, part, element->columns, c);
@@ -771,7 +766,7 @@ static SKDUint64 skd_dxil_raw_buffer(SKDDXIL* dxil, SKDUint64 handle, SKDUint64 
 	const SKDUint32 value = skd_llvmbc_vector(gen, lanes, lane);
 	SKDUint8 text[8];
 	const SKDString overload = skd_llvmbc_overload(text, scalar, lanes);
-	const SKDUint64 align = skd_dxil_i32(dxil, scalar.bits / 8);
+	const SKDUint64 align = skd_llvmbc_i32(gen, scalar.bits / 8);
 	const SKDUint64 undef = skd_llvmbc_constant_undef(gen, i32);
 	SKDUint64 loaded;
 	if (lanes > 1 && stored) {
@@ -786,12 +781,12 @@ static SKDUint64 skd_dxil_raw_buffer(SKDDXIL* dxil, SKDUint64 handle, SKDUint64 
 		loaded = skd_dxil_call(dxil, SKD_DXIL_OP_RAW_BUFFER_VECTOR_LOAD, overload, ret, values);
 	} else if (stored) {
 		const SKDUint64 none = skd_llvmbc_constant_undef(gen, lane);
-		const SKDUint64 mask = skd_dxil_i8(dxil, 1);
+		const SKDUint64 mask = skd_llvmbc_i8(gen, 1);
 		const SKDUint64 args[9] = { handle, offset, undef, stored, none, none, none, mask, align };
 		const SKDLLVMBCValues values = { args, 9 };
 		return skd_dxil_call(dxil, SKD_DXIL_OP_RAW_BUFFER_STORE, overload, 0, values);
 	} else {
-		const SKDUint64 mask = skd_dxil_i8(dxil, 1);
+		const SKDUint64 mask = skd_llvmbc_i8(gen, 1);
 		const SKDUint32 fields[5] = { lane, lane, lane, lane, i32 };
 		const SKDUint32 ret = skd_dxil_named(dxil, "dx.types.ResRet.", overload, fields, 5);
 		const SKDUint64 args[5] = { handle, offset, undef, mask, align };
@@ -868,16 +863,16 @@ static SKDUint64 skd_dxil_lower_buffer(void* udata, const SKDLLVMBCAddress* addr
 		return skd_dxil_raw_buffer(dxil, address->base, byte, scalar, lanes, stored);
 	} else if (address->dynamic && address->align < 16) {
 		const SKDUint64 byte = skd_llvmbc_index_add(gen, address->dynamic, offset);
-		const SKDUint64 row = skd_llvmbc_op(gen, SKD_IR_USHR, byte, skd_dxil_i32(dxil, 4));
+		const SKDUint64 row = skd_llvmbc_op(gen, SKD_IR_USHR, byte, skd_llvmbc_i32(gen, 4));
 		const SKDUint32 width = 128 / scalar.bits;
 		const SKDUint64 loaded = skd_dxil_cbuffer_load(dxil, address->base, row, 0, 0, scalar, width);
-		const SKDUint64 inside = skd_llvmbc_op(gen, SKD_IR_BAND, byte, skd_dxil_i32(dxil, 15));
-		const SKDUint64 bytes = skd_dxil_i32(dxil, skd_ctz(scalar.bits / 8));
+		const SKDUint64 inside = skd_llvmbc_op(gen, SKD_IR_BAND, byte, skd_llvmbc_i32(gen, 15));
+		const SKDUint64 bytes = skd_llvmbc_i32(gen, skd_ctz(scalar.bits / 8));
 		const SKDUint64 lane = skd_llvmbc_op(gen, SKD_IR_USHR, inside, bytes);
 		return skd_llvmbc_extract_element_at(gen, skd_llvmbc_scalar(gen, scalar), loaded, lane);
 	}
 	const SKDUint64 rows = address->dynamic
-		? skd_llvmbc_op(gen, SKD_IR_USHR, address->dynamic, skd_dxil_i32(dxil, 4))
+		? skd_llvmbc_op(gen, SKD_IR_USHR, address->dynamic, skd_llvmbc_i32(gen, 4))
 		: 0;
 	const SKDUint32 slot = offset % 16 / (scalar.bits / 8);
 	return skd_dxil_cbuffer_load(dxil, address->base, rows, offset / 16, slot, scalar, lanes);
@@ -888,8 +883,7 @@ static SKDUint64 skd_dxil_heap_base(SKDDXIL* dxil, SKDIRValue value, SKDUint32 i
 	const SKDIRGlobal* const global = skd_slice_load(dxil->base.module->globals, index);
 	const SKDUint32 i32 = skd_llvmbc_int(gen, 32);
 	const SKDString name = skd_llvmbc_format(gen, "Heap{}", global->binding.number);
-	const SKDUint32 heap = skd_llvmbc_named_struct(gen, name, &i32, 1);
-	const SKDDXILResource view = { heap, 0, 4, 0, 13, 4, SKD_DXIL_CBV, 0, 13, 0, 0, false };
+	const SKDDXILResource view = skd_dxil_constants(dxil, name, i32, 4);
 	const SKDUint64 handle = skd_dxil_binding_handle(dxil, dxil->resource_of, index, &view, 0);
 	dxil->values[value].heap = true;
 	return skd_dxil_cbuffer_load(dxil, handle, 0, 0, 0, SKD_TYPE_U32.as.scalar, 1);
@@ -902,9 +896,8 @@ static SKDUint64 skd_dxil_immediate(SKDDXIL* dxil, SKDUint32 global) {
 		SKDVec(SKDIRImmediate) members = skd_acquire_scratch_vec(ctx, SKDIRImmediate, 8);
 		skd_ir_immediates(dxil->base.module, ctx, &members);
 		for skd_vec_each(const SKDIRImmediate, member, members) {
-			if (!skd_dxil_has_layout(member->type)) {
-				skd_dxil_fail(dxil, "the DXIL target cannot lay out '{}' in a buffer yet", member->type);
-			} else if (!skd_dxil_fits_rows(dxil, member->type, member->offset)) {
+			skd_dxil_check_layout(dxil, member->type);
+			if (!skd_dxil_fits_rows(dxil, member->type, member->offset)) {
 				skd_dxil_fail(dxil, "DXIL has no root constants for '{}' across a 16-byte row",
 					member->type);
 			}
@@ -1031,7 +1024,7 @@ static SKDUint64 skd_dxil_query(SKDDXIL* dxil, const SKDIRInst* inst) {
 	const SKDUint32 sizes = skd_dxil_named(dxil, "dx.types.Dimensions", none, fields, 4);
 	const SKDUint64 level = skd_slice_length(skd_ir_operands(inst)) == 2
 		? skd_llvmbc_index_value(gen, inst, 1, 32)
-		: (type->as.image.multisampled ? skd_llvmbc_constant_undef(gen, i32) : skd_dxil_i32(dxil, 0));
+		: (type->as.image.multisampled ? skd_llvmbc_constant_undef(gen, i32) : skd_llvmbc_i32(gen, 0));
 	const SKDUint64 args[2] = { skd_dxil_image_handle(dxil, inst, type), level };
 	const SKDLLVMBCValues values = { args, 2 };
 	const SKDUint64 dimensions = skd_dxil_call(dxil, SKD_DXIL_OP_GET_DIMENSIONS, none, sizes, values);
@@ -1070,7 +1063,7 @@ static SKDUint64 skd_dxil_texel(SKDDXIL* dxil, const SKDIRInst* inst) {
 		SKDUint64 args[10] = { handle, at[0], at[1], at[2] };
 		SKDLength n_args = 9;
 		skd_dxil_scalarize(gen, lane, skd_llvmbc_value(gen, inst, 2), 4, 0, args + 4, 4);
-		args[8] = skd_dxil_i8(dxil, 15);
+		args[8] = skd_llvmbc_i8(gen, 15);
 		if (ms) {
 			op = SKD_DXIL_OP_TEXTURE_STORE_SAMPLE;
 			args[9] = skd_llvmbc_index_value(gen, inst, 3, 32);
@@ -1084,7 +1077,7 @@ static SKDUint64 skd_dxil_texel(SKDDXIL* dxil, const SKDIRInst* inst) {
 	const SKDUint32 ret = skd_dxil_named(dxil, "dx.types.ResRet.", overload, fields, 5);
 	const SKDUint64 level = count == 3
 		? skd_llvmbc_index_value(gen, inst, 2, 32)
-		: (storage ? undef : skd_dxil_i32(dxil, 0));
+		: (storage ? undef : skd_llvmbc_i32(gen, 0));
 	const SKDUint64 args[8] = { handle, level, at[0], at[1], at[2], undef, undef, undef };
 	const SKDLLVMBCValues values = { args, 8 };
 	const SKDUint64 loaded = skd_dxil_call(dxil, SKD_DXIL_OP_TEXTURE_LOAD, overload, ret, values);
@@ -1096,7 +1089,8 @@ static SKDUint64 skd_dxil_texel_offset(SKDDXIL* dxil, const SKDIRInst* inst, SKD
                                        SKDUint32 lane)
 {
 	const SKDIRInst* const def = skd_llvmbc_operand_def(dxil->llvm, inst, index);
-	return skd_dxil_i32(dxil, (def ? skd_ir_operand(def, lane) : skd_ir_operand(inst, index)).word);
+	const SKDIROperand offset = def ? skd_ir_operand(def, lane) : skd_ir_operand(inst, index);
+	return skd_llvmbc_i32(dxil->llvm, offset.word);
 }
 
 static SKDUint64 skd_dxil_sample(SKDDXIL* dxil, const SKDIRInst* inst) {
@@ -1145,7 +1139,7 @@ static SKDUint64 skd_dxil_sample(SKDDXIL* dxil, const SKDIRInst* inst) {
 	for (SKDUint32 i = 0; i < placed; i++) {
 		const SKDUint64 arg = i >= n_offsets
 			? none
-			: (offset < count ? skd_dxil_texel_offset(dxil, inst, offset, i) : skd_dxil_i32(dxil, 0));
+			: (offset < count ? skd_dxil_texel_offset(dxil, inst, offset, i) : skd_llvmbc_i32(gen, 0));
 		skd_array_push(args, arg);
 	}
 	const SKDUint32 bits = skd_ir_index(inst, skd_ir_image_mask(opcode));
@@ -1165,7 +1159,7 @@ static SKDUint64 skd_dxil_sample(SKDDXIL* dxil, const SKDIRInst* inst) {
 	}
 	const SKDDXILOp op = SKD_DXIL_SAMPLES[compared][row];
 	if (gather) {
-		skd_array_push(args, skd_dxil_i32(dxil, compared ? 0 : skd_ir_index(inst, 2)));
+		skd_array_push(args, skd_llvmbc_i32(gen, compared ? 0 : skd_ir_index(inst, 2)));
 	}
 	if (compared) {
 		skd_array_push(args, skd_llvmbc_value(gen, inst, 2));
@@ -1232,7 +1226,7 @@ static SKDUint64 skd_dxil_image(SKDDXIL* dxil, const SKDIRInst* inst) {
 	const SKDDXILValue second = dxil->values[skd_slice_load(operands, 1)];
 	const SKDUint64 texture = skd_llvmbc_value(gen, inst, 0);
 	const SKDUint64 sampler = skd_llvmbc_value(gen, inst, 1);
-	const SKDUint64 zero = skd_dxil_i32(dxil, 0);
+	const SKDUint64 zero = skd_llvmbc_i32(gen, 0);
 	SKDUint64 parts[4];
 	dxil->values[result].image = first.image;
 	dxil->values[result].sampler = second.sampler;
@@ -1272,92 +1266,155 @@ static SKDDXILDeps skd_dxil_operand_deps(const SKDDXIL* dxil, const SKDIRInst* i
 	return deps;
 }
 
-static SKDUint32 skd_dxil_object(const SKDDXIL* dxil, const SKDIRInst* inst, SKDLength index) {
-	return skd_ir_is_literal_at(inst, index) ? 0 : dxil->values[skd_ir_index(inst, index)].object;
+// Merge facts into the memory a pointer leads to. The memory of a variable is the deps of its
+// alloca and is read through its accesses and loads.
+static void skd_dxil_flow_store(SKDIRFlow* flow, SKDDXIL* dxil, SKDIRValue pointer,
+                                SKDDXILDeps deps)
+{
+	const SKDIRValue root = skd_ir_handle_root(flow->fn, pointer);
+	const SKDIRInst* const def = skd_ir_value_def(flow->fn, root);
+	const SKDBool variable = def && skd_ir_opcode(def) == SKD_IR_ALLOCA;
+	if (variable && skd_dxil_merge(&dxil->values[root].deps, deps)) {
+		skd_ir_flow_changed(flow, root);
+	}
 }
 
 // Calls are summed up: results and the memory behind the references passed depend on every
 // argument, that memory, and every input.
-static SKDBool skd_dxil_call_deps(SKDDXIL* dxil, const SKDIRInst* inst, SKDDXILDeps control,
-                                  SKDDXILDeps* deps)
+static void skd_dxil_flow_call(SKDIRFlow* flow, SKDDXIL* dxil, const SKDIRInst* inst,
+                               SKDDXILDeps* deps)
 {
-	const SKDIRValues operands = skd_ir_operands(inst);
-	SKDBool changed = false;
-	skd_dxil_merge(deps, control);
 	for skd_vec_enumerate(i, dxil->inputs) {
 		skd_dxil_element_deps(dxil, (SKDUint32)i + 1, deps);
 	}
-	for (SKDLength n = skd_slice_length(operands), i = 1; i < n; i++) {
-		const SKDUint32 object = skd_dxil_object(dxil, inst, i);
-		if (object) {
-			skd_dxil_merge(deps, dxil->values[object - 1].memory);
+	for (SKDLength n = skd_slice_length(skd_ir_operands(inst)), i = 1; i < n; i++) {
+		if (!skd_ir_is_literal_at(inst, i)) {
+			skd_dxil_flow_store(flow, dxil, skd_ir_index(inst, i), *deps);
 		}
 	}
-	for (SKDLength n = skd_slice_length(operands), i = 1; i < n; i++) {
-		const SKDUint32 object = skd_dxil_object(dxil, inst, i);
-		if (object && skd_dxil_merge(&dxil->values[object - 1].memory, *deps)) {
-			changed = true;
-		}
-	}
-	return changed;
 }
 
-static SKDBool skd_dxil_flow(SKDDXIL* dxil, const SKDIRBlock* block, SKDLength from,
-                             SKDDXILDeps control)
-{
+typedef struct SKDDXILFlow SKDDXILFlow;
+
+// The places of the instructions of the entry point, by number, for the flow from inputs to
+// outputs. A construct is numbered by its instruction plus 1. The body is construct 0. The control
+// of a construct is what decides whether its arms run. A PHI or a loop right after a construct,
+// with nothing but PHIs between them, joins the control of its arms.
+struct SKDDXILFlow {
+	SKDDXIL*     dxil;
+	SKDUint32*   construct; // around each instruction
+	SKDUint32*   after;     // construct each PHI or loop joins, or 0
+	SKDUint32*   follows;   // first instruction joining each construct, plus 1
+	SKDUint32*   next;      // next instruction in the arms of the same construct, plus 1
+	SKDUint32*   joins;     // next instruction joining the same construct, plus 1
+	SKDUint32*   heads;     // first instruction in the arms of each construct, plus 1
+	SKDDXILDeps* control;   // of each construct
+	SKDUint32    number;
+};
+
+// Number the instructions as skd_ir_visit does, and give values their inputs.
+static void skd_dxil_flow_place(SKDDXILFlow* flow, const SKDIRBlock* block, SKDUint32 construct) {
+	SKDDXIL* const dxil = flow->dxil;
 	const SKDIRFunction* const fn = dxil->base.entry;
-	SKDBool changed = false;
-	SKDDXILDeps after = { { 0, 0 } };
-	for (; block; block = skd_ir_next(fn, block), from = 0) {
-		for (SKDLength n = skd_slice_length(block->insts), i = from; i < n; i++) {
-			const SKDIRInst* const inst = skd_slice_load(block->insts, i).inst;
+	SKDUint32 previous = 0;
+	for (; block; block = skd_ir_next(fn, block)) {
+		for skd_slice_each(const SKDIRSlot, slot, block->insts) {
+			const SKDIRInst* const inst = slot->inst;
 			const SKDIROpcode opcode = skd_ir_opcode(inst);
 			const SKDIRValue result = skd_ir_result(inst);
-			SKDDXILDeps deps = skd_dxil_operand_deps(dxil, inst);
-			if (opcode == SKD_IR_IF || opcode == SKD_IR_LOOP) {
-				SKDDXILDeps inner = control;
-				skd_dxil_merge(&inner, opcode == SKD_IR_IF ? deps : after);
-				for (SKDLength m = skd_ir_opcode_blocks(opcode), j = 0; j < m; j++) {
-					const SKDIRBlock* const arm = skd_ir_block(fn, inst, j);
-					changed = skd_dxil_flow(dxil, arm, 0, inner) || changed;
-				}
-				after = inner;
-				continue;
-			} else if (opcode == SKD_IR_PHI) {
-				skd_dxil_merge(&deps, after);
-			} else if (opcode == SKD_IR_ALLOCA) {
-				dxil->values[result].object = result + 1;
-			} else if (opcode == SKD_IR_ACCESS) {
-				dxil->values[result].object = skd_dxil_object(dxil, inst, 0);
-			} else if (opcode == SKD_IR_STORE) {
-				const SKDUint32 object = skd_dxil_object(dxil, inst, 0);
-				skd_dxil_merge(&deps, control);
-				if (object && skd_dxil_merge(&dxil->values[object - 1].memory, deps)) {
-					changed = true;
-				}
-			} else if (opcode == SKD_IR_LOAD) {
-				const SKDUint32 object = skd_dxil_object(dxil, inst, 0);
-				if (object) {
-					skd_dxil_merge(&deps, dxil->values[object - 1].memory);
-				}
-			} else if (opcode == SKD_IR_INPUT) {
+			const SKDUint32 number = flow->number++;
+			const SKDUint32 n_arms = skd_ir_opcode_blocks(opcode);
+			flow->construct[number] = construct;
+			flow->next[number] = flow->heads[construct];
+			flow->heads[construct] = number + 1;
+			if ((opcode == SKD_IR_PHI || opcode == SKD_IR_LOOP) && previous != 0) {
+				flow->after[number] = previous;
+				flow->joins[number] = flow->follows[previous];
+				flow->follows[previous] = number + 1;
+			}
+			if (opcode == SKD_IR_INPUT) {
 				dxil->values[result].input = dxil->context_inputs[skd_ir_index(inst, 0)];
-			} else if (opcode == SKD_IR_RETURN) {
-				skd_dxil_merge(&deps, control);
-				skd_dxil_merge(&dxil->outputs_deps, deps);
-			} else if (opcode == SKD_IR_CALL) {
-				changed = skd_dxil_call_deps(dxil, inst, control, &deps) || changed;
 			}
-			if (result != SKD_IR_VALUE_NONE) {
-				skd_dxil_element_deps(dxil, dxil->values[result].input, &deps);
-				changed = skd_dxil_merge(&dxil->values[result].deps, deps) || changed;
-			}
-			if (opcode != SKD_IR_PHI) {
-				after.bits[0] = after.bits[1] = 0;
+			if (n_arms != 0) {
+				for (SKDUint32 j = 0; j < n_arms; j++) {
+					skd_dxil_flow_place(flow, skd_ir_block(fn, inst, j), number + 1);
+				}
+				previous = number + 1;
+			} else if (opcode != SKD_IR_PHI) {
+				previous = 0;
 			}
 		}
 	}
-	return changed;
+}
+
+static void skd_dxil_flow_arms(SKDIRFlow* flow, const SKDDXILFlow* places, SKDUint32 construct) {
+	for (SKDUint32 at = places->heads[construct]; at != 0; at = places->next[at - 1]) {
+		skd_ir_flow_push(flow, at - 1);
+	}
+	for (SKDUint32 at = places->follows[construct]; at != 0; at = places->joins[at - 1]) {
+		skd_ir_flow_push(flow, at - 1);
+	}
+}
+
+static void skd_dxil_flow_transfer(SKDIRFlow* flow, SKDUint32 number) {
+	const SKDDXILFlow* const places = (const SKDDXILFlow*)flow->udata;
+	SKDDXIL* const dxil = places->dxil;
+	const SKDIRInst* const inst = skd_ir_flow_inst(flow, number);
+	const SKDIROpcode opcode = skd_ir_opcode(inst);
+	const SKDIRValue result = skd_ir_result(inst);
+	const SKDDXILDeps control = places->control[places->construct[number]];
+	const SKDDXILDeps joined = places->control[places->after[number]];
+	SKDDXILDeps deps = skd_dxil_operand_deps(dxil, inst);
+	if (opcode == SKD_IR_IF || opcode == SKD_IR_LOOP) {
+		SKDDXILDeps inner = control;
+		skd_dxil_merge(&inner, opcode == SKD_IR_IF ? deps : joined);
+		if (skd_dxil_merge(&places->control[number + 1], inner)) {
+			skd_dxil_flow_arms(flow, places, number + 1);
+		}
+		return;
+	} else if (opcode == SKD_IR_PHI) {
+		skd_dxil_merge(&deps, joined);
+	} else if (opcode == SKD_IR_STORE) {
+		skd_dxil_merge(&deps, control);
+		skd_dxil_flow_store(flow, dxil, skd_ir_index(inst, 0), deps);
+	} else if (opcode == SKD_IR_RETURN) {
+		skd_dxil_merge(&deps, control);
+		skd_dxil_merge(&dxil->outputs_deps, deps);
+	} else if (opcode == SKD_IR_CALL) {
+		skd_dxil_merge(&deps, control);
+		skd_dxil_flow_call(flow, dxil, inst, &deps);
+	}
+	if (result != SKD_IR_VALUE_NONE) {
+		skd_dxil_element_deps(dxil, dxil->values[result].input, &deps);
+		if (skd_dxil_merge(&dxil->values[result].deps, deps)) {
+			skd_ir_flow_changed(flow, result);
+		}
+	}
+}
+
+// Find the inputs each output depends on, through values, memory, and the conditions deciding
+// whether each is written.
+static void skd_dxil_flow(SKDDXIL* dxil) {
+	SKDContext* const ctx = dxil->base.ctx;
+	const SKDIRFunction* const entry = dxil->base.entry;
+	SKDIRFlow flow;
+	SKDDXILFlow places;
+	skd_ir_flow_init(&flow, entry, skd_dxil_flow_transfer, &places, ctx);
+	const SKDLength count = skd_ir_flow_count(&flow);
+	const SKDAllocator* const allocator = &flow.scratch->allocator;
+	skd_memory_fill(&places, 0, sizeof places);
+	places.dxil = dxil;
+	places.construct = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, true);
+	places.after = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, true);
+	places.follows = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, true);
+	places.next = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, true);
+	places.joins = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, true);
+	places.heads = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, true);
+	places.control = SKD_ALLOC_ARRAY(ctx, allocator, SKDDXILDeps, count + 1, true);
+	skd_dxil_flow_place(&places, skd_ir_body(entry), 0);
+	skd_ir_flow_push_all(&flow);
+	skd_ir_flow_run(&flow);
+	skd_ir_flow_fini(&flow);
 }
 
 static SKDUint32 skd_dxil_components(const SKDDXILElement* elements, SKDLength count) {
@@ -1513,13 +1570,11 @@ static void skd_dxil_metadata(SKDDXIL* dxil) {
 	const SKDLength mark = skd_llvmbc_mark(gen);
 	const SKDLength inputs = skd_vec_length(dxil->inputs);
 	const SKDLength outputs = skd_vec_length(dxil->outputs);
-	const SKDDXILDeps none = { { 0, 0 } };
 	for skd_slice_enumerate(i, entry->args) {
 		SKDDXILValue* const arg = &dxil->values[skd_slice_load(entry->args, i)];
 		skd_dxil_element_deps(dxil, arg->input, &arg->deps);
 	}
-	while (skd_dxil_flow(dxil, skd_ir_body(entry), 0, none)) {
-	}
+	skd_dxil_flow(dxil);
 	const SKDBool low = skd_dxil_has_low_precision(gen);
 	dxil->native_low_precision = skd_llvmbc_uses_float(gen, 16) || skd_llvmbc_uses_int(gen, 16);
 	dxil->flags |= entry->modes & SKD_IR_MODE_EARLY_DEPTH ? SKD_DXIL_EARLY_DEPTH : 0;
@@ -1585,60 +1640,76 @@ static void skd_dxil_metadata(SKDDXIL* dxil) {
 	skd_llvmbc_named_list(gen, SKD_STRING("dx.entryPoints"), mark);
 }
 
-static SKDLength skd_dxil_first(const SKDDXILElement* elements, SKDLength index) {
-	SKDLength first = 0;
-	while (!skd_string_equal(elements[first].name, elements[index].name)) {
-		first++;
-	}
-	return first;
+// Elements by register row, in the order they were added within a row.
+static SKDSint32 skd_dxil_compare_rows(const void* udata, const void* a, const void* b) {
+	const SKDDXILElement* const elements = (const SKDDXILElement*)udata;
+	const SKDUint32 left = *(const SKDUint32*)a;
+	const SKDUint32 right = *(const SKDUint32*)b;
+	const SKDUint64 row = (SKDUint64)elements[left].row << 32 | left;
+	const SKDUint64 other = (SKDUint64)elements[right].row << 32 | right;
+	return row < other ? -1 : row > other;
 }
 
-static SKDLength skd_dxil_rank(const SKDDXILElement* elements, SKDLength count, SKDLength index) {
-	SKDLength rank = 0;
-	for (SKDLength j = 0; j < count; j++) {
-		const SKDUint32 row = elements[j].row;
-		rank += row < elements[index].row || (row == elements[index].row && j < index);
-	}
-	return rank;
+static SKDBool skd_dxil_name_equal(const void* udata, SKDUint32 index, const void* key) {
+	const SKDDXILElement* const elements = (const SKDDXILElement*)udata;
+	return skd_string_equal(elements[index].name, *(const SKDString*)key);
 }
 
 // Input or output signature part: the count and the offset of the elements, the elements in
-// register order, then their semantic names.
-static void skd_dxil_write_signature(SKDStream* stream, const SKDDXILElement* elements,
-                                     SKDLength count, SKDBool output)
+// register order, then each semantic name once, in the order of its first element.
+static void skd_dxil_write_signature(SKDDXIL* dxil, const SKDDXILElement* elements, SKDLength count,
+                                     SKDBool output)
 {
+	SKDContext* const ctx = dxil->base.ctx;
+	SKDStream* const stream = dxil->base.stream;
 	const SKDOffset start = skd_stream_tell(stream);
 	const SKDUint32 header[2] = { (SKDUint32)count, 8 };
 	const SKDUint32 strings = (SKDUint32)(8 + sizeof(SKDDXILSigElement) * count);
+	SKDArena* const scratch = skd_acquire_scratch(ctx);
+	const SKDAllocator* const allocator = &scratch->allocator;
+	SKDUint32* const order = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, false);
+	SKDUint32* const spare = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, false);
+	SKDUint32* const names = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint32, count + 1, false);
+	SKDBool* const first = SKD_ALLOC_ARRAY(ctx, allocator, SKDBool, count + 1, true);
+	SKDTable seen = skd_acquire_scratch_table(ctx);
+	SKDUint32 offset = 0;
+	for (SKDLength i = 0; i < count; i++) {
+		const SKDString name = elements[i].name;
+		const SKDUint64 key = skd_hash_string(SKD_HASH_SEED, name);
+		SKDUint32 found = 0;
+		order[i] = (SKDUint32)i;
+		if (skd_table_find(&seen, key, skd_dxil_name_equal, elements, &name, &found)) {
+			names[i] = names[found];
+			continue;
+		}
+		skd_table_insert(ctx, &seen, key, (SKDUint32)i);
+		first[i] = true;
+		names[i] = offset;
+		offset += (SKDUint32)skd_string_length(name) + 1;
+	}
+	skd_sort(order, spare, count, sizeof *order, skd_dxil_compare_rows, elements);
 	skd_stream_write(stream, header, sizeof header);
 	for (SKDLength k = 0; k < count; k++) {
-		SKDLength i = 0;
-		while (skd_dxil_rank(elements, count, i) != k) {
-			i++;
-		}
-		const SKDDXILElement* const element = &elements[i];
+		const SKDDXILElement* const element = &elements[order[k]];
 		const SKDUint8 mask = (SKDUint8)((1u << element->columns) - 1);
 		const SKDUint8 reads = element->row != 0xffffffffu ? mask : 0;
-		SKDDXILSigElement signature = {
-			0, strings, element->index, element->system, element->register_component_type, element->row,
-			mask, output ? (SKDUint8)(~mask & 0xf) : reads, 0, 0
+		const SKDDXILSigElement signature = {
+			0, strings + names[order[k]], element->index, element->system,
+			element->register_component_type, element->row, mask,
+			output ? (SKDUint8)(~mask & 0xf) : reads, 0, 0
 		};
-		for (SKDLength n = skd_dxil_first(elements, i), j = 0; j < n; j++) {
-			signature.name += skd_dxil_first(elements, j) == j
-				? (SKDUint32)skd_string_length(elements[j].name) + 1
-				: 0;
-		}
 		skd_stream_write(stream, &signature, sizeof signature);
 	}
 	for (SKDLength i = 0; i < count; i++) {
-		if (skd_dxil_first(elements, i) != i) {
-			continue;
+		if (first[i]) {
+			const SKDString name = elements[i].name;
+			skd_stream_write(stream, skd_slice_data(name), skd_string_length(name));
+			skd_stream_write_u8(stream, 0);
 		}
-		const SKDString name = elements[i].name;
-		skd_stream_write(stream, skd_slice_data(name), skd_string_length(name));
-		skd_stream_write_u8(stream, 0);
 	}
 	skd_stream_align(stream, start, 4);
+	skd_release_scratch_table(ctx, &seen);
+	skd_release_scratch(ctx, scratch);
 }
 
 static const SKDDXILElement* skd_dxil_sig_element(const SKDDXIL* dxil, SKDLength index) {
@@ -1650,8 +1721,6 @@ static SKDUint32 skd_dxil_psv_name_size(const SKDDXILElement* element) {
 	return element->kind == SKD_DXIL_ARBITRARY ? (SKDUint32)skd_string_length(element->name) + 1 : 0;
 }
 
-// Pipeline state validation part: runtime information, resource bindings, a string table, a
-// table of semantic indices, the signature elements, and which outputs depend on which inputs.
 // Return the alloc size of 'type' under the DXIL data layout and write the alignment to 'align'.
 // Vectors in DXIL are aligned like a single lane.
 static SKDUint32 skd_dxil_footprint(const SKDDXIL* dxil, const SKDType* type, SKDUint32* align) {
@@ -1697,6 +1766,8 @@ static SKDUint32 skd_dxil_shared(const SKDDXIL* dxil) {
 	return bytes;
 }
 
+// Pipeline state validation part: runtime information, resource bindings, a string table, a
+// table of semantic indices, the signature elements, and which outputs depend on which inputs.
 static void skd_dxil_write_psv(SKDDXIL* dxil) {
 	static const SKDUint8 ORDER[] = { SKD_DXIL_CBV, SKD_DXIL_SAMPLER, SKD_DXIL_SRV, SKD_DXIL_UAV };
 	static const SKDUint8 TYPES[SKD_DXIL_CLASS_COUNT] = { 3, 6, 2, 1 };
@@ -1849,10 +1920,10 @@ static void skd_dxil_write_container(SKDDXIL* dxil) {
 	skd_stream_write_u64(stream, dxil->features);
 	skd_dxil_end_part(stream, at);
 	at = skd_dxil_begin_part(stream, start, &offsets[1], "ISG1");
-	skd_dxil_write_signature(stream, dxil->inputs, skd_vec_length(dxil->inputs), false);
+	skd_dxil_write_signature(dxil, dxil->inputs, skd_vec_length(dxil->inputs), false);
 	skd_dxil_end_part(stream, at);
 	at = skd_dxil_begin_part(stream, start, &offsets[2], "OSG1");
-	skd_dxil_write_signature(stream, dxil->outputs, skd_vec_length(dxil->outputs), true);
+	skd_dxil_write_signature(dxil, dxil->outputs, skd_vec_length(dxil->outputs), true);
 	skd_dxil_end_part(stream, at);
 	at = skd_dxil_begin_part(stream, start, &offsets[3], "PSV0");
 	skd_dxil_write_psv(dxil);
@@ -2092,13 +2163,13 @@ static SKDUint64 skd_dxil_wave(SKDDXIL* dxil, SKDDXILOp op, const SKDIRInst* ins
 	if (op == SKD_DXIL_OP_WAVE_READ_LANE_AT || op == SKD_DXIL_OP_QUAD_READ_LANE_AT) {
 		skd_array_push(args, skd_llvmbc_index_value(gen, inst, 1, 32));
 	} else if (op == SKD_DXIL_OP_QUAD_OP) {
-		skd_array_push(args, skd_dxil_i8(dxil, skd_ir_index(inst, 1)));
+		skd_array_push(args, skd_llvmbc_i8(gen, skd_ir_index(inst, 1)));
 	} else if (bitwise || arithmetic) {
 		const SKDUint32 kind = op - (bitwise ? SKD_DXIL_OP_WAVE_AND : SKD_DXIL_OP_WAVE_SUM);
-		skd_array_push(args, skd_dxil_i8(dxil, kind));
+		skd_array_push(args, skd_llvmbc_i8(gen, kind));
 	}
 	if (arithmetic) {
-		skd_array_push(args, skd_dxil_i8(dxil, skd_dxil_is_unsigned(op, opcode, scalar)));
+		skd_array_push(args, skd_llvmbc_i8(gen, skd_dxil_is_unsigned(op, opcode, scalar)));
 	}
 	const SKDString overload = skd_llvmbc_overload(text, carried, lanes);
 	const SKDBool equal = op == SKD_DXIL_OP_WAVE_ALL_EQUAL;
@@ -2131,8 +2202,8 @@ static void skd_dxil_barrier(SKDDXIL* dxil, SKDBool sync, SKDUint32 scope, SKDUi
 		? SKD_DXIL_DEVICE_SCOPE
 		: SKD_DXIL_GROUP_SCOPE;
 	const SKDUint32 flags = (sync ? SKD_DXIL_GROUP_SYNC : 0) | (types != 0 ? reach : 0);
-	const SKDUint64 memory = skd_dxil_i32(dxil, types);
-	const SKDUint64 ordering = skd_dxil_i32(dxil, flags);
+	const SKDUint64 memory = skd_llvmbc_i32(dxil->llvm, types);
+	const SKDUint64 ordering = skd_llvmbc_i32(dxil->llvm, flags);
 	const SKDUint64 args[2] = { memory, ordering };
 	const SKDLLVMBCValues values = { args, 2 };
 	if (flags != 0) {
@@ -2199,7 +2270,7 @@ static SKDUint64 skd_dxil_atomic(SKDDXIL* dxil, SKDDXILOp op, const SKDIRInst* i
 			const SKDUint64 args[6] = { handle, at[0], at[1], at[2], compare, value };
 			result = skd_dxil_call(dxil, op, overload, ret, skd_agg(SKDLLVMBCValues){ args, 6 });
 		} else {
-			const SKDUint64 kind = skd_dxil_i32(dxil, op - SKD_DXIL_OP_ATOMIC_ADD);
+			const SKDUint64 kind = skd_llvmbc_i32(gen, op - SKD_DXIL_OP_ATOMIC_ADD);
 			const SKDUint64 args[6] = { handle, kind, at[0], at[1], at[2], value };
 			result = skd_dxil_call(dxil, op, overload, ret, skd_agg(SKDLLVMBCValues){ args, 6 });
 		}
@@ -2231,7 +2302,7 @@ static SKDUint64 skd_dxil_translate(void* udata, const SKDIRInst* inst) {
 			return 0;
 		} else if (slot == type) {
 			const SKDUint64 value = skd_llvmbc_value(gen, inst, 1);
-			const SKDUint64 zero = skd_dxil_i32(dxil, 0);
+			const SKDUint64 zero = skd_llvmbc_i32(gen, 0);
 			const SKDUint64 parts[2] = { value, zero };
 			const SKDUint32 pair = skd_llvmbc_vector(gen, 2, i32);
 			return skd_llvmbc_build_vector(gen, pair, skd_agg(SKDLLVMBCValues){ parts, 2 });
@@ -2280,7 +2351,7 @@ static SKDUint64 skd_dxil_translate(void* udata, const SKDIRInst* inst) {
 }
 
 static const SKDLLVMBCTarget SKD_DXIL_TARGET = {
-	SKD_STRING_INIT("DXIL"), SKD_LLVMBC_LLVM37, 32, SKD_DXIL_SPACES, SKD_DXIL_FAST,
+	SKD_STRING_INIT("DXIL"), SKD_LLVMBC_LLVM37, 32, SKD_DXIL_SPACES,
 	SKD_LLVMBC_SPLIT_AGGREGATES | SKD_LLVMBC_ZERO_UNDEF | SKD_LLVMBC_HIDDEN_CONTEXTS,
 	skd_dxil_prepare, skd_dxil_lower_argument, skd_dxil_bind, skd_dxil_lower_return,
 	skd_dxil_translate, SKD_NULLPTR, skd_dxil_lower_buffer
@@ -2353,7 +2424,7 @@ static void skd_dxil_run(void* udata, SKDLLVMBCGen* gen, const SKDIRFunction* en
 #define SKD_DXIL_SCRATCH(o, V, H, M, S) \
 	V(o, inputs, SKDDXILElement, 8) V(o, outputs, SKDDXILElement, 8) \
 	V(o, resources, SKDDXILResource, 8) V(o, resource_of, SKDUint32, 16) \
-	V(o, sampler_of, SKDUint32, 16) V(o, values, SKDDXILValue, 64)
+	V(o, sampler_of, SKDUint32, 16) V(o, values, SKDDXILValue, 64) H(o, rows)
 
 static void skd_dxil_execute(void* udata) {
 	SKDDXIL* const dxil = (SKDDXIL*)udata;

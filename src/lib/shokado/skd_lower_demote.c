@@ -10,7 +10,6 @@ struct SKDLowerDemote {
 	SKDVec(SKDIRSlot) out;
 	const SKDType*    flag_type;
 	SKDIROperand      flag;
-	SKDLength         index;
 	SKDUint16         source;
 	SKDUint16         bits;
 	SKDBool           kill;
@@ -20,37 +19,6 @@ struct SKDLowerDemote {
 
 static SKDBool skd_lower_demote_needs(const SKDLowerDemote* demote, SKDLength index) {
 	return skd_bitset_test(&demote->reached, index) && (demote->pass.effects[index] & demote->bits);
-}
-
-static void skd_lower_demote_reach(SKDLowerDemote* demote) {
-	SKDIRPass* const pass = &demote->pass;
-	SKDContext* const ctx = pass->ctx;
-	const SKDIRFunctions functions = pass->module->functions;
-	SKDVec(SKDUint32) pending = skd_acquire_scratch_vec(ctx, SKDUint32, 16);
-	skd_bitset_init(ctx, &demote->reached, &pass->arena->allocator, skd_slice_length(functions));
-	for (SKDUint32 n = (SKDUint32)skd_slice_length(functions), i = 0; i < n; i++) {
-		if (skd_slice_load(functions, i)->stage == SKD_IR_STAGE_FRAGMENT
-		 && (pass->effects[i] & demote->source))
-		{
-			skd_bitset_mark(&demote->reached, i);
-			skd_vec_push(ctx, pending, i);
-		}
-	}
-	while (skd_vec_length(pending) != 0) {
-		const SKDIRFunction* const fn = skd_slice_load(functions, skd_vec_pop(pending));
-		for skd_slice_each(SKDIRBlock* const, block, fn->blocks) {
-			for skd_slice_each(const SKDIRSlot, slot, (*block)->insts) {
-				const SKDBool call = skd_ir_opcode(slot->inst) == SKD_IR_CALL;
-				const SKDUint32 callee = call ? skd_ir_index(slot->inst, 0) : 0;
-				if (!call || skd_bitset_test(&demote->reached, callee)) {
-					continue;
-				}
-				skd_bitset_mark(&demote->reached, callee);
-				skd_vec_push(ctx, pending, callee);
-			}
-		}
-	}
-	skd_release_scratch_vec(ctx, pending);
 }
 
 static SKDIROperand skd_lower_demote_truth(SKDBool value) {
@@ -162,12 +130,8 @@ static void skd_lower_demote_inst(SKDLowerDemote* demote, const SKDIRBlock* bloc
 static SKDLength skd_lower_kill_leave(SKDLowerDemote* demote, SKDLocation location, SKDIRSlot* list)
 {
 	SKDIRPass* const pass = &demote->pass;
-	const SKDType* result = skd_type_result(pass->function->symbol.type);
-	SKDTypes parts = skd_agg(SKDTypes){ &result, 1 };
+	const SKDTypes parts = skd_type_results(pass->function->symbol.type);
 	SKDIROperand values[SKD_IR_LIMIT];
-	if (result->kind == SKD_TYPE_KIND_TUPLE) {
-		parts = result->parts;
-	}
 	const SKDLength n_values = skd_slice_length(parts);
 	for (SKDLength i = 0; i < n_values; i++) {
 		const SKDType* const part = skd_slice_load(parts, i);
@@ -210,7 +174,7 @@ static void skd_lower_demote_function(SKDIRPass* pass) {
 	SKDLowerDemote* const demote = (SKDLowerDemote*)pass;
 	SKDIRFunction* const fn = pass->function;
 	const SKDBool entry = fn->stage != SKD_IR_STAGE_NONE;
-	demote->guards = skd_lower_demote_needs(demote, demote->index);
+	demote->guards = skd_lower_demote_needs(demote, pass->function_id);
 	demote->root = demote->guards && entry;
 	demote->flag = SKD_IR_NONE;
 	if (demote->guards && !entry) {
@@ -230,17 +194,9 @@ static void skd_lower_demote_function(SKDIRPass* pass) {
 	}
 }
 
-static SKDBool skd_lower_demote_has_source(const SKDLowerDemote* demote) {
-	for skd_slice_enumerate(i, demote->pass.module->functions) {
-		if (demote->pass.effects[i] & demote->source) {
-			return true;
-		}
-	}
-	return false;
-}
-
 static void skd_lower_demote_run(SKDIRModule* module, SKDContext* ctx, SKDBool kill) {
 	const SKDIRFunctions functions = module->functions;
+	const SKDLength n_functions = skd_slice_length(functions);
 	SKDLowerDemote demote;
 	skd_memory_fill(&demote, 0, sizeof demote);
 	if (kill) {
@@ -252,17 +208,19 @@ static void skd_lower_demote_run(SKDIRModule* module, SKDContext* ctx, SKDBool k
 	}
 	demote.kill = kill;
 	skd_ir_pass_init(&demote.pass, module, ctx);
-	skd_ir_pass_effects(&demote.pass);
-	if (skd_lower_demote_has_source(&demote)) {
+	demote.pass.concrete = true;
+	if (skd_ir_pass_effects(&demote.pass) & demote.source) {
 		demote.flag_type = skd_lower_intern_reference(&demote.pass, &SKD_TYPE_B32, SKD_SPACE_THREAD);
-		skd_lower_demote_reach(&demote);
-		for skd_slice_enumerate(i, functions) {
-			demote.index = i;
-			SKDIRFunction* const fn = skd_slice_load(functions, i);
-			if (skd_ir_body(fn)) {
-				skd_ir_pass_run_function(&demote.pass, fn, skd_lower_demote_function);
+		skd_bitset_init(ctx, &demote.reached, &demote.pass.arena->allocator, n_functions);
+		for (SKDLength i = 0; i < n_functions; i++) {
+			if (skd_slice_load(functions, i)->stage == SKD_IR_STAGE_FRAGMENT
+			 && (demote.pass.effects[i] & demote.source))
+			{
+				skd_bitset_mark(&demote.reached, i);
 			}
 		}
+		skd_ir_reach(module, &demote.reached, SKD_NULLPTR, ctx);
+		skd_ir_pass_run(&demote.pass, skd_lower_demote_function);
 	}
 	skd_ir_pass_fini(&demote.pass);
 }
