@@ -1,11 +1,6 @@
-# Ignore dotfiles except Git rules and the grammar workflow.
+# Everything starting with a dot except gitignore.
 .*
 !.gitignore
-!/.github/
-/.github/*
-!/.github/workflows/
-/.github/workflows/*
-!/.github/workflows/zed-grammar.yml
 
 # Python cache
 __pycache__/

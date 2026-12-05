@@ -4,9 +4,9 @@ Open a `.bento` file for syntax highlighting, bracket matching, indentation and 
 
 ## Install from source
 
-1. Build Shokado with `make` and install Rust with `rustup` if needed. Zed builds the Rust extension and Tree-sitter parser; you don't need the Tree-sitter CLI to install it.
-2. In Zed's command palette, run **zed: install dev extension** and select **`editors/zed`**, not the repository root or the grammar directory.
-3. Put `bto-lsp` on your `PATH`, or set its absolute path in Zed settings. For a debug build of this repository, set the following in the project's `.zed/settings.json`, replacing `/path/to/shokado` with the actual checkout path:
+1. Install Tree-sitter CLI 0.25.10 (`tree-sitter`), Node.js, a C compiler, Emscripten (`emcc`), and Rust with the `wasm32-wasip2` target (`rustup target add wasm32-wasip2`). From the repository root, run `python3 tools/zed.py`. It prints the finished extension directory, normally `.build/debug/zed/bento`. For an out-of-tree build, pass the build directory as an argument or set `BUILDDIR`.
+2. With Zed closed, copy the **built `bento` directory** into Zed's `extensions/installed/` directory and restart Zed. On macOS the parent is `~/Library/Application Support/Zed/extensions/installed/`; on Linux it is `${XDG_DATA_HOME:-$HOME/.local/share}/zed/extensions/installed/`. If an older Bento dev extension is installed, uninstall it in Zed first. Don't use **Install Dev Extension**: that command rebuilds from source instead of loading the prebuilt Wasm files.
+3. For LSP features, build Shokado with `make` and put `bto-lsp` on your `PATH`, or set its absolute path in Zed settings. For a debug build of this repository, set the following in the project's `.zed/settings.json`, replacing `/path/to/shokado` with the actual checkout path:
 
    ```json
    {
@@ -27,6 +27,6 @@ To use the server's outline instead (for example, to include enum members), set 
 
 ## Working on the grammar
 
-The grammar describes declarations and balanced groups for editing, not compiler validation. Edit `tree-sitter-bento/grammar.js` and its corpus tests. Inside that directory, run `tree-sitter generate --abi 14` with Tree-sitter CLI 0.25.10, then `tree-sitter test`. Leave generated files out of the PR.
+Edit `tree-sitter-bento/grammar.js` and its corpus tests, then rerun `python3 tools/zed.py`. It generates the ABI 14 parser, runs the tests, and builds the grammar and LSP launcher as Wasm. Recopy the package after rebuilding. `make clean` removes the default output along with `.build`; for an external build directory, remove its `zed/` subdirectory yourself.
 
-The `Zed grammar` workflow runs the same checks on grammar PRs. On a push to `main` that changes the grammar or workflow, it also publishes the tested `parser.c` and `tree_sitter/parser.h` to `zed-grammar`, creating the branch on its first run. The publish job needs permission to push to that branch. Zed fetches this generated branch, so a fresh install requires the first publish to have succeeded. Installing the extension does not run the generator.
+This is a local package build. It needs no generated branch or CI. Zed's extension registry does not invoke this script; its source builder expects a generated `src/parser.c` in the grammar revision it fetches.
