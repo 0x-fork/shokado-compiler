@@ -8249,9 +8249,7 @@ static void bto_sema_check_binding(BTOSema* sema, SKDTable* slots, BTOASTNodes f
 		const SKDString name = bto_ast_ref(skd_slice_load(fields, other))->name;
 		bto_sema_error(sema, attr, "this binding overlaps the binding of '{}'", name);
 	}
-	if (kind == SKD_IR_BIND_IMMEDIATE && skd_type_handles(have)) {
-		bto_sema_error(sema, written, "an immediate cannot contain resources or samplers");
-	} else if (kind == SKD_IR_BIND_IMMEDIATE && args[0] % have->align != 0) {
+	if (kind == SKD_IR_BIND_IMMEDIATE && args[0] % have->align != 0) {
 		bto_sema_error(sema, from, "immediate offset {} is not a multiple of {}, the alignment of '{}'",
 			args[0], (SKDUint64)have->align, have);
 	} else if (kind == SKD_IR_BIND_IMMEDIATE) {

@@ -402,6 +402,7 @@ TEST_ENTRIES = entries('''
 	context-samples:shade.frag context-samples:fade.frag builtin-outputs:layered.vert
 	builtin-outputs:deeper.frag builtin-outputs:shallower.frag interpolate-sampling:project.vert
 	interpolate-sampling:shade.frag immediates:project.vert immediates:shade.frag immediates:fill.comp
+	immediates:textured.frag
 ''')
 ES_ENTRIES = entries('''
 	test:project.vert test:tint.frag test:shade.frag glsl-names:shade.frag glsl-index:main.comp
@@ -432,7 +433,8 @@ AIR_ENTRIES = entries('''
 	spirv-bindless:join spirv-bindless:bound spirv-bindless:stamp sampling:stored
 	context-samples:shade context-samples:fade builtin-outputs:layered builtin-outputs:deeper
 	builtin-outputs:shallower interpolate-sampling:project interpolate-sampling:shade
-	immediates:project immediates:shade immediates:fill
+	immediates:project immediates:shade immediates:fill immediates:textured immediates:stamp
+	immediates-samplers:blit
 ''')
 # Entry points using 8-bit buffers, tuples, struct values, references to structs, or math with no
 # translation to DXIL yet.
@@ -1308,6 +1310,8 @@ def interpolate_sampling():
 
 # Immediates are one block for the module. Vulkan has them as push constants and leaves the
 # constant buffers where they are. Elsewhere the block is constant buffer 0 and the others follow it.
+# Samplers in immediates are a module of their own, as OpenGL refuses them. Images in immediates
+# are checked as SPIR-V only, since glslang cannot construct an image from a bindless handle.
 @test
 def immediate_block():
 	sbc = compile('immediates', name='immediates')
@@ -1327,13 +1331,19 @@ def immediate_block():
 		error=r'GLSL ES has no offsets in uniform blocks for immediates')
 	dumped = dxc_dump(dxil(work('immediates.dxil'), '--entry=project', sbc))
 	if dumped:
-		expect(dumped).has(r'%Immediates\* undef, !"", i32 0, i32 0, i32 1, i32 100,')
+		expect(dumped).has(r'%Immediates\* undef, !"", i32 0, i32 0, i32 1, i32 136,')
 		expect(dumped).has(r'%Constants0\* undef, !"", i32 0, i32 1, i32 1,')
 	if llvm():
 		air = expect(air_module(work('immediates.metallib'), 'project', sbc))
 		air.has(r'"air.location_index", i32 0, i32 1, !"air.read", .*!"uchar", !"air.arg_name", '
 			r'!"immediate0"')
 		air.has(r'"air.location_index", i32 1, i32 1, .*!"air.arg_name", !"constant0"')
+	for env in ('vulkan1.2', 'opengl4.5'):
+		spirv(work('stamp.spv'), env, '--entry=stamp', sbc)
+	samplers = compile('immediates-samplers', name='samplers')
+	spirv(work('samplers.spv'), 'vulkan1.2', '--entry=blit', samplers)
+	expect.fails(skd_llc, '--target=glsl', '--entry=blit', samplers, '-o', NULL,
+		error=r'OpenGL has no separate samplers')
 
 
 # bento.h shares a translation unit with whatever was included before it. It compiles after every

@@ -1714,8 +1714,7 @@ static SKDBool skd_ir_verify_bound(const SKDIRGlobal* global) {
 	const SKDType* const leaf = skd_type_unarray(type);
 	const SKDBool data = skd_ir_bind_is_buffer(kind)
 	                  || (kind == SKD_IR_BIND_IMMEDIATE && binding.number % type->align == 0);
-	return data && !skd_type_is_handle(type)
-	    && type->kind != SKD_TYPE_KIND_REFERENCE
+	return data && type->kind != SKD_TYPE_KIND_REFERENCE
 	    && (kind == SKD_IR_BIND_STORAGE || !skd_type_unsized(type))
 	    && (leaf->kind != SKD_TYPE_KIND_STRUCT || skd_type_layout(leaf) != SKD_LAYOUT_NONE);
 }
