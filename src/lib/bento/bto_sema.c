@@ -1284,6 +1284,14 @@ static const SKDType* bto_sema_report_sort(BTOSema* sema, const BTOASTNode* node
 		: bto_sema_error(sema, node, "expected {} but found {} '{}'", want, noun, name);
 }
 
+static const SKDType* bto_sema_report_generic(BTOSema* sema, const BTOASTNode* node,
+                                              const BTOASTNode* generic, SKDString want)
+{
+	const SKDType* const param = generic->resolved;
+	const SKDString name = bto_ast_ref(generic)->name;
+	return bto_sema_report_sort(sema, node, want, bto_sema_generic_kind_name(param), name, param);
+}
+
 static const SKDType* bto_sema_report_unknown(BTOSema* sema, const BTOASTNode* node,
                                               BTOSemaKind kind)
 {
@@ -1959,11 +1967,7 @@ SKD_NOINLINE static SKDArg bto_sema_check_count(BTOSema* sema, BTOASTNode* node,
 	const SKDLocation at = node->location[0];
 	SKDUint64 value = 0;
 	if (generic && !skd_type_counts(generic->resolved)) {
-		const SKDType* const param = generic->resolved;
-		const SKDString sort = bto_sema_generic_kind_name(param);
-		const SKDString name = bto_ast_ref(node)->name;
-		const SKDString want = SKD_STRING("a count");
-		return skd_arg_of(bto_sema_report_sort(sema, node, want, sort, name, param));
+		return skd_arg_of(bto_sema_report_generic(sema, node, generic, SKD_STRING("a count")));
 	} else if (generic) {
 		return bto_sema_check_generic_count(sema, node, generic, slot);
 	}
@@ -2054,10 +2058,7 @@ static const SKDType* bto_sema_named_space(BTOSema* sema, const BTOASTNode* node
 	if (space != 0) {
 		return bto_sema_space_type(sema, (SKDSpace)(space - 1));
 	} else if (generic && !skd_type_is_space(generic->resolved)) {
-		const SKDType* const param = generic->resolved;
-		const SKDString sort = bto_sema_generic_kind_name(param);
-		const SKDString want = SKD_STRING("a memory space");
-		return bto_sema_report_sort(sema, node, want, sort, name, param);
+		return bto_sema_report_generic(sema, node, generic, SKD_STRING("a memory space"));
 	} else if (generic) {
 		return generic->resolved;
 	}
@@ -7570,9 +7571,7 @@ SKD_NOINLINE static void bto_sema_for(BTOSema* sema, BTOASTNode* node) {
 static const SKDType* bto_sema_requiring(BTOSema* sema, BTOASTNode* side) {
 	const BTOASTNode* const generic = bto_sema_generic_of(sema, side);
 	if (generic && !skd_type_counts(generic->resolved)) {
-		const SKDString sort = bto_sema_generic_kind_name(generic->resolved);
-		const SKDString name = bto_ast_ref(generic)->name;
-		return bto_sema_report_sort(sema, side, SKD_STRING("a count"), sort, name, generic->resolved);
+		return bto_sema_report_generic(sema, side, generic, SKD_STRING("a count"));
 	}
 	return bto_sema_value(sema, side, SKD_NULLPTR);
 }
