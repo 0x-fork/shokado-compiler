@@ -1,6 +1,11 @@
-# Everything starting with a dot except gitignore.
+# Ignore dotfiles except Git rules and the grammar workflow.
 .*
 !.gitignore
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/zed-grammar.yml
 
 # Python cache
 __pycache__/
@@ -31,7 +36,4 @@ editors/sublime/*.tmPreferences
 /editors/zed/target/
 /editors/zed/extension.wasm
 /editors/zed/grammars/
-/editors/zed/tree-sitter-bento/src/grammar.json
-/editors/zed/tree-sitter-bento/src/node-types.json
-/editors/zed/tree-sitter-bento/src/tree_sitter/alloc.h
-/editors/zed/tree-sitter-bento/src/tree_sitter/array.h
+/editors/zed/tree-sitter-bento/src/

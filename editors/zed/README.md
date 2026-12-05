@@ -27,6 +27,6 @@ To use the server's outline instead (for example, to include enum members), set 
 
 ## Working on the grammar
 
-The grammar describes declarations and balanced groups for editing, not compiler validation. Inside `tree-sitter-bento`, run `tree-sitter generate --abi 14` with Tree-sitter CLI 0.25.10, then `tree-sitter test`. Commit the regenerated parser with its grammar changes.
+The grammar describes declarations and balanced groups for editing, not compiler validation. Edit `tree-sitter-bento/grammar.js` and its corpus tests. Inside that directory, run `tree-sitter generate --abi 14` with Tree-sitter CLI 0.25.10, then `tree-sitter test`. Leave generated files out of the PR.
 
-Fresh builds fetch the grammar from Shokado's `main` branch. To test a PR before its grammar changes land on `main`, start from a fresh checkout and temporarily set `repository` and `rev` under `[grammars.bento]` in `extension.toml` to the fork URL and PR commit SHA. Then install the dev extension as above. Leave those local overrides out of the PR.
+The `Zed grammar` workflow runs the same checks on grammar PRs. On a push to `main` that changes the grammar or workflow, it also publishes the tested `parser.c` and `tree_sitter/parser.h` to `zed-grammar`, creating the branch on its first run. The publish job needs permission to push to that branch. Zed fetches this generated branch, so a fresh install requires the first publish to have succeeded. Installing the extension does not run the generator.

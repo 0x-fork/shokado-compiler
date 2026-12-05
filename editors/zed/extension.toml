@@ -8,7 +8,7 @@ repository = "https://github.com/shokado/shokado"
 
 [grammars.bento]
 repository = "https://github.com/shokado/shokado.git"
-rev = "main"
+rev = "zed-grammar"
 path = "editors/zed/tree-sitter-bento"
 
 [language_servers.bto-lsp]
