@@ -295,11 +295,11 @@ struct BTOSema {
 	SKDIRModules                            imports;
 	SKDIRModule*                            module;
 	const SKDAllocator*                     allocator;   // The backing allocator for this sema, from the module arena
-	SKDArena*                               arena;       // the builtin type names, in a scratch arena of the context
+	SKDArena*                               arena;       // the builtin type names, on the stack of the execute
 	SKDVec(BTOSemaScope)                    scopes;
 	BTOSemaBody                             body;
 	SKDBool                                 failed;
-	SKDUint32                               depth;       // levels nested, at most BTO_SEMA_DEPTH
+	SKDUint32                               depth;       // levels nested, at most SKD_DEPTH
 	SKDVec(BTOSemaEdge)                     edges;
 	SKDMap(const BTOASTNode*, BTOSemaWalk)  walks;
 	SKDMap(const BTOASTNode*, SKDUint8)     bodies;
@@ -514,15 +514,15 @@ SKD_NOINLINE static const SKDType* bto_sema_report_amount(BTOSema* sema, const B
 }
 
 SKD_NOINLINE static void bto_sema_report_nesting(BTOSema* sema, const BTOASTNode* node) {
-	bto_sema_error(sema, node, "this is nested more than {} levels deep", (SKDUint32)BTO_SEMA_DEPTH);
+	bto_sema_error(sema, node, "this is nested more than {} levels deep", (SKDUint32)SKD_DEPTH);
 }
 
-// Nest one level deeper, or report and poison 'node' past BTO_SEMA_DEPTH.
+// Nest one level deeper, or report and poison 'node' past SKD_DEPTH.
 //
 // Every recursion in sema is nested through here except walks of one subtree that call nothing
 // recursive but themselves.
 static SKDBool bto_sema_nest(BTOSema* sema, const BTOASTNode* node) {
-	if (sema->depth == BTO_SEMA_DEPTH) {
+	if (sema->depth == SKD_DEPTH) {
 		bto_sema_report_nesting(sema, node);
 		return false;
 	}
@@ -9388,9 +9388,9 @@ static void bto_sema_reserve_imports(BTOSema* sema) {
 	V(o, order, SKDUint32, 16) V(o, vars, BTOSemaVar*, 64) \
 	V(o, links, BTOSemaLink, 64) V(o, immediates, BTOSemaImmediate, 8)
 
-static void bto_sema_init(BTOSema* sema) {
+static void bto_sema_init(BTOSema* sema, SKDStack* stack) {
 	SKDContext* const ctx = sema->ctx;
-	sema->arena = skd_acquire_scratch(ctx);
+	sema->arena = stack->arena;
 	skd_acquire_scratch_members(BTO_SEMA_SCRATCH, sema)
 	bto_affine_space_init(&sema->affine, ctx);
 	skd_type_cloner_init(&sema->cloner, ctx, &sema->module->types);
@@ -9406,7 +9406,6 @@ static void bto_sema_fini(BTOSema* sema) {
 	skd_release_scratch_members(BTO_SEMA_SCRATCH, sema)
 	bto_affine_space_fini(&sema->affine);
 	skd_type_cloner_fini(&sema->cloner);
-	skd_release_scratch(ctx, sema->arena);
 }
 
 #undef BTO_SEMA_SCRATCH
@@ -9424,9 +9423,9 @@ static void bto_sema_check_immediates(BTOSema* sema) {
 	}
 }
 
-static void bto_sema_execute(void* udata) {
+static void bto_sema_execute(SKDStack* stack, void* udata) {
 	BTOSema* const sema = (BTOSema*)udata;
-	bto_sema_init(sema);
+	bto_sema_init(sema, stack);
 	const BTOASTNodes decls = bto_ast_children(sema->ast->root);
 	sema->failed = sema->ast->failed;
 	bto_sema_reserve_imports(sema);
@@ -9451,7 +9450,8 @@ static void bto_sema_execute(void* udata) {
 	bto_sema_fini(sema);
 }
 
-static void bto_sema_promote(void* udata) {
+static void bto_sema_promote(SKDStack* stack, void* udata) {
+	(void)stack;
 	BTOSema* const sema = (BTOSema*)udata;
 	SKDLength promoted = 0;
 	skd_opt_mem2reg(sema->module, &promoted, sema->ctx);
