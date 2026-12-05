@@ -27,6 +27,7 @@ editors/sublime/*.tmLanguage
 editors/sublime/*.tmPreferences
 
 # Zed extension build outputs and generated Tree-sitter metadata and helpers.
+/editors/zed/Cargo.lock
 /editors/zed/target/
 /editors/zed/extension.wasm
 /editors/zed/grammars/
