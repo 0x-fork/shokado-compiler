@@ -6719,11 +6719,12 @@ static const SKDType* bto_sema_fold_operation(BTOSema* sema, BTOASTNode* node) {
 	return bto_sema_fold_opcode(sema, node, opcode, operands, 2, result);
 }
 
-// Fold the arguments of 'call' to 'signature' into 'args'. Function and 'const' arguments are part
-// of the callee and are skipped.
-static const SKDType* bto_sema_fold_args(BTOSema* sema, BTOASTNode* call, const SKDType* signature,
-                                         SKDArena* scratch, SKDConst** args, SKDLength* n_args)
+// Fold the arguments of 'call' into 'args'. Function and 'const' arguments are part of the callee
+// and are skipped.
+static const SKDType* bto_sema_fold_args(BTOSema* sema, BTOASTNode* call, SKDArena* scratch,
+                                         SKDConst** args, SKDLength* n_args)
 {
+	const SKDType* const signature = bto_ast_child(call, 0)->resolved;
 	const SKDTypes params = bto_sema_params(signature);
 	const SKDLength arity = skd_slice_length(params);
 	const BTOASTNode* folded = SKD_NULLPTR;
@@ -6748,10 +6749,9 @@ static const SKDType* bto_sema_fold_args(BTOSema* sema, BTOASTNode* call, const 
 
 static const SKDType* bto_sema_fold_builtin(BTOSema* sema, BTOASTNode* call, SKDIROpcode opcode) {
 	SKDArena* const scratch = skd_acquire_scratch(sema->ctx);
-	const SKDType* const signature = bto_ast_child(call, 0)->resolved;
 	SKDConst* args = SKD_NULLPTR;
 	SKDLength n_args = 0;
-	const SKDType* result = bto_sema_fold_args(sema, call, signature, scratch, &args, &n_args);
+	const SKDType* result = bto_sema_fold_args(sema, call, scratch, &args, &n_args);
 	if (bto_sema_ok(result)) {
 		SKDConst* const constant = bto_sema_alloc_constant(sema, call);
 		result = bto_sema_fold_opcode(sema, call, opcode, args, n_args, constant);
@@ -8932,7 +8932,9 @@ static SKDBool bto_sema_collect_reachable(BTOSema* sema, BTOASTNode* call, SKDVe
 	for (SKDLength i = 0; i < skd_vec_length(*fns); i++) {
 		BTOASTNode* const fn = (*fns)[i];
 		const BTOASTNode* const body = bto_ast_body(fn);
-		if (body && !bto_sema_ok(bto_sema_check_early(sema, fn, call))) {
+		if (!bto_sema_ok(fn->resolved)) {
+			return false;
+		} else if (body && !bto_sema_ok(bto_sema_check_early(sema, fn, call))) {
 			return false;
 		} else if (!bto_sema_ok(bto_sema_collect_callees(sema, body, fns, seen))) {
 			return false;
@@ -8990,7 +8992,7 @@ static const SKDType* bto_sema_evaluate(BTOSema* sema, BTOASTNode* call, BTOASTN
 	SKDArena* const scratch = skd_acquire_scratch(sema->ctx);
 	SKDConst* args = SKD_NULLPTR;
 	SKDLength n_args = 0;
-	const SKDType* result = bto_sema_fold_args(sema, call, fn->resolved, scratch, &args, &n_args);
+	const SKDType* result = bto_sema_fold_args(sema, call, scratch, &args, &n_args);
 	result = bto_sema_then(result, bto_sema_run_const_fn(sema, call, fn, args));
 	bto_sema_release(sema, scratch);
 	return result;
