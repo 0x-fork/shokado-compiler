@@ -49,7 +49,8 @@ static SKDBool skd_lower_heaps_derives_at(SKDLowerHeaps* heaps, const SKDIRInst*
 static SKDBool skd_lower_heaps_decide(SKDLowerHeaps* heaps, SKDIRValue value) {
 	const SKDIRInst* const inst = skd_ir_value_def(heaps->pass.function, value);
 	const SKDType* const type = skd_ir_value_type(heaps->pass.function, value);
-	const SKDBool aggregate = !skd_type_is_handle(type) && skd_type_handles(skd_type_nonref(type));
+	const SKDBool aggregate = !skd_type_is_handle(type)
+	                       && skd_type_has_handles(skd_type_nonref(type));
 	const SKDIRGlobal* global = SKD_NULLPTR;
 	if (!inst) {
 		return false;

@@ -356,7 +356,8 @@ static void skd_glsl_field(const SKDGLSL* glsl, SKDStream* stream, const SKDType
 }
 
 static const SKDString SKD_GLSL_FORMATS[] = {
-#define SKD(name, spirv_format, glsl_format) SKD_STRING_INIT(", " glsl_format),
+#define SKD(name, text, literal, least, spirv_format, glsl_format) \
+	SKD_STRING_INIT(", " glsl_format),
 #include "tab/scalar_kind.inl"
 };
 
@@ -811,7 +812,7 @@ static void skd_glsl_image(SKDGLSL* glsl, SKDStream* stream, const SKDIRInst* in
 	const SKDIRValue source = skd_ir_index(inst, 0);
 	const SKDType* const image = skd_glsl_type_of(glsl, source);
 	const SKDLength mark = skd_vec_length(glsl->indexes);
-	const SKDBool sampled = image->as.image.kind != SKD_IMAGE_STORAGE;
+	const SKDBool sampled = !skd_type_is_image(image);
 	const SKDType* type = SKD_NULLPTR;
 	SKDGLSLAccessChain chain;
 	skd_glsl_trace_chain(glsl, source, &chain);
@@ -845,7 +846,7 @@ static void skd_glsl_query(SKDGLSL* glsl, SKDStream* stream, const SKDIRInst* in
 	const SKDType* const image = skd_glsl_type_of(glsl, skd_ir_index(inst, 0));
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
 	const SKDUint32 row = (opcode == SKD_IR_QUERYLEVELS) + 2u * (opcode == SKD_IR_QUERYSAMPLES);
-	const SKDBool storage = image->as.image.kind == SKD_IMAGE_STORAGE;
+	const SKDBool storage = skd_type_is_image(image);
 	const SKDBool lod = row == 0 && skd_type_is_mipmapped(image);
 	if (row != 0 && glsl->base.options->es) {
 		const SKDString what = row == 1 ? SKD_STRING("level") : SKD_STRING("sample");
@@ -1202,7 +1203,7 @@ static void skd_glsl_expression(SKDGLSL* glsl, SKDStream* stream, const SKDIRIns
 	case SKD_IR_IMGLOAD: {
 		// st[x, y] -> texelFetch(texture_N, ivec2(x, y), 0)
 		const SKDType* const image = skd_glsl_type_of(glsl, skd_ir_index(inst, 0));
-		const SKDBool fetch = image->as.image.kind != SKD_IMAGE_STORAGE;
+		const SKDBool fetch = !skd_type_is_image(image);
 		skd_stream_print(stream, fetch ? SKD_STRING("texelFetch(") : SKD_STRING("imageLoad("));
 		skd_glsl_texel(glsl, stream, inst, 1);
 		if (skd_slice_length(operands) == 3) {
@@ -1872,7 +1873,7 @@ static void skd_glsl_declare_buffer(SKDGLSL* glsl, const SKDIRGlobal* global) {
 	}
 	const SKDUint64 slot = skd_ir_bind_register(glsl->counts, global->binding);
 	skd_fmt(globals, "layout({}, binding = {}) {} {}_{} {{\n\t", layout, slot, kind, title, number);
-	if (skd_type_unsized(type)) {
+	if (skd_type_is_unsized(type)) {
 		skd_glsl_type(glsl, globals, skd_type_elem(type));
 		skd_fmt(globals, " data[];\n}} {}_{};\n", block, number);
 	} else {

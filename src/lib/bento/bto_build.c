@@ -159,7 +159,7 @@ static SKDIROperand bto_build_element(BTOBuild* build, const SKDType* whole, con
 	} else if (whole->kind == SKD_TYPE_KIND_STRUCT && skd_type_input(whole, index, &input)) {
 		const SKDIROperand operand = skd_ir_literal(input);
 		return bto_build_value(build, SKD_IR_INPUT, type, &operand, 1);
-	} else if (type->kind == SKD_TYPE_KIND_STRUCT && !skd_type_data(type)) {
+	} else if (type->kind == SKD_TYPE_KIND_STRUCT && !skd_type_has_data(type)) {
 		return bto_build_value(build, SKD_IR_UNDEF, type, SKD_NULLPTR, 0);
 	}
 	return bto_build_extract(build, type, value, index);
@@ -418,18 +418,16 @@ static SKDIROperand bto_build_index_key(BTOBuild* build, BTOASTNode* node, SKDBo
 	}
 	BTOASTNode* const index = bto_ast_child(node, 1);
 	const SKDIROperand key = bto_build_key(build, index, bto_build_expression);
-	const SKDBool counted = base->kind == SKD_TYPE_KIND_ARRAY || base->kind == SKD_TYPE_KIND_VECTOR
-	                     || base->kind == SKD_TYPE_KIND_MATRIX;
 	const SKDType* const type = bto_ast_part_type(index, 0);
 	const SKDIRLiteral literal = { type, skd_ir_literal_imm(type, key) };
-	*constant = key.literal && !(counted && !skd_arg_has_value(*skd_slice_data(base->args)));
+	*constant = key.literal && !(skd_type_is_counted(base) && !skd_type_has_count(base));
 	if (*constant) {
 		*position = literal.imm;
 	}
 	if (base->kind != SKD_TYPE_KIND_TABLE) {
 		return key;
 	}
-	const SKDType* const enumeration = *skd_slice_data(base->parts);
+	const SKDType* const enumeration = skd_type_key(base);
 	if (*constant && skd_type_key_find(enumeration, literal.imm, position)) {
 		return key;
 	} else if (enumeration->kind == SKD_TYPE_KIND_DOMAIN) {
@@ -618,9 +616,8 @@ static void bto_build_mark_indexed(BTOBuild* build, const BTOASTNode* target) {
 	for (; target->kind == BTO_AST_INDEX || target->kind == BTO_AST_FIELD_EXPR;
 		target = bto_ast_child(target, 0))
 	{
-		const SKDTypeKind kind = skd_type_nonref(bto_ast_child(target, 0)->resolved)->kind;
-		const SKDBool counted = kind == SKD_TYPE_KIND_ARRAY || kind == SKD_TYPE_KIND_TABLE;
-		const SKDBool indexed = target->kind == BTO_AST_INDEX && counted;
+		const SKDType* const base = skd_type_nonref(bto_ast_child(target, 0)->resolved);
+		const SKDBool indexed = target->kind == BTO_AST_INDEX && skd_type_is_sequence(base);
 		dynamic = dynamic || (indexed && !bto_ast_fixed_index(bto_ast_child(target, 1)));
 	}
 	const BTOASTNode* const decl = bto_ast_named(target);
@@ -1519,7 +1516,7 @@ static SKDIROperand bto_build_bits(BTOBuild* build, const BTOASTNode* field, SKD
 	const SKDType* const type = bto_ast_child(field, 0)->resolved;
 	const SKDUint32 offset = bto_ast_ref(field)->index;
 	const SKDUint64 mask = bto_ast_bit_mask(field);
-	const SKDBool sign = skd_type_scalar_of(type).kind == SKD_SCALAR_KIND_SINT;
+	const SKDBool sign = skd_type_is_signed(type);
 	if (from.literal) {
 		const SKDUint64 bits = (skd_ir_literal_imm(type, from) >> offset) & mask;
 		const SKDUint64 top = sign ? mask ^ (mask >> 1) : 0;
@@ -1813,7 +1810,7 @@ static void bto_build_for_in(BTOBuild* build, BTOASTNode* node) {
 		value = skd_ir_build_convert(builder, at, cursor, type);
 	} else {
 		const SKDType* const sequence = skd_type_nonref(source->resolved);
-		const SKDIROperand count = bto_build_count(build, *skd_slice_data(sequence->args));
+		const SKDIROperand count = bto_build_count(build, skd_type_count_arg(sequence));
 		const SKDIROperand inside =
 			bto_build_operation(build, SKD_OPERATOR_LT, &SKD_TYPE_B32, cursor, cursor, at, count);
 		bto_build_break_unless(build, inside, scope);
@@ -1847,7 +1844,7 @@ static void bto_build_const_for_in(BTOBuild* build, const BTOASTNode* node) {
 	} else {
 		const SKDType* const sequence = skd_type_nonref(source->resolved);
 		from = bto_build_expression(build, source);
-		count = bto_build_count(build, *skd_slice_data(sequence->args));
+		count = bto_build_count(build, skd_type_count_arg(sequence));
 	}
 	const SKDUint32 body = skd_ir_build_loop_const(builder);
 	skd_ir_block_begin(builder, body);
@@ -2014,9 +2011,7 @@ static SKDIRBinding bto_build_binding(const BTOASTNode* node) {
 		binding.kind = SKD_IR_BIND_HEAP;
 	}
 	// Non-float inputs and outputs are flat unless an interpolate attribute is given.
-	if ((type->kind == SKD_TYPE_KIND_SCALAR || type->kind == SKD_TYPE_KIND_VECTOR)
-	 && skd_type_scalar_of(type).kind != SKD_SCALAR_KIND_FLOAT)
-	{
+	if (skd_type_is_lane(type) && !skd_type_is_float(type)) {
 		binding.interpolate = SKD_IR_INTERPOLATE_FLAT;
 	}
 	if (interpolate) {

@@ -632,7 +632,7 @@ static SKDUint32 skd_dxil_element(SKDDXIL* dxil, SKDBool output, const SKDDXILSe
 	const SKDBool numbered = semantic->kind == SKD_DXIL_ARBITRARY
 	                      || semantic->kind == SKD_DXIL_RENDER_TARGET;
 	const SKDUint32 row = numbered ? index : SKD_DXIL_SYSTEM_ROW + semantic->row + index;
-	if (type->kind != SKD_TYPE_KIND_SCALAR && type->kind != SKD_TYPE_KIND_VECTOR) {
+	if (!skd_type_is_lane(type)) {
 		skd_dxil_fail(dxil, "the DXIL target cannot pass '{}' between stages yet", type);
 	} else if (scalar.bits != 32) {
 		skd_dxil_fail(dxil, "the DXIL target passes only 32-bit values between stages");
@@ -680,9 +680,7 @@ static SKDUint64 skd_dxil_context(SKDDXIL* dxil, SKDIRContext context, const SKD
 	SKDLLVMBCGen* const gen = dxil->llvm;
 	const SKDDXILOp op = SKD_DXIL_CONTEXTS[context].op;
 	const SKDBool bounded = skd_ir_depth(dxil->base.entry) != SKD_IR_DEPTH_ANY;
-	const SKDType* const loaded = skd_type_scalar_of(type).kind == SKD_SCALAR_KIND_FLOAT
-		? type
-		: &SKD_TYPE_U32;
+	const SKDType* const loaded = skd_type_is_float(type) ? type : &SKD_TYPE_U32;
 	SKDDXILSemantic semantic = SKD_DXIL_CONTEXTS[context].semantic;
 	const SKDBool input = skd_string_length(semantic.name) != 0;
 	if (context == SKD_IR_CONTEXT_FRAGCOORD && bounded) {
@@ -957,7 +955,7 @@ static SKDUint64 skd_dxil_image_handle(SKDDXIL* dxil, const SKDIRInst* inst, con
 	};
 	SKDLLVMBCGen* const gen = dxil->llvm;
 	const SKDDXILValue* const record = &dxil->values[skd_ir_index(inst, 0)];
-	const SKDBool storage = type->as.image.kind == SKD_IMAGE_STORAGE;
+	const SKDBool storage = skd_type_is_image(type);
 	const SKDBool ms = type->as.image.multisampled;
 	const SKDScalarType texel = skd_type_texel(type);
 	const SKDUint32 field = skd_llvmbc_vector(gen, 4, skd_llvmbc_scalar(gen, texel));
@@ -1043,7 +1041,7 @@ static SKDUint64 skd_dxil_texel(SKDDXIL* dxil, const SKDIRInst* inst) {
 	const SKDLength count = skd_slice_length(skd_ir_operands(inst));
 	const SKDType* const type = skd_llvmbc_operand_type(gen, inst, 0);
 	const SKDBool store = skd_ir_opcode(inst) == SKD_IR_IMGSTORE;
-	const SKDBool storage = type->as.image.kind == SKD_IMAGE_STORAGE;
+	const SKDBool storage = skd_type_is_image(type);
 	const SKDBool ms = type->as.image.multisampled;
 	const SKDScalarType texel = skd_type_texel(type);
 	const SKDUint32 lane = skd_llvmbc_scalar(gen, texel);
@@ -1714,7 +1712,7 @@ static SKDUint32 skd_dxil_footprint(const SKDDXIL* dxil, const SKDType* type, SK
 	const SKDType* const t = skd_type_underlying(type);
 	SKDUint32 inner = 0;
 	SKDUint32 size = 0;
-	if (t->kind == SKD_TYPE_KIND_SCALAR || t->kind == SKD_TYPE_KIND_VECTOR) {
+	if (skd_type_is_lane(t)) {
 		const SKDScalarType scalar = skd_type_scalar_of(t);
 		const SKDUint32 bits = scalar.kind == SKD_SCALAR_KIND_BOOL ? 1 : scalar.bits;
 		const SKDUint32 bytes = (bits + 7) / 8;
@@ -2387,7 +2385,7 @@ static void skd_dxil_run(void* udata, SKDLLVMBCGen* gen, const SKDIRFunction* en
 		if (skd_string_length(semantic.name) == 0) {
 			continue;
 		}
-		const SKDBool counted = builtin && skd_type_scalar_of(each).kind != SKD_SCALAR_KIND_FLOAT;
+		const SKDBool counted = builtin && !skd_type_is_float(each);
 		const SKDType* const lane = counted ? &SKD_TYPE_U32 : each;
 		for (SKDUint32 first = 0; first < lanes; first += 4) {
 			const SKDUint32 id = skd_dxil_element(dxil, true, &semantic, index + first / 4, lane);

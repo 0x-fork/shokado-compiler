@@ -271,9 +271,9 @@ static SKDUint64 skd_opt_narrow_count_lanes(SKDOptNarrow* narrow, const SKDType*
 	SKDUint32 found = 0;
 	if (skd_map_find(skd_pointer, &narrow->counts, type, &found)) {
 		return narrow->counts.values[found];
-	} else if (type->kind == SKD_TYPE_KIND_VECTOR || type->kind == SKD_TYPE_KIND_MATRIX) {
+	} else if (skd_type_is_vector_or_matrix(type)) {
 		lanes = skd_type_lanes(type);
-	} else if (type->kind == SKD_TYPE_KIND_ARRAY || type->kind == SKD_TYPE_KIND_TABLE) {
+	} else if (skd_type_is_sequence(type)) {
 		const SKDUint64 part = skd_opt_narrow_count_lanes(narrow, skd_type_elem(type));
 		lanes = part != 0 && skd_type_length(type) > cap / part ? cap : skd_type_length(type) * part;
 	} else if (type->kind == SKD_TYPE_KIND_STRUCT) {
@@ -289,8 +289,7 @@ static SKDUint64 skd_opt_narrow_count_lanes(SKDOptNarrow* narrow, const SKDType*
 
 static SKDBool skd_opt_narrow_is_split(SKDOptNarrow* narrow, SKDIRValue value) {
 	const SKDType* const type = skd_slice_addr(narrow->pass.function->values, value)->type;
-	const SKDTypeKind kind = type->kind;
-	if (kind != SKD_TYPE_KIND_STRUCT && kind != SKD_TYPE_KIND_ARRAY && kind != SKD_TYPE_KIND_TABLE) {
+	if (type->kind != SKD_TYPE_KIND_STRUCT && !skd_type_is_sequence(type)) {
 		return false;
 	} else if (skd_type_is_generic(type) || narrow->users[value] == SKD_IR_VALUE_NONE) {
 		return false;

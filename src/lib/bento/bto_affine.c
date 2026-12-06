@@ -230,27 +230,54 @@ BTOAffineSet bto_affine_relation(SKDOperator op, SKDBool negate) {
 	return RELATIONS[relation - SKD_OPERATOR_EQ];
 }
 
-static BTOAffineSlot bto_affine_slot(SKDTypeKind kind, SKDLength arg) {
-	switch (kind) {
-	case SKD_TYPE_KIND_VECTOR: case SKD_TYPE_KIND_MATRIX: return BTO_AFFINE_LANES;
-	case SKD_TYPE_KIND_ARRAY: return BTO_AFFINE_LENGTH;
-	case SKD_TYPE_KIND_IMAGE: return arg == 0 ? BTO_AFFINE_LAYERS : BTO_AFFINE_SAMPLES;
-	default: return BTO_AFFINE_UNCOUNTED;
-	}
-}
+#define K(kind) (1u << SKD_TYPE_KIND_##kind)
+#define B(word) (1u << BTO_BRACKET_##word)
 
-BTOAffineSet bto_affine_counts(BTOAffineSlot slot) {
-	static const BTOAffineSet COUNTS[] = {
+const BTOAffineSlotRow BTO_AFFINE_SLOTS[] = {
+	{
+		K(VECTOR) | K(MATRIX), B(VECTOR) | B(MATRIX), 0,
 		{ false, { { { 2, 4 } }, 1 } },
+		SKD_STRING_INIT("this must be a constant in 2..=4")
+	},
+	{
+		K(ARRAY), B(ARRAY), 0,
 		{ false, { { { 1, 0xffffffffll } }, 1 } },
+		SKD_STRING_INIT("expected a positive, non-zero integer for array length")
+	},
+	{
+		K(IMAGE), B(LAYER), 0,
 		{ false, { { { 1, 0x7fffffffll } }, 1 } },
+		SKD_STRING_INIT("expected a positive, non-zero integer for layer count")
+	},
+	{
+		K(IMAGE), 0, 1,
 		{
 			false,
 			{ { { 1, 1 }, { 2, 2 }, { 4, 4 }, { 8, 8 }, { 16, 16 }, { 32, 32 }, { 64, 64 } }, 7 }
 		},
-		{ false, { { { -BTO_AFFINE_HUGE, BTO_AFFINE_HUGE } }, 1 } }
-	};
-	return COUNTS[slot];
+		SKD_STRING_INIT("a count of samples is 1, 2, 4, 8, 16, 32, or 64")
+	}
+};
+
+#undef B
+#undef K
+
+static BTOAffineSlot bto_affine_slot(SKDTypeKind kind, SKDLength arg) {
+	for (SKDUint32 i = 0; i < BTO_AFFINE_UNCOUNTED; i++) {
+		if ((BTO_AFFINE_SLOTS[i].kinds >> kind & 1u) != 0 && BTO_AFFINE_SLOTS[i].arg == arg) {
+			return (BTOAffineSlot)i;
+		}
+	}
+	return BTO_AFFINE_UNCOUNTED;
+}
+
+BTOAffineSlot bto_affine_bracket_slot(BTOBracket bracket) {
+	for (SKDUint32 i = 0; i < BTO_AFFINE_UNCOUNTED; i++) {
+		if ((BTO_AFFINE_SLOTS[i].brackets >> bracket & 1u) != 0) {
+			return (BTOAffineSlot)i;
+		}
+	}
+	return BTO_AFFINE_UNCOUNTED;
 }
 
 BTOAffineSet bto_affine_values(const SKDType* param) {
@@ -283,9 +310,11 @@ static void bto_affine_narrow(SKDContext* ctx, BTOAffineTypes* seen, const SKDTy
 		if (index != BTO_AFFINE_NONE && param != index) {
 			continue;
 		}
-		BTOAffineSet* const set = &sets[index == BTO_AFFINE_NONE ? param : 0];
-		const BTOAffineSet counts = bto_affine_counts(bto_affine_slot(type->kind, i));
-		*set = bto_affine_intersect(set, &counts);
+		const BTOAffineSlot slot = bto_affine_slot(type->kind, i);
+		if (slot != BTO_AFFINE_UNCOUNTED) {
+			BTOAffineSet* const set = &sets[index == BTO_AFFINE_NONE ? param : 0];
+			*set = bto_affine_intersect(set, &BTO_AFFINE_SLOTS[slot].counts);
+		}
 	}
 }
 

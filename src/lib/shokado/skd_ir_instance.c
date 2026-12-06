@@ -869,7 +869,7 @@ static SKDBool skd_ir_instance_end(SKDIRInstancer* instancer, const SKDIRFunctio
 // taken, or a texture joined with a sampler. Constant steps go in the key. Run-time steps and
 // handle values are passed to the clone.
 static SKDBool skd_ir_clone_shared(const SKDType* type) {
-	return skd_type_is_shared(type) || skd_type_handles(type);
+	return skd_type_is_shared(type) || skd_type_has_handles(type);
 }
 
 static SKDBool skd_ir_clone_heaped(const SKDIRModule* module, const SKDIRFunction* fn,
@@ -1113,7 +1113,7 @@ static SKDBool skd_ir_instance_define(SKDIRInstancer* instancer, SKDUint32 id) {
 	skd_ir_instance_begin(instancer, fn, source);
 	instancer->eval.function = source;
 	for skd_slice_each(const SKDIRValue, arg, source->args) {
-		while (generic < count && !skd_type_is_constant(skd_slice_load(generics, generic))) {
+		while (generic < count && !skd_arg_is_constant(skd_slice_load(generics, generic))) {
 			generic++;
 		}
 		if (generic < count) {

@@ -52,7 +52,7 @@ static SKDLength skd_opt_sroa_width(SKDOptSROA* sroa, const SKDType* type) {
 // are split into leaves. Types that stay whole count 0.
 static SKDOptSROAShape skd_opt_sroa_shape(SKDOptSROA* sroa, const SKDType* type) {
 	SKDContext* const ctx = sroa->pass.ctx;
-	const SKDBool sequence = type->kind == SKD_TYPE_KIND_ARRAY || type->kind == SKD_TYPE_KIND_TABLE;
+	const SKDBool sequence = skd_type_is_sequence(type);
 	const SKDLength n_members = skd_type_length(type);
 	SKDOptSROAShape shape = { 0, 0, 0 };
 	SKDUint32 found = 0;

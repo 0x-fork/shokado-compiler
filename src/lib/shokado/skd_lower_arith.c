@@ -114,10 +114,6 @@ static SKDUint32 skd_lower_arith_bits(const SKDType* type) {
 	return skd_type_scalar_of(type).bits;
 }
 
-static SKDBool skd_lower_arith_signed(const SKDType* type) {
-	return skd_type_scalar_of(type).kind == SKD_SCALAR_KIND_SINT;
-}
-
 static void skd_lower_arith_pair(SKDLower* arith, SKDIROpcode opcode, const SKDType* type,
                                  SKDIROperand a, SKDIROperand b, SKDIROperand* results)
 {
@@ -139,7 +135,7 @@ static void skd_lower_arith_choose(SKDLower* arith, SKDIROperand test, SKDIROper
 }
 
 static SKDIROperand skd_lower_arith_scalar(const SKDType* lane, SKDFloat64 value) {
-	const SKDUint64 imm = lane->as.scalar.kind == SKD_SCALAR_KIND_FLOAT
+	const SKDUint64 imm = skd_type_is_float(lane)
 		? skd_const_real(lane, value)
 		: skd_const_normalize(lane, (SKDUint64)(SKDSint64)value);
 	return skd_ir_literal_of(lane, imm);
@@ -914,7 +910,7 @@ static void skd_lower_arith_zeros(SKDLower* arith) {
 	const SKDType* const type = arith->type;
 	const SKDType* const test = skd_lower_arith_test(arith, type);
 	const SKDUint32 bits = skd_lower_arith_bits(type);
-	const SKDBool sign = skd_lower_arith_signed(type);
+	const SKDBool sign = skd_type_is_signed(type);
 	const SKDIROperand x = skd_lower_arith_arg(arith, 0);
 	const SKDIROperand zero = skd_lower_arith_constant(type, 0.0);
 	const SKDIROperand top = skd_lower_arith_constant(type, bits - 1);
@@ -970,7 +966,7 @@ static void skd_lower_arith_findbits(SKDLower* arith) {
 static void skd_lower_arith_rotate(SKDLower* arith) {
 	const SKDType* const type = arith->type;
 	const SKDType* const word = skd_lower_arith_twin(arith, type, SKD_SCALAR_KIND_UINT);
-	const SKDBool sign = skd_lower_arith_signed(type);
+	const SKDBool sign = skd_type_is_signed(type);
 	const SKDIROperand mask = skd_lower_arith_constant(word, skd_lower_arith_bits(type) - 1);
 	SKDIROperand x = skd_lower_arith_arg(arith, 0);
 	SKDIROperand by = skd_lower_arith_arg(arith, 1);
@@ -1022,7 +1018,7 @@ static void skd_lower_arith_saturating(SKDLower* arith) {
 	const SKDIROperand zero = skd_lower_arith_constant(type, 0.0);
 	const SKDIROperand top = skd_lower_arith_constant(type, bits - 1);
 	const SKDIROperand most =
-		skd_lower_arith_integer(type, skd_lower_arith_most(bits, skd_lower_arith_signed(type)));
+		skd_lower_arith_integer(type, skd_lower_arith_most(bits, skd_type_is_signed(type)));
 	SKDIROperand halves[2];
 	SKDIROperand sum[2];
 	if (opcode == SKD_IR_UADDSAT) {
@@ -1120,7 +1116,7 @@ static void skd_lower_arith_halving(SKDLower* arith) {
 	const SKDIROpcode opcode = skd_lower_arith_opcode(arith);
 	const SKDIROperand a = skd_lower_arith_arg(arith, 0);
 	const SKDIROperand b = skd_lower_arith_arg(arith, 1);
-	const SKDIROpcode shift = skd_lower_arith_signed(type) ? SKD_IR_ISHR : SKD_IR_USHR;
+	const SKDIROpcode shift = skd_type_is_signed(type) ? SKD_IR_ISHR : SKD_IR_USHR;
 	const SKDIROperand differ = skd_lower_apply(arith, SKD_IR_BXOR, type, a, b);
 	const SKDIROperand one = skd_lower_arith_constant(type, 1.0);
 	const SKDIROperand half = skd_lower_apply(arith, shift, type, differ, one);
@@ -1490,7 +1486,7 @@ static void skd_lower_arith_pack8(SKDLower* arith) {
 	} else if (opcode == SKD_IR_PACKCLAMPU8) {
 		v = skd_lower_arith_clamp(arith, type, v, 0.0, 255.0);
 	}
-	if (skd_lower_arith_signed(type)) {
+	if (skd_type_is_signed(type)) {
 		v = skd_lower_cast(arith, SKD_IR_BITCAST, word, v, type);
 	}
 	const SKDIROperand mask = skd_lower_arith_constant(word, 255.0);
@@ -1687,7 +1683,7 @@ static void skd_lower_arith_unsigned(SKDLower* arith) {
 	const SKDIROpcode opcode = skd_lower_arith_opcode(arith);
 	SKDIRInst* const inst = arith->slot->inst;
 	SKDIROperand halves[2];
-	if (!skd_lower_arith_signed(type)) {
+	if (!skd_type_is_signed(type)) {
 		return;
 	}
 	const SKDType* const twin = skd_lower_arith_twin(arith, type, SKD_SCALAR_KIND_UINT);

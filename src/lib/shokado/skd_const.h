@@ -48,7 +48,7 @@ SKD_INLINE SKDBool skd_const_floating(const SKDType* param) {
 }
 
 SKD_INLINE SKDBool skd_const_bounded(const SKDType* type) {
-	return !skd_type_handles(type) && type->nodes <= SKD_CONST_LIMIT;
+	return !skd_type_has_handles(type) && type->nodes <= SKD_CONST_LIMIT;
 }
 
 SKD_INLINE SKDLength skd_const_count(const SKDType* type) {

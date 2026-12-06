@@ -82,6 +82,7 @@ struct SKDTypeKindRow {
 	SKDUint32 first;
 	SKDUint32 lanes;
 	SKDBool   nominal;
+	SKDBool   aggregate;
 };
 
 SKD_API extern const SKDTypeKindRow SKD_TYPE_KINDS[];
@@ -289,6 +290,34 @@ SKD_INLINE SKDBool skd_type_is_nominal(const SKDType* type) {
 	return SKD_TYPE_KINDS[type->kind].nominal && skd_slice_length(type->args) == 0;
 }
 
+SKD_INLINE SKDBool skd_type_is_counted(const SKDType* type) {
+	return SKD_TYPE_KINDS[type->kind].high != 0;
+}
+
+SKD_INLINE SKDBool skd_type_is_aggregate(const SKDType* type) {
+	return SKD_TYPE_KINDS[type->kind].aggregate;
+}
+
+SKD_INLINE SKDBool skd_type_is_sequence(const SKDType* type) {
+	return type->kind == SKD_TYPE_KIND_ARRAY || type->kind == SKD_TYPE_KIND_TABLE;
+}
+
+SKD_INLINE SKDBool skd_type_is_key(const SKDType* type) {
+	return type->kind == SKD_TYPE_KIND_ENUM || type->kind == SKD_TYPE_KIND_DOMAIN;
+}
+
+SKD_INLINE SKDBool skd_type_is_lane(const SKDType* type) {
+	return type->kind == SKD_TYPE_KIND_SCALAR || type->kind == SKD_TYPE_KIND_VECTOR;
+}
+
+SKD_INLINE SKDBool skd_type_is_vector_or_matrix(const SKDType* type) {
+	return type->kind == SKD_TYPE_KIND_VECTOR || type->kind == SKD_TYPE_KIND_MATRIX;
+}
+
+SKD_INLINE SKDBool skd_type_is_void(const SKDType* type) {
+	return type->kind == SKD_TYPE_KIND_TUPLE && skd_slice_length(type->parts) == 0;
+}
+
 // Structs, enums and domains all begin with their name.
 SKD_INLINE SKDString skd_type_nominal_name(const SKDType* type) {
 	return type->as.structure.name;
@@ -321,6 +350,10 @@ SKD_INLINE SKDBool skd_arg_has_value(SKDArg arg) {
 	return skd_slice_length(arg.value) != 0;
 }
 
+SKD_INLINE SKDUint64 skd_arg_count(SKDArg arg) {
+	return skd_arg_has_value(arg) ? *skd_slice_data(arg.value) : 0;
+}
+
 SKD_INLINE SKDLength skd_type_contexts_first(const SKDType* signature) {
 	const SKDSignatureType* const info = &signature->as.signature;
 	return (SKDLength)info->arity - info->implicits - info->contexts;
@@ -334,7 +367,7 @@ SKD_INLINE SKDBool skd_type_is_bound(const SKDType* type) {
 	return type->kind == SKD_TYPE_KIND_STRUCT && (type->as.structure.flags & SKD_STRUCT_BOUND);
 }
 
-SKD_INLINE SKDBool skd_type_data(const SKDType* type) {
+SKD_INLINE SKDBool skd_type_has_data(const SKDType* type) {
 	return type->kind == SKD_TYPE_KIND_STRUCT && (type->as.structure.flags & SKD_STRUCT_DATA);
 }
 
@@ -350,15 +383,11 @@ SKD_INLINE SKDBool skd_type_is_const_param(const SKDType* type) {
 	    && skd_type_param_type(type)->kind != SKD_TYPE_KIND_SIGNATURE;
 }
 
-SKD_INLINE SKDBool skd_type_is_constant(SKDArg generic) {
+SKD_INLINE SKDBool skd_arg_is_constant(SKDArg generic) {
 	return skd_type_is_const_param(generic.type) && !skd_arg_has_value(generic);
 }
 
-SKD_INLINE SKDUint64 skd_arg_count(SKDArg arg) {
-	return skd_arg_has_value(arg) ? *skd_slice_data(arg.value) : 0;
-}
-
-SKD_INLINE SKDBool skd_type_counts(const SKDType* param) {
+SKD_INLINE SKDBool skd_type_is_count_param(const SKDType* param) {
 	return skd_type_is_const_param(param) && skd_type_param_type(param) == &SKD_TYPE_U32;
 }
 
@@ -370,12 +399,32 @@ SKD_INLINE SKDBool skd_type_is_handle(const SKDType* type) {
 	return type->kind == SKD_TYPE_KIND_IMAGE || type->kind == SKD_TYPE_KIND_SAMPLER;
 }
 
+SKD_INLINE SKDBool skd_type_is_image(const SKDType* type) {
+	return type->kind == SKD_TYPE_KIND_IMAGE && type->as.image.kind == SKD_IMAGE_STORAGE;
+}
+
+SKD_INLINE SKDBool skd_type_is_texture(const SKDType* type) {
+	return type->kind == SKD_TYPE_KIND_IMAGE && type->as.image.kind == SKD_IMAGE_TEXTURE;
+}
+
+SKD_INLINE SKDBool skd_type_is_sampled(const SKDType* type) {
+	return type->kind == SKD_TYPE_KIND_IMAGE && type->as.image.kind == SKD_IMAGE_SAMPLED;
+}
+
+SKD_INLINE SKDBool skd_type_is_mipmapped(const SKDType* type) {
+	return type->kind == SKD_TYPE_KIND_IMAGE && !skd_type_is_image(type)
+	    && !type->as.image.multisampled;
+}
+
 SKD_INLINE const SKDType* skd_type_space_of(const SKDType* reference) {
 	return skd_slice_load(reference->parts, 1);
 }
 
-SKD_INLINE SKDBool skd_type_in(const SKDType* reference, SKDSpace space) {
-	const SKDType* const part = skd_type_space_of(reference);
+SKD_INLINE SKDBool skd_type_in(const SKDType* type, SKDSpace space) {
+	if (type->kind != SKD_TYPE_KIND_REFERENCE) {
+		return false;
+	}
+	const SKDType* const part = skd_type_space_of(type);
 	return part->kind == SKD_TYPE_KIND_SPACE && part->as.space == space;
 }
 
@@ -388,7 +437,7 @@ SKD_INLINE SKDBool skd_type_is_generic(const SKDType* type) {
 	return (type->flags & SKD_TYPE_GENERIC) != 0;
 }
 
-SKD_INLINE SKDBool skd_type_handles(const SKDType* type) {
+SKD_INLINE SKDBool skd_type_has_handles(const SKDType* type) {
 	return (type->flags & SKD_TYPE_HANDLES) != 0;
 }
 
@@ -400,7 +449,7 @@ SKD_INLINE SKDUint8 skd_type_heap(const SKDType* type) {
 	return type->heap;
 }
 
-SKD_INLINE SKDBool skd_type_texels(const SKDType* type) {
+SKD_INLINE SKDBool skd_type_texels_valid(const SKDType* type) {
 	return (type->flags & SKD_TYPE_TEXELS) != 0;
 }
 
@@ -415,14 +464,6 @@ SKD_INLINE SKDUint32 skd_type_scalars(const SKDType* type) {
 
 SKD_INLINE SKDUint32 skd_type_kind_mask(const SKDType* type) {
 	return type->contents >> SKD_TYPE_CONTENT_KINDS;
-}
-
-SKD_INLINE SKDBool skd_type_is_sampled(const SKDType* type) {
-	return type->kind == SKD_TYPE_KIND_IMAGE && type->as.image.kind == SKD_IMAGE_SAMPLED;
-}
-
-SKD_INLINE SKDBool skd_type_is_mipmapped(const SKDType* image) {
-	return image->as.image.kind != SKD_IMAGE_STORAGE && !image->as.image.multisampled;
 }
 
 SKD_API SKDBool skd_type_fits_handle(const SKDType* handle, const SKDType* bits);
@@ -500,7 +541,15 @@ SKD_API SKDBool skd_type_component(const SKDType* type, SKDScalarType* scalar);
 SKD_API SKDScalarType skd_type_scalar_of(const SKDType* type);
 
 SKD_INLINE SKDBool skd_type_lane(const SKDType* type, SKDScalarType* scalar) {
-	return type->kind != SKD_TYPE_KIND_MATRIX && skd_type_component(type, scalar);
+	return skd_type_is_lane(type) && skd_type_component(type, scalar);
+}
+
+SKD_INLINE SKDArg skd_type_count_arg(const SKDType* type) {
+	return *skd_slice_data(type->args);
+}
+
+SKD_INLINE SKDBool skd_type_has_count(const SKDType* type) {
+	return skd_arg_has_value(skd_type_count_arg(type));
 }
 
 SKD_INLINE SKDUint32 skd_type_count(const SKDType* type, SKDLength index) {
@@ -521,8 +570,16 @@ SKD_INLINE SKDUint32 skd_type_rows(const SKDType* matrix) {
 	return skd_type_lanes(*skd_slice_data(matrix->parts));
 }
 
+SKD_INLINE const SKDType* skd_type_key(const SKDType* table) {
+	return *skd_slice_data(table->parts);
+}
+
+SKD_INLINE const SKDType* skd_type_texel_type(const SKDType* image) {
+	return *skd_slice_data(image->parts);
+}
+
 SKD_INLINE SKDScalarType skd_type_texel(const SKDType* image) {
-	return skd_slice_data(image->parts)[0]->as.scalar;
+	return skd_type_texel_type(image)->as.scalar;
 }
 
 SKD_INLINE SKDUint32 skd_type_layers(const SKDType* image) {
@@ -539,8 +596,7 @@ SKD_API const SKDType* skd_type_elem(const SKDType* type);
 SKD_API const SKDType* skd_type_member(const SKDType* type, SKDLength index);
 
 SKD_INLINE const SKDType* skd_type_unarray(const SKDType* type) {
-	const SKDBool array = type->kind == SKD_TYPE_KIND_ARRAY || type->kind == SKD_TYPE_KIND_TABLE;
-	return array ? type->as.innermost : type;
+	return skd_type_is_sequence(type) ? type->as.innermost : type;
 }
 SKD_API SKDLength skd_type_name_count(const SKDType* nominal);
 SKD_API SKDString skd_type_name(const SKDType* nominal, SKDLength index);
@@ -592,16 +648,36 @@ SKD_INLINE const SKDType* skd_type_nonref(const SKDType* type) {
 }
 
 SKD_INLINE const SKDType* skd_type_underlying(const SKDType* type) {
-	return type->kind == SKD_TYPE_KIND_ENUM || type->kind == SKD_TYPE_KIND_DOMAIN
-		? *skd_slice_data(type->parts)
-		: type;
+	return skd_type_is_key(type) ? *skd_slice_data(type->parts) : type;
 }
 
 SKD_API SKDSint32 skd_type_domain_compare(SKDScalarType scalar, SKDUint64 a, SKDUint64 b);
 
-SKD_INLINE SKDBool skd_type_is_float(const SKDType* type) {
+SKD_INLINE SKDBool skd_type_is_scalar_kind(const SKDType* type, SKDScalarKind kind) {
 	SKDScalarType scalar;
-	return skd_type_component(type, &scalar) && scalar.kind == SKD_SCALAR_KIND_FLOAT;
+	return skd_type_component(skd_type_underlying(type), &scalar) && scalar.kind == kind;
+}
+
+SKD_INLINE SKDBool skd_type_is_bool(const SKDType* type) {
+	return skd_type_is_scalar_kind(type, SKD_SCALAR_KIND_BOOL);
+}
+
+SKD_INLINE SKDBool skd_type_is_signed(const SKDType* type) {
+	return skd_type_is_scalar_kind(type, SKD_SCALAR_KIND_SINT);
+}
+
+SKD_INLINE SKDBool skd_type_is_unsigned(const SKDType* type) {
+	return skd_type_is_scalar_kind(type, SKD_SCALAR_KIND_UINT);
+}
+
+SKD_INLINE SKDBool skd_type_is_int(const SKDType* type) {
+	SKDScalarType scalar;
+	return skd_type_component(skd_type_underlying(type), &scalar)
+	    && (scalar.kind == SKD_SCALAR_KIND_SINT || scalar.kind == SKD_SCALAR_KIND_UINT);
+}
+
+SKD_INLINE SKDBool skd_type_is_float(const SKDType* type) {
+	return skd_type_is_scalar_kind(type, SKD_SCALAR_KIND_FLOAT);
 }
 
 SKD_INLINE SKDUint64 skd_type_domain_advance(SKDUint64 position, SKDUint64 span) {
@@ -616,11 +692,11 @@ SKD_API SKDBool skd_type_enum_find(const SKDType* enumeration, SKDSint64 value,
                                    SKDUint64* position);
 SKD_API SKDBool skd_type_index(SKDContext* ctx, const SKDAllocator* allocator, SKDType* type);
 
-SKD_INLINE SKDBool skd_type_unsized(const SKDType* type) {
+SKD_INLINE SKDBool skd_type_is_unsized(const SKDType* type) {
 	if (type->kind != SKD_TYPE_KIND_ARRAY || skd_slice_length(type->args) == 0) {
 		return false;
 	}
-	const SKDArg count = skd_slice_load(type->args, 0);
+	const SKDArg count = skd_type_count_arg(type);
 	return skd_arg_has_value(count) && skd_arg_count(count) == 0;
 }
 

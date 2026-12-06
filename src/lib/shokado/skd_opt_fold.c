@@ -154,7 +154,7 @@ static void skd_opt_fold_materialize(SKDOptFold* fold, SKDIRSlot* slot) {
 	if (!constant || type->kind != SKD_TYPE_KIND_VECTOR || !skd_ir_is_none(pass->replace[result])) {
 		return;
 	}
-	const SKDType* const lane = *skd_slice_data(type->parts);
+	const SKDType* const lane = skd_type_member(type, 0);
 	const SKDUint32 n_lanes = skd_type_lanes(type);
 	for (SKDUint32 i = 0; i < n_lanes; i++) {
 		lanes[i] = skd_ir_eval_literal(&fold->eval, lane, skd_const_lane(constant, i));

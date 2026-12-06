@@ -27,7 +27,7 @@ static void skd_lower_atomic_visit(SKDIRPass* pass, SKDIRBlock* block, SKDLength
 		skd_ir_operand(inst, 0), skd_ir_operand(inst, 1), skd_ir_literal(wider),
 		skd_ir_operand(inst, n_operands - 1)
 	};
-	if (load && skd_type_scalar_of(type).kind == SKD_SCALAR_KIND_FLOAT) {
+	if (load && skd_type_is_float(type)) {
 		operands[1] = skd_ir_literal_of(type, skd_f32_bits(-0.0f));
 		skd_lower_rebuild(pass, slot, SKD_IR_ATOMICFADD, operands, 4);
 	} else if (load) {

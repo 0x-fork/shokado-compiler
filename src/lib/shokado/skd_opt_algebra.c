@@ -974,7 +974,6 @@ static SKDBool skd_opt_algebra_is_empty_if(const SKDIRFunction* fn, const SKDIRI
 static void skd_opt_algebra_simplify_phi(SKDOptAlgebra* algebra, const SKDOptAlgebraSite* site) {
 	const SKDIRFunction* const fn = algebra->pass.function;
 	const SKDIRInst* const owner = site->owner;
-	const SKDTypeKind kind = site->type->kind;
 	SKDOptTerm only = { SKD_IR_NONE, SKD_NULLPTR };
 	SKDLength n_distinct = 0;
 	for skd_slice_enumerate(i, skd_ir_operands(site->inst)) {
@@ -989,7 +988,7 @@ static void skd_opt_algebra_simplify_phi(SKDOptAlgebra* algebra, const SKDOptAlg
 	if (n_distinct == 1 && skd_opt_algebra_is_in_scope(algebra, only)) {
 		skd_opt_algebra_replace(algebra, site, only);
 		return;
-	} else if (kind != SKD_TYPE_KIND_SCALAR && kind != SKD_TYPE_KIND_VECTOR) {
+	} else if (!skd_type_is_lane(site->type)) {
 		return;
 	} else if (!skd_opt_algebra_is_empty_if(fn, owner)) {
 		return;

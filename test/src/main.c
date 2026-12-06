@@ -353,7 +353,7 @@ static SKDBool main_reflect(Suite* suite, MainShaders* shaders, const SKDIRFunct
 		                   && main_is_f32(skd_type_member(type, 1), 1);
 		const SKDBool floats = use == MAIN_FLOATS && binding.kind == SKD_IR_BIND_STORAGE
 		                    && (binding.number >= 2
-		                     || (skd_type_unsized(type) && main_is_f32(skd_type_elem(type), 1)));
+		                     || (skd_type_is_unsized(type) && main_is_f32(skd_type_elem(type), 1)));
 		const SKDBool storage = binding.kind == SKD_IR_BIND_IMAGE && type->kind == SKD_TYPE_KIND_IMAGE
 		                     && type->as.image.kind == SKD_IMAGE_STORAGE
 		                     && type->as.image.dimensions == 2 && !type->as.image.layered

@@ -322,7 +322,7 @@ SKDUint64 skd_const_number(const SKDType* type, SKDSint64 number) {
 	const SKDUint64 real = skd_f32_bits((SKDFloat32)number);
 	if (param && skd_const_floating(type)) {
 		return skd_const_pack(real, skd_const_round(&SKD_TYPE_F16, real));
-	} else if (!param && skd_type_scalar_of(type).kind == SKD_SCALAR_KIND_FLOAT) {
+	} else if (!param && skd_type_is_float(type)) {
 		return skd_const_round(type, real);
 	}
 	return (SKDUint64)number;
@@ -343,7 +343,7 @@ SKDStatus skd_const_lookup(SKDContext* ctx, const SKDAllocator* allocator, const
                            const SKDConst* key, SKDConst* result, SKDString* error)
 {
 	const SKDType* const from = table->type;
-	const SKDType* const keys = skd_slice_load(from->parts, 0);
+	const SKDType* const keys = skd_type_key(from);
 	const SKDType* const elem = skd_type_elem(from);
 	const SKDLength length = skd_const_count(elem);
 	SKDUint64 position = 0;
@@ -361,7 +361,7 @@ SKDStatus skd_const_lookup(SKDContext* ctx, const SKDAllocator* allocator, const
 SKDBool skd_const_swizzle(SKDContext* ctx, const SKDAllocator* allocator, const SKDConst* base,
                           SKDString components, const SKDType* type, SKDConst* result)
 {
-	const SKDBool real = skd_type_scalar_of(base->type).kind == SKD_SCALAR_KIND_FLOAT;
+	const SKDBool real = skd_type_is_float(base->type);
 	const SKDUint64 one = real ? skd_f32_bits(1.0f) : 1;
 	if (!skd_const_init(ctx, result, allocator, type)) {
 		return false;

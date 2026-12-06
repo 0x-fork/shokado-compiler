@@ -25,7 +25,7 @@ static SKDBool skd_opt_ifconv_speculates(const SKDIRPass* pass, const SKDIRInst*
 		while (source && skd_ir_opcode(source) == SKD_IR_ACCESS) {
 			const SKDIRValue base = skd_ir_index(source, 0);
 			const SKDType* const type = skd_type_nonref(skd_ir_value_type(fn, base));
-			if (!skd_ir_is_constant(fn, source, 1) || skd_type_unsized(type)) {
+			if (!skd_ir_is_constant(fn, source, 1) || skd_type_is_unsized(type)) {
 				return false;
 			}
 			source = skd_ir_value_def(fn, base);
@@ -61,8 +61,7 @@ static SKDBool skd_opt_ifconv_is_convertible(const SKDIRPass* pass, const SKDIRB
 		return false;
 	}
 	for (SKDLength i = 0; i < n_phis; i++) {
-		const SKDTypeKind kind = skd_ir_value_type(fn, skd_ir_result(phis[i].inst))->kind;
-		if (kind != SKD_TYPE_KIND_SCALAR && kind != SKD_TYPE_KIND_VECTOR) {
+		if (!skd_type_is_lane(skd_ir_value_type(fn, skd_ir_result(phis[i].inst)))) {
 			return false;
 		}
 	}

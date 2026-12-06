@@ -3,11 +3,13 @@
 
 #include "skd_common.h"
 #include "skd_const.h"
+#include "bto_parse.h"
 
 SKD_EXTERN_C_BEGIN
 
 typedef struct BTOAffineSpan    BTOAffineSpan;
 typedef struct BTOAffineSet     BTOAffineSet;
+typedef struct BTOAffineSlotRow BTOAffineSlotRow;
 typedef struct BTOAffineTerm    BTOAffineTerm;
 typedef struct BTOAffine        BTOAffine;
 typedef struct BTOAffineUnknown BTOAffineUnknown;
@@ -43,6 +45,16 @@ struct BTOAffineSet {
 	SKDBool                                 inexact;
 	SKDArray(BTOAffineSpan, SKD_TYPE_SPANS) spans;
 };
+
+struct BTOAffineSlotRow {
+	SKDUint32    kinds;
+	SKDUint32    brackets;
+	SKDLength    arg;
+	BTOAffineSet counts;
+	SKDString    message;
+};
+
+extern const BTOAffineSlotRow BTO_AFFINE_SLOTS[];
 
 struct BTOAffineTerm {
 	SKDUint32 unknown;
@@ -90,7 +102,7 @@ BTOAffineSet bto_affine_union(const BTOAffineSet* a, const BTOAffineSet* b);
 SKDBool bto_affine_within(const BTOAffineSet* inner, const BTOAffineSet* outer);
 void bto_affine_print(SKDStream* stream, const BTOAffineSet* set, SKDSint64 top);
 BTOAffineSet bto_affine_relation(SKDOperator op, SKDBool negate);
-BTOAffineSet bto_affine_counts(BTOAffineSlot slot);
+BTOAffineSlot bto_affine_bracket_slot(BTOBracket bracket);
 BTOAffineSet bto_affine_values(const SKDType* param);
 BTOAffineSet bto_affine_range(SKDContext* ctx, const SKDType* owner, SKDUint32 index);
 void bto_affine_ranges_of(SKDContext* ctx, const SKDType* owner, BTOAffineSet* sets);

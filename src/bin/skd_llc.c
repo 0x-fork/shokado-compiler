@@ -125,7 +125,7 @@ static SKDBool field_parse(SKDString text, FeatureField* field) {
 
 static SKDBool value_parse(const SKDType* type, SKDString text, SKDUint64* lane) {
 	const SKDType* const underlying = skd_type_underlying(type);
-	const SKDBool real = skd_type_scalar_of(underlying).kind == SKD_SCALAR_KIND_FLOAT;
+	const SKDBool real = skd_type_is_float(underlying);
 	const SKDBool negative = skd_string_at(text, 0) == '-';
 	const SKDString digits = skd_string_drop(text, negative);
 	SKDUint64 magnitude = 0;

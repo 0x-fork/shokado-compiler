@@ -12,7 +12,7 @@ struct SKDLowerInputs {
 
 static SKDBool skd_lower_inputs_is_empty(const SKDType* type) {
 	const SKDType* const pointee = skd_type_nonref(type);
-	return pointee->kind == SKD_TYPE_KIND_STRUCT && !skd_type_data(pointee);
+	return pointee->kind == SKD_TYPE_KIND_STRUCT && !skd_type_has_data(pointee);
 }
 
 // call f, a, e, b -> call f, a, b for parameters e of structs with no data

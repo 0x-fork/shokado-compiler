@@ -303,7 +303,7 @@ static const SKDUint32 SKD_SPIRV_STAGES[] = {
 };
 
 static const SKDUint8 SKD_SPIRV_FORMATS[] = {
-#define SKD(name, spirv_format, glsl_format) spirv_format,
+#define SKD(name, text, literal, least, spirv_format, ...) spirv_format,
 #include "tab/scalar_kind.inl"
 };
 
@@ -631,7 +631,7 @@ static SKDUint32 skd_spirv_helper(SKDSPIRV* spirv, SKDUint32 type);
 static SKDUint32 skd_spirv_image(SKDSPIRV* spirv, const SKDType* type, SKDUint32 format,
                                  SKDUint32 depth)
 {
-	const SKDBool sampled = type->as.image.kind != SKD_IMAGE_STORAGE;
+	const SKDBool sampled = !skd_type_is_image(type);
 	const SKDBool cube = type->as.image.dimensions == 6;
 	const SKDUint32 texel = skd_spirv_scalar(spirv, skd_type_texel(type), SKD_SPV_NO_LAYOUT);
 	const SKDUint32 words[7] = {
@@ -790,7 +790,7 @@ static SKDUint32 skd_spirv_type(SKDSPIRV* spirv, const SKDType* type, SKDSPIRVLa
 			skd_spirv_type(spirv, skd_type_member(type, 0), layout), skd_type_cols(type)
 		};
 		return skd_spirv_intern_type(spirv, SKD_SPV_OP_TYPE_MATRIX, words, 2);
-	} else if (type->kind == SKD_TYPE_KIND_ARRAY || type->kind == SKD_TYPE_KIND_TABLE) {
+	} else if (skd_type_is_sequence(type)) {
 		return skd_spirv_array(spirv, type, layout);
 	} else if (type->kind == SKD_TYPE_KIND_STRUCT) {
 		return skd_spirv_struct(spirv, type, layout);
@@ -799,7 +799,7 @@ static SKDUint32 skd_spirv_type(SKDSPIRV* spirv, const SKDType* type, SKDSPIRVLa
 	} else if (type->kind == SKD_TYPE_KIND_REFERENCE) {
 		const SKDUint32 pointee = skd_spirv_type(spirv, skd_type_nonref(type), SKD_SPV_NO_LAYOUT);
 		return skd_spirv_pointer(spirv, SKD_SPV_FUNCTION, pointee);
-	} else if (type->kind == SKD_TYPE_KIND_IMAGE || type->kind == SKD_TYPE_KIND_SAMPLER) {
+	} else if (skd_type_is_handle(type)) {
 		if (type->kind == SKD_TYPE_KIND_SAMPLER && !spirv->environment->vulkan) {
 			return skd_spirv_fail(spirv,
 				"OpenGL has no separate samplers and binds '[sampled; N]T' instead");
@@ -817,7 +817,7 @@ static SKDUint32 skd_spirv_opaque(SKDSPIRV* spirv, const SKDType* type, SKDUint3
 		return skd_spirv_intern_type(spirv, SKD_SPV_OP_TYPE_SAMPLER, SKD_NULLPTR, 0);
 	}
 	const SKDUint32 image = skd_spirv_image(spirv, type, format, depth);
-	return type->as.image.kind == SKD_IMAGE_SAMPLED
+	return skd_type_is_sampled(type)
 		? skd_spirv_intern_type(spirv, SKD_SPV_OP_TYPE_SAMPLED_IMAGE, &image, 1)
 		: image;
 }
@@ -1225,7 +1225,7 @@ static SKDSPIRVIndex skd_spirv_index_of(SKDSPIRV* spirv, const SKDIRInst* inst, 
 		return skd_agg(SKDSPIRVIndex){ 0, spirv->values[value].id, type, 0 };
 	}
 	const SKDType* const type = skd_type_nonref(skd_spirv_operand_type(spirv, inst, 0));
-	const SKDUint64 length = skd_type_unsized(type) ? 0x100000000u : skd_type_length(type);
+	const SKDUint64 length = skd_type_is_unsized(type) ? 0x100000000u : skd_type_length(type);
 	const SKDIRLiteral literal =
 		skd_ir_operand_literal(spirv->base.module, spirv->base.function, inst, at);
 	SKDScalarType scalar = skd_type_underlying(literal.type)->as.scalar;
@@ -1656,7 +1656,7 @@ static SKDUint32 skd_spirv_combined_of(SKDSPIRV* spirv, SKDIRValue value, SKDUin
 static SKDUint32 skd_spirv_image_of(SKDSPIRV* spirv, SKDIRValue value) {
 	const SKDSPIRVValue* const record = &spirv->values[value];
 	const SKDType* const type = skd_spirv_type_of(spirv, value);
-	const SKDBool storage = type->as.image.kind == SKD_IMAGE_STORAGE;
+	const SKDBool storage = skd_type_is_image(type);
 	const SKDUint32 image = skd_spirv_image(spirv, type, record->format, record->depth);
 	if (skd_spirv_is_combined(spirv, value)) {
 		const SKDUint32 sampled = skd_spirv_combined_of(spirv, value, image);
@@ -1676,7 +1676,7 @@ static void skd_spirv_texel(SKDSPIRV* spirv, const SKDIRInst* inst) {
 	const SKDUint32 image = skd_spirv_image_of(spirv, source);
 	const SKDUint32 coordinate = skd_spirv_operand(spirv, inst, 1);
 	const SKDBool ms = type->as.image.multisampled;
-	const SKDBool fetch = type->as.image.kind != SKD_IMAGE_STORAGE;
+	const SKDBool fetch = !skd_type_is_image(type);
 	const SKDType i32 = skd_type_scalar(SKD_SCALAR_KIND_SINT, 32);
 	SKDUint32 sample = 0;
 	if (ms || (!store && n_operands == 3)) {
@@ -2340,10 +2340,7 @@ static SKDBool skd_spirv_mark_uses(void* udata, SKDIRInst* inst) {
 	SKDUint64 parts = 0;
 	if (opcode == SKD_IR_SELECT) {
 		const SKDType* const type = skd_type_underlying(skd_ir_value_type(fn, skd_ir_result(inst)));
-		parts = type->kind == SKD_TYPE_KIND_SCALAR || type->kind == SKD_TYPE_KIND_VECTOR
-		     || skd_type_is_handle(type)
-			? 0
-			: type->nodes;
+		parts = skd_type_is_lane(type) || skd_type_is_handle(type) ? 0 : type->nodes;
 	} else if (opcode == SKD_IR_LOAD || opcode == SKD_IR_STORE) {
 		const SKDType* const type = opcode == SKD_IR_STORE
 			? skd_spirv_operand_type(spirv, inst, 1)
@@ -2433,7 +2430,7 @@ static void skd_spirv_function(SKDSPIRV* spirv, SKDUint32 function_id) {
 		const SKDUint32 param_id = skd_spirv_id(spirv);
 		ids[i + 1] = param_id;
 		types[i + 1] = skd_spirv_type(spirv, param, SKD_SPV_NO_LAYOUT);
-		if (param->kind == SKD_TYPE_KIND_REFERENCE && skd_type_in(param, SKD_SPACE_IMAGE)) {
+		if (skd_type_in(param, SKD_SPACE_IMAGE)) {
 			skd_spirv_fail(spirv, "the SPIR-V target cannot pass texels to functions");
 		} else if (param->kind == SKD_TYPE_KIND_REFERENCE) {
 			skd_spirv_record_base(spirv, arg, param_id, SKD_SPV_FUNCTION, SKD_SPV_NO_LAYOUT);

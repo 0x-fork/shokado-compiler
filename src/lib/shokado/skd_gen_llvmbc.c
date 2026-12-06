@@ -645,8 +645,8 @@ static SKDBool skd_llvmbc_in_buffer(const SKDType* reference) {
 static SKDUint32 skd_llvmbc_lower_kind(SKDLLVMBCGen* gen, const SKDType* type) {
 	if (type->kind == SKD_TYPE_KIND_SCALAR) {
 		return skd_llvmbc_scalar(gen, type->as.scalar);
-	} else if (type->kind == SKD_TYPE_KIND_ENUM || type->kind == SKD_TYPE_KIND_DOMAIN) {
-		return skd_llvmbc_lower(gen, *skd_slice_data(type->parts));
+	} else if (skd_type_is_key(type)) {
+		return skd_llvmbc_lower(gen, skd_type_underlying(type));
 	} else if (type->kind == SKD_TYPE_KIND_VECTOR) {
 		const SKDUint32 lane = skd_llvmbc_scalar(gen, skd_type_scalar_of(type));
 		return skd_llvmbc_vector(gen, skd_type_lanes(type), lane);
@@ -654,21 +654,19 @@ static SKDUint32 skd_llvmbc_lower_kind(SKDLLVMBCGen* gen, const SKDType* type) {
 		const SKDUint32 lane = skd_llvmbc_scalar(gen, skd_type_scalar_of(type));
 		const SKDUint32 column = skd_llvmbc_vector(gen, skd_type_rows(type), lane);
 		return skd_llvmbc_array(gen, skd_type_cols(type), column);
-	} else if (type->kind == SKD_TYPE_KIND_ARRAY || type->kind == SKD_TYPE_KIND_TABLE) {
+	} else if (skd_type_is_sequence(type)) {
 		return skd_llvmbc_array(gen, skd_type_length(type), skd_llvmbc_lower(gen, skd_type_elem(type)));
 	} else if (type->kind == SKD_TYPE_KIND_STRUCT) {
 		return skd_llvmbc_lower_struct(gen, type);
 	} else if (type->kind == SKD_TYPE_KIND_REFERENCE) {
 		const SKDType* const target = skd_type_nonref(type);
 		const SKDSpace space = skd_type_space_of(type)->as.space;
-		const SKDType* const held = skd_type_unsized(target) ? skd_type_elem(target) : target;
+		const SKDType* const held = skd_type_is_unsized(target) ? skd_type_elem(target) : target;
 		const SKDBool buffer = skd_llvmbc_in_buffer(type);
 		const SKDUint32 pointee = buffer ? skd_llvmbc_int(gen, 8) : skd_llvmbc_lower(gen, held);
 		return skd_llvmbc_pointer(gen, pointee, gen->target->address_spaces[space]);
 	} else if (type->kind == SKD_TYPE_KIND_TUPLE) {
-		return skd_slice_length(type->parts) == 0
-			? skd_llvmbc_void(gen)
-			: skd_llvmbc_lower_struct(gen, type);
+		return skd_type_is_void(type) ? skd_llvmbc_void(gen) : skd_llvmbc_lower_struct(gen, type);
 	} else if (skd_type_is_handle(type) && gen->target->lower_resource) {
 		return gen->target->lower_resource(gen->udata, type);
 	} else if (skd_type_is_handle(type)) {
@@ -1382,7 +1380,7 @@ SKDUint32 skd_llvmbc_scope(SKDLLVMBCGen* gen, const SKDIRInst* inst, SKDLength a
 // directly. Everything else is indexed after a leading 0.
 static SKDUint64 skd_llvmbc_access(SKDLLVMBCGen* gen, const SKDIRInst* inst, const SKDType* type) {
 	const SKDType* const target = skd_type_nonref(skd_llvmbc_operand_type(gen, inst, 0));
-	const SKDBool unsized = skd_type_unsized(target);
+	const SKDBool unsized = skd_type_is_unsized(target);
 	const SKDUint32 source = skd_llvmbc_lower(gen, unsized ? skd_type_elem(target) : target);
 	const SKDUint32 lowered = skd_llvmbc_lower(gen, type);
 	const SKDUint64 pointer = skd_llvmbc_value(gen, inst, 0);
@@ -1764,7 +1762,7 @@ static SKDUint64 skd_llvmbc_global(SKDLLVMBCGen* gen, SKDUint32 global, const SK
 		return bound;
 	}
 	const SKDType* const target = skd_type_nonref(type);
-	const SKDType* const held = skd_type_unsized(target) ? skd_type_elem(target) : target;
+	const SKDType* const held = skd_type_is_unsized(target) ? skd_type_elem(target) : target;
 	SKDLLVMBCAddress* const address = &gen->addresses[value];
 	address->base = bound;
 	address->global = global;
@@ -2169,7 +2167,7 @@ static void skd_llvmbc_define(SKDLLVMBCGen* gen, SKDUint32 index) {
 	SKDContext* const ctx = gen->base.ctx;
 	const SKDIRFunction* const fn = gen->base.function;
 	const SKDType* const result = skd_type_result(fn->symbol.type);
-	const SKDBool none = result->kind == SKD_TYPE_KIND_TUPLE && skd_slice_length(result->parts) == 0;
+	const SKDBool none = skd_type_is_void(result);
 	const SKDUint32 lowered = skd_llvmbc_lower(gen, result);
 	const SKDUint32* const args = gen->params + gen->body.params.first;
 	const SKDUint32 type = skd_llvmbc_signature(gen, lowered, args, gen->body.params.count);
