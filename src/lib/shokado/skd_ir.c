@@ -2956,9 +2956,12 @@ SKDIRValue skd_ir_trace(const SKDIRFunction* fn, SKDIRValue value, const SKDIROp
 }
 
 static void skd_ir_invariant_mark(SKDBitset* marked, SKDVec(SKDIRValue)* work, SKDContext* ctx,
-                                  SKDIRValue value)
+                                  const SKDIRInst* inst, SKDLength index)
 {
-	if (value != SKD_IR_VALUE_NONE && !skd_bitset_test(marked, value)) {
+	const SKDIRValue value = skd_ir_index(inst, index);
+	if (!skd_ir_is_literal_at(inst, index) && value != SKD_IR_VALUE_NONE
+	 && !skd_bitset_test(marked, value))
+	{
 		skd_bitset_mark(marked, value);
 		skd_vec_push(ctx, *work, value);
 	}
@@ -2973,10 +2976,10 @@ static void skd_ir_invariant_mark(SKDBitset* marked, SKDVec(SKDIRValue)* work, S
 SKDBitset skd_ir_invariant_values(const SKDIRFunction* fn, SKDContext* ctx) {
 	SKDBitset marked = { SKD_NULLPTR, SKD_NULLPTR, 0 };
 	SKDBool any = false;
-	if (fn->stage == SKD_IR_STAGE_VERTEX) {
-		for skd_slice_each(const SKDIRBinding, elem, fn->outputs) {
-			any = any || skd_ir_bind_invariant(*elem);
-		}
+	for (SKDLength n = fn->stage == SKD_IR_STAGE_VERTEX ? skd_slice_length(fn->outputs) : 0, i = 0;
+	     i < n; i++)
+	{
+		any = any || skd_ir_bind_invariant(skd_slice_load(fn->outputs, i));
 	}
 	if (!any) {
 		return marked;
@@ -2991,18 +2994,15 @@ SKDBitset skd_ir_invariant_values(const SKDIRFunction* fn, SKDContext* ctx) {
 			{
 				continue;
 			}
-			const SKDIRValue ret = skd_ir_index(inst, 0);
-			const SKDIRInst* const def = skd_ir_value_def(fn, ret);
-			if (def && skd_ir_opcode(def) == SKD_IR_CONSTRUCT) {
-				for skd_slice_enumerate(i, fn->outputs) {
-					if (skd_ir_bind_invariant(skd_slice_load(fn->outputs, i))
-					 && !skd_ir_is_literal_at(def, i))
-					{
-						skd_ir_invariant_mark(&marked, &work, ctx, skd_ir_index(def, i));
-					}
+			const SKDIRInst* const def = skd_ir_value_def(fn, skd_ir_index(inst, 0));
+			if (!def || skd_ir_opcode(def) != SKD_IR_CONSTRUCT) {
+				skd_ir_invariant_mark(&marked, &work, ctx, inst, 0);
+				continue;
+			}
+			for skd_slice_enumerate(i, fn->outputs) {
+				if (skd_ir_bind_invariant(skd_slice_load(fn->outputs, i))) {
+					skd_ir_invariant_mark(&marked, &work, ctx, def, i);
 				}
-			} else {
-				skd_ir_invariant_mark(&marked, &work, ctx, ret);
 			}
 		}
 	}
@@ -3012,21 +3012,19 @@ SKDBitset skd_ir_invariant_values(const SKDIRFunction* fn, SKDContext* ctx) {
 		if (!def) {
 			continue;
 		}
-		const SKDIRValues operands = skd_ir_operands(def);
-		for skd_slice_enumerate(i, operands) {
-			if (!skd_ir_is_literal_at(def, i)) {
-				skd_ir_invariant_mark(&marked, &work, ctx, skd_slice_load(operands, i));
-			}
+		for skd_slice_enumerate(i, skd_ir_operands(def)) {
+			skd_ir_invariant_mark(&marked, &work, ctx, def, i);
 		}
-		if (skd_ir_opcode(def) == SKD_IR_ALLOCA) {
-			for skd_slice_each(SKDIRBlock* const, block, fn->blocks) {
-				for skd_slice_each(const SKDIRSlot, elem, (*block)->insts) {
-					const SKDIRInst* const inst = elem->inst;
-					if (skd_ir_opcode(inst) == SKD_IR_STORE && !skd_ir_is_literal_at(inst, 1)
-					 && skd_ir_handle_root(fn, skd_ir_index(inst, 0)) == value)
-					{
-						skd_ir_invariant_mark(&marked, &work, ctx, skd_ir_index(inst, 1));
-					}
+		if (skd_ir_opcode(def) != SKD_IR_ALLOCA) {
+			continue;
+		}
+		for skd_slice_each(SKDIRBlock* const, block, fn->blocks) {
+			for skd_slice_each(const SKDIRSlot, elem, (*block)->insts) {
+				const SKDIRInst* const inst = elem->inst;
+				if (skd_ir_opcode(inst) == SKD_IR_STORE
+				 && skd_ir_handle_root(fn, skd_ir_index(inst, 0)) == value)
+				{
+					skd_ir_invariant_mark(&marked, &work, ctx, inst, 1);
 				}
 			}
 		}

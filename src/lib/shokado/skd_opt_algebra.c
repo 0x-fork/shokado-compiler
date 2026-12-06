@@ -121,13 +121,10 @@ static SKDBool skd_opt_algebra_allows(const SKDOptAlgebra* algebra, SKDUint32 fa
 	const SKDIRBlock* const block = skd_opt_algebra_is_counted(algebra, other)
 		? algebra->sites[other.operand.word].block
 		: SKD_NULLPTR;
-	if (wanted != 0 && skd_bitset_length(&algebra->invariant) != 0
-	 && skd_opt_algebra_is_counted(algebra, other)
-	 && skd_bitset_test(&algebra->invariant, other.operand.word))
-	{
-		return false;
-	}
-	return (fast & wanted) == wanted && (!block || (skd_ir_block_fast(block) & wanted) == wanted);
+	const SKDUint32 other_fast = !block
+		? wanted
+		: (skd_ir_is_invariant(&algebra->invariant, other.operand.word) ? 0 : skd_ir_block_fast(block));
+	return (fast & wanted) == wanted && (other_fast & wanted) == wanted;
 }
 
 static void skd_opt_algebra_replace(SKDOptAlgebra* algebra, const SKDOptAlgebraSite* site,
@@ -1049,10 +1046,7 @@ static void skd_opt_algebra_insts(SKDIRPass* pass, SKDIRBlock* block) {
 		 && !skd_ir_pass_generic(pass, inst))
 		{
 			const SKDType* const type = skd_ir_value_type(fn, result);
-			const SKDUint32 inst_fast = skd_bitset_length(&algebra->invariant) != 0
-			                         && skd_bitset_test(&algebra->invariant, result)
-				? 0
-				: fast;
+			const SKDUint32 inst_fast = skd_ir_is_invariant(&algebra->invariant, result) ? 0 : fast;
 			const SKDOptAlgebraSite site = {
 				block, insertion, slot, inst, result, type, inst_fast, owner
 			};

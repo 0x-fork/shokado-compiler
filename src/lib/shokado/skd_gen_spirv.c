@@ -2312,18 +2312,12 @@ static void skd_spirv_block(SKDSPIRV* spirv, const SKDIRBlock* block, SKDLength 
 		for (SKDLength n = skd_slice_length(block->insts), i = from; i < n; i++) {
 			const SKDIRInst* const inst = skd_slice_addr(block->insts, i)->inst;
 			const SKDIROpcode opcode = skd_ir_opcode(inst);
-			const SKDIRValue result = skd_ir_result(inst);
-			const SKDBool strict = skd_bitset_length(&spirv->invariant) != 0
-			                    && result != SKD_IR_VALUE_NONE
-			                    && skd_bitset_test(&spirv->invariant, result);
-			const SKDUint32 inst_fast = strict ? 0 : fast;
+			const SKDBool strict = skd_ir_is_invariant(&spirv->invariant, skd_ir_result(inst));
 			const SKDUint32 inst_mode = strict ? skd_spirv_fast_math(spirv, 0) : mode;
 			const SKDBool math = SKD_IR_OPCODES[opcode].kinds == SKD_KINDS_FLOAT;
-			if (strict) {
-				spirv->preserve = true;
-			}
+			spirv->preserve = spirv->preserve || strict;
 			spirv->fast_math = math ? inst_mode : spirv->fast_math_default;
-			spirv->fast = inst_fast;
+			spirv->fast = strict ? 0 : fast;
 			skd_spirv_inst(spirv, inst, after);
 			after = opcode == SKD_IR_IF || opcode == SKD_IR_LOOP
 				? opcode

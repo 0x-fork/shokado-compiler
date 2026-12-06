@@ -1457,8 +1457,7 @@ static void skd_glsl_define(SKDGLSL* glsl, SKDStream* stream, const SKDGLSLFrame
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
 	const SKDIRValue result = skd_ir_result(inst);
 	const SKDType* const type = skd_glsl_type_of(glsl, result);
-	const SKDUint32 fast =
-		skd_bitset_length(&glsl->invariant) != 0 && skd_bitset_test(&glsl->invariant, result)
+	const SKDUint32 fast = skd_ir_is_invariant(&glsl->invariant, result)
 		? 0
 		: skd_gen_math(glsl->base.options, block->fast);
 	if (!result) {
@@ -1790,16 +1789,16 @@ static void skd_glsl_main(SKDGLSL* glsl) {
 			continue;
 		}
 		skd_glsl_require(glsl, SKD_GLSL_BUILTINS[binding.number].extension, true);
+		const SKDString name = SKD_GLSL_BUILTINS[binding.number].name;
 		if (field->kind == SKD_TYPE_KIND_ARRAY) {
-			const SKDUint64 length = skd_type_length(field);
-			if (skd_ir_bind_invariant(binding)) {
-				skd_stream_print(globals, SKD_STRING("invariant "));
-			}
-			skd_stream_print(globals, SKD_STRING("out "));
+			const SKDString qual = skd_ir_bind_invariant(binding)
+				? SKD_STRING("invariant out ")
+				: SKD_STRING("out ");
+			skd_stream_print(globals, qual);
 			skd_glsl_type(glsl, globals, skd_type_elem(field));
-			skd_fmt(globals, " {}[{}];\n", SKD_GLSL_BUILTINS[binding.number].name, length);
+			skd_fmt(globals, " {}[{}];\n", name, skd_type_length(field));
 		} else if (skd_ir_bind_invariant(binding)) {
-			skd_fmt(globals, "invariant {};\n", SKD_GLSL_BUILTINS[binding.number].name);
+			skd_fmt(globals, "invariant {};\n", name);
 		} else if (binding.number == SKD_IR_BUILTIN_DEPTH && depth != SKD_IR_DEPTH_ANY) {
 			skd_glsl_require(glsl, SKD_GEN_EXT_CONSERVATIVE_DEPTH, true);
 			skd_fmt(globals, "layout({}) out float gl_FragDepth;\n", SKD_GLSL_DEPTHS[depth]);

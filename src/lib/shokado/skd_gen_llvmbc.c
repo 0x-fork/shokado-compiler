@@ -2129,10 +2129,7 @@ static void skd_llvmbc_translate_block(SKDLLVMBCGen* gen, const SKDIRBlock* bloc
 		for (SKDLength n = skd_slice_length(block->insts), i = from; i < n; i++) {
 			const SKDIRInst* const inst = skd_slice_addr(block->insts, i)->inst;
 			const SKDIROpcode opcode = skd_ir_opcode(inst);
-			const SKDIRValue result = skd_ir_result(inst);
-			const SKDBool strict = skd_bitset_length(&gen->invariant) != 0
-			                    && result != SKD_IR_VALUE_NONE
-			                    && skd_bitset_test(&gen->invariant, result);
+			const SKDBool strict = skd_ir_is_invariant(&gen->invariant, skd_ir_result(inst));
 			gen->fast = strict ? 0 : flags;
 			gen->math = strict ? 0 : fast;
 			skd_llvmbc_translate_inst(gen, inst, after);

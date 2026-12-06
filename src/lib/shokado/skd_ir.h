@@ -943,6 +943,10 @@ SKD_API SKDIRValue skd_ir_trace(const SKDIRFunction* function, SKDIRValue value,
 // Return a scratch bitset marking every value in 'fn' that contributes to an invariant vertex
 // output, or an empty bitset when 'fn' has none. Release with skd_release_scratch_bitset.
 SKD_API SKDBitset skd_ir_invariant_values(const SKDIRFunction* fn, SKDContext* ctx);
+
+SKD_INLINE SKDBool skd_ir_is_invariant(const SKDBitset* invariant, SKDIRValue value) {
+	return value < skd_bitset_length(invariant) && skd_bitset_test(invariant, value);
+}
 SKD_API SKDIRValue skd_ir_handle_root(const SKDIRFunction* fn, SKDIRValue pointer);
 SKD_API const SKDIRInst* skd_ir_image_source(const SKDIRFunction* fn, SKDIRValue image);
 SKD_API void skd_ir_mark_sample(const SKDIRFunction* fn, const SKDIRInst* inst, SKDUint8* marks);
