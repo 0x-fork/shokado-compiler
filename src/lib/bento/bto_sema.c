@@ -573,70 +573,60 @@ static const SKDType* bto_sema_report_mismatch(BTOSema* sema, const BTOASTNode* 
 	return error;
 }
 
-static const SKDType* bto_sema_parts_ok(const SKDType* const* parts, SKDLength count) {
+static SKDBool bto_sema_types_ok(const SKDType* const* parts, SKDLength count) {
 	for (SKDLength i = 0; i < count; i++) {
 		if (!bto_sema_ok(parts[i])) {
-			return parts[i];
+			return false;
 		}
 	}
-	return SKD_NULLPTR;
+	return true;
 }
 
-static const SKDType* bto_sema_args_ok(SKDArgs args) {
+static SKDBool bto_sema_args_ok(SKDArgs args) {
 	for skd_slice_each(const SKDArg, arg, args) {
 		if (!bto_sema_ok(arg->type)) {
-			return arg->type;
+			return false;
 		}
 	}
-	return SKD_NULLPTR;
+	return true;
 }
 
 static const SKDType* bto_sema_intern_tuple(BTOSema* sema, const SKDType* const* elems,
                                             SKDLength count)
 {
-	const SKDType* const bad = bto_sema_parts_ok(elems, count);
-	const SKDType* type = SKD_NULLPTR;
-	if (bad) {
-		return bad;
+	const SKDType* type = &SKD_TYPE_POISON;
+	if (bto_sema_types_ok(elems, count)) {
+		skd_type_intern_tuple(&sema->module->types, sema->ctx, elems, count, &type);
 	}
-	skd_type_intern_tuple(&sema->module->types, sema->ctx, elems, count, &type);
 	return type;
 }
 
 static const SKDType* bto_sema_intern_signature(BTOSema* sema, const SKDSigSpec* spec) {
-	const SKDType* const bad_ret = bto_sema_ok(spec->result) ? SKD_NULLPTR : spec->result;
-	const SKDType* const bad_param = bad_ret
-		? bad_ret
-		: bto_sema_parts_ok(skd_slice_data(spec->params), skd_slice_length(spec->params));
-	const SKDType* const bad_arg = bad_param ? bad_param : bto_sema_args_ok(spec->generics);
-	const SKDType* type = SKD_NULLPTR;
-	if (bad_arg) {
-		return bad_arg;
+	const SKDType* type = &SKD_TYPE_POISON;
+	if (bto_sema_ok(spec->result)
+	 && bto_sema_types_ok(skd_slice_data(spec->params), skd_slice_length(spec->params))
+	 && bto_sema_args_ok(spec->generics))
+	{
+		skd_type_make_sig(&sema->module->types, sema->ctx, spec, &type);
 	}
-	skd_type_make_sig(&sema->module->types, sema->ctx, spec, &type);
 	return type;
 }
 
 static const SKDType* bto_sema_intern_param(BTOSema* sema, SKDString name, SKDUint32 index,
                                             SKDBound bound, const SKDType* held, SKDRanges values)
 {
-	const SKDType* type = SKD_NULLPTR;
-	if (held && !bto_sema_ok(held)) {
-		return held;
+	const SKDType* type = &SKD_TYPE_POISON;
+	if (!held || bto_sema_ok(held)) {
+		skd_type_intern_param(&sema->module->types, sema->ctx, name, index, bound, held, values, &type);
 	}
-	skd_type_intern_param(&sema->module->types, sema->ctx, name, index, bound, held, values, &type);
 	return type;
 }
 
 static const SKDType* bto_sema_reference_type(BTOSema* sema, const SKDType* target,
                                               const SKDType* space)
 {
-	const SKDType* type = SKD_NULLPTR;
-	if (!bto_sema_ok(target)) {
-		return target;
-	} else if (!bto_sema_ok(space)) {
-		return space;
-	}
+	const SKDType* type = bto_sema_join(target, space);
+	bto_sema_propagate(type);
 	skd_type_intern_ref_in(&sema->module->types, sema->ctx, target, space, &type);
 	return type;
 }
@@ -644,12 +634,8 @@ static const SKDType* bto_sema_reference_type(BTOSema* sema, const SKDType* targ
 SKD_NOINLINE static const SKDType* bto_sema_repeat(BTOSema* sema, SKDTypeKind kind,
                                                    const SKDType* elem, SKDArg count)
 {
-	const SKDType* type = SKD_NULLPTR;
-	if (!bto_sema_ok(elem)) {
-		return elem;
-	} else if (!bto_sema_ok(count.type)) {
-		return count.type;
-	}
+	const SKDType* type = bto_sema_join(elem, count.type);
+	bto_sema_propagate(type);
 	skd_type_intern_counted(&sema->module->types, sema->ctx, kind, elem, count, &type);
 	return type;
 }
@@ -668,11 +654,6 @@ static SKDArg bto_sema_arg(BTOSema* sema, const SKDType* type, SKDUint64 bits) {
 
 static SKDArg bto_sema_count(BTOSema* sema, SKDUint64 count) {
 	return bto_sema_arg(sema, &SKD_TYPE_U32, count);
-}
-
-static const SKDType* bto_sema_space_type(BTOSema* sema, SKDSpace space) {
-	(void)sema;
-	return skd_type_space(space);
 }
 
 static const SKDString BTO_SEMA_LAYOUTS[] = {
@@ -2040,14 +2021,8 @@ SKD_NOINLINE static const SKDType* bto_sema_array(BTOSema* sema, BTOASTNode* ele
 SKD_NOINLINE static const SKDType* bto_sema_image(BTOSema* sema, const SKDType* texel,
                                                   SKDImageInfo image, SKDArg layers, SKDArg samples)
 {
-	const SKDType* type = SKD_NULLPTR;
-	if (!bto_sema_ok(texel)) {
-		return texel;
-	} else if (!bto_sema_ok(layers.type)) {
-		return layers.type;
-	} else if (!bto_sema_ok(samples.type)) {
-		return samples.type;
-	}
+	const SKDType* type = bto_sema_join(texel, bto_sema_join(layers.type, samples.type));
+	bto_sema_propagate(type);
 	skd_type_intern_image(&sema->module->types, sema->ctx, texel, image, layers, samples, &type);
 	return type;
 }
@@ -2108,7 +2083,7 @@ static const SKDType* bto_sema_named_space(BTOSema* sema, const BTOASTNode* node
 	const BTOASTNode* const generic = bto_sema_find_generic(sema, name);
 	const SKDUint32 space = bto_ast_ref(node)->index;
 	if (space != 0) {
-		return bto_sema_space_type(sema, (SKDSpace)(space - 1));
+		return skd_type_space((SKDSpace)(space - 1));
 	} else if (generic && !skd_type_is_space(generic->resolved)) {
 		return bto_sema_report_generic(sema, node, generic, SKD_STRING("a memory space"));
 	} else if (generic) {
@@ -2714,14 +2689,11 @@ SKD_NOINLINE static const SKDType* bto_sema_struct_type(BTOSema* sema, BTOASTNod
 	if (!bto_sema_ok(result)) {
 		structure = result;
 	} else if (skd_slice_length(args) != 0) {
-		const SKDType* const bad = bto_sema_parts_ok(types, count);
-		const SKDType* const bad_arg = bad ? bad : bto_sema_args_ok(args);
-		if (bad_arg) {
-			structure = bad_arg;
-		} else {
+		structure = &SKD_TYPE_POISON;
+		if (bto_sema_types_ok(types, count) && bto_sema_args_ok(args)) {
 			skd_type_make_struct(&sema->module->types, sema->ctx, sema->allocator, &spec, &structure);
+			structure = bto_sema_satisfied(sema, node, structure);
 		}
-		structure = bto_sema_satisfied(sema, node, structure);
 	} else {
 		skd_type_make_struct(SKD_NULLPTR, sema->ctx, sema->allocator, &spec, &structure);
 	}
@@ -4733,7 +4705,7 @@ SKD_NOINLINE static const SKDType* bto_sema_types(BTOSema* sema, BTOASTNode* lis
 			bto_ast_expr(node)->target = (BTOASTNode*)param;
 			types[i] = bto_sema_annotate(sema, node, param->resolved);
 		} else if (named && skd_type_space_find(bto_ast_ref(node)->name, &space)) {
-			types[i] = bto_sema_annotate(sema, node, bto_sema_space_type(sema, space));
+			types[i] = bto_sema_annotate(sema, node, skd_type_space(space));
 		} else {
 			types[i] = generic ? bto_sema_type(sema, node) : bto_sema_plain_type(sema, node);
 		}
@@ -6446,7 +6418,7 @@ static const SKDType* bto_sema_check_whole(BTOSema* sema, const BTOASTNode* node
 		"an entry point parameter can't be used whole");
 }
 
-static BTOSemaPlace bto_sema_classify(BTOSema* sema, const BTOASTNode* place) {
+static BTOSemaPlace bto_sema_classify(const BTOASTNode* place) {
 	BTOSemaPlace facts = { SKD_NULLPTR, bto_sema_input(place), true, false, false };
 	SKDBool decided = false;
 	const BTOASTNode* node = place;
@@ -6458,7 +6430,7 @@ static BTOSemaPlace bto_sema_classify(BTOSema* sema, const BTOASTNode* place) {
 		facts.texel = facts.texel || bto_ast_is_texel(node);
 		facts.heap = facts.heap || (input && bto_ast_attr(input, BTO_ATTR_HEAP));
 		if (!facts.space && input) {
-			facts.space = bto_sema_space_type(sema, skd_ir_bind_row(bto_ast_bind(input))->space);
+			facts.space = skd_type_space(skd_ir_bind_row(bto_ast_bind(input))->space);
 		} else if (!facts.space && reference) {
 			facts.space = skd_type_space_of(base->resolved);
 		}
@@ -6497,9 +6469,9 @@ static BTOSemaPlace bto_sema_classify(BTOSema* sema, const BTOASTNode* place) {
 		const SKDSpace space = workgroup
 			? SKD_SPACE_WORKGROUP
 			: skd_ir_bind_row(bto_ast_bind(target))->space;
-		facts.space = bto_sema_space_type(sema, space);
+		facts.space = skd_type_space(space);
 	} else {
-		facts.space = bto_sema_space_type(sema, SKD_SPACE_THREAD);
+		facts.space = skd_type_space(SKD_SPACE_THREAD);
 	}
 	return facts;
 }
@@ -6509,7 +6481,7 @@ static const SKDType* bto_sema_refer(BTOSema* sema, const BTOASTNode* node, cons
 {
 	const SKDBool reference = target->kind == SKD_TYPE_KIND_REF;
 	const SKDBool handle = skd_type_is_handle(target);
-	const BTOSemaPlace facts = bto_sema_classify(sema, place);
+	const BTOSemaPlace facts = bto_sema_classify(place);
 	const SKDBool texel = facts.texel;
 	const SKDBool assignable = facts.assignable;
 	const SKDBool lanes = place->kind == BTO_AST_FIELD_EXPR
@@ -7044,7 +7016,7 @@ SKD_NOINLINE static const SKDType* bto_sema_assign(BTOSema* sema, BTOASTNode* no
 		const SKDString name = bto_ast_ref(target)->name;
 		return bto_sema_error(sema, target, "'{}' is a '{}' and cannot be bound again", name, type);
 	}
-	const BTOSemaPlace facts = bto_sema_classify(sema, target);
+	const BTOSemaPlace facts = bto_sema_classify(target);
 	const SKDType* const space = facts.space;
 	if (!facts.assignable) {
 		SKDString message = SKD_STRING("this cannot be assigned to");
@@ -8179,7 +8151,7 @@ static void bto_sema_statements(BTOSema* sema, BTOASTNodes nodes) {
 	bto_sema_check_reachable(sema, nodes);
 }
 
-static SKDBool bto_sema_layout_signature(const BTOSema* sema, const SKDType* type) {
+static SKDBool bto_sema_layout_signature(const SKDType* type) {
 	const SKDArgs generics = skd_type_generics(type);
 	return skd_slice_length(bto_sema_params(type)) == 0
 	    && skd_type_result(type) == &SKD_TYPE_U32 && skd_slice_length(generics) == 1
@@ -8803,7 +8775,7 @@ SKD_NOINLINE static void bto_sema_check_function_attributes(BTOSema* sema, SKDLe
 	} else if (found && !bto_ast_child(found, 0)->constant) {
 		symbol->type = bto_sema_annotate(sema, fn, &SKD_TYPE_POISON);
 	} else if (intrinsic && bto_sema_ok(fn->resolved)
-	        && !bto_sema_layout_signature(sema, fn->resolved))
+	        && !bto_sema_layout_signature(fn->resolved))
 	{
 		const SKDUint64 which = *skd_slice_data(bto_ast_child(intrinsic, 0)->constant->values);
 		const SKDString name = skd_ir_intrinsic_name((SKDIRIntrinsic)which);
