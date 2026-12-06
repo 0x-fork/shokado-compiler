@@ -2459,22 +2459,23 @@ SKD_NOINLINE static void bto_sema_check_attr_args(BTOSema* sema, const BTOASTNod
 		} else if (!spreads && (n_items < definition.minimum || n_items > definition.maximum)) {
 			continue;
 		}
-		BTOSemaItems args;
 		const BTOASTNode* failed = SKD_NULLPTR;
 		const SKDType* const want = bto_sema_attr_want(sema, &definition);
-		const SKDType* result = bto_sema_check_items(sema, attr, 0, want, true, &args);
-		for (SKDLength n = args.count, i = 0; i < n; i++) {
-			const BTOASTPart* const part = &args.parts[i];
-			const SKDType* const type = part->item != failed
-				? bto_sema_check_part(sema, part, bto_sema_slot(want, part->slot))
-				: &SKD_TYPE_POISON;
-			failed = bto_sema_ok(type) ? failed : part->item;
-			result = bto_sema_join(type, result);
+		const SKDType* result = bto_sema_check_items(sema, attr, 0, want, true, SKD_NULLPTR);
+		SKDLength count = 0;
+		if (bto_sema_ok(result)) {
+			for bto_ast_each_part(it, attr, 0) {
+				const SKDType* const type = it.item != failed
+					? bto_sema_check_part(sema, &it, bto_sema_slot(want, it.slot))
+					: &SKD_TYPE_POISON;
+				failed = bto_sema_ok(type) ? failed : it.item;
+				result = bto_sema_join(type, result);
+				count++;
+			}
 		}
 		if (spreads && bto_sema_ok(result)) {
-			result = bto_sema_check_arity(sema, attr, &definition, args.count);
+			result = bto_sema_check_arity(sema, attr, &definition, count);
 		}
-		bto_sema_release(sema, args.scratch);
 		for (SKDLength n = bto_sema_ok(result) ? 0 : n_items, i = 0; i < n; i++) {
 			bto_ast_child(attr, i)->constant = SKD_NULLPTR;
 		}
@@ -4579,43 +4580,41 @@ static const SKDType* bto_sema_slot(const SKDType* want, SKDLength slot) {
 	return want && skd_type_is_aggregate(want) ? bto_sema_member_type(want, slot) : want;
 }
 
-static const SKDType* bto_sema_check_spreads(BTOSema* sema, BTOASTNode* list, SKDLength first,
-                                             const SKDType* want, SKDBool constant)
-{
+static const SKDType* bto_sema_check_spreads(BTOSema* sema, BTOASTNode* list) {
 	const SKDType* result = &SKD_TYPE_VOID;
-	SKDLength n_parts = 0;
-	for (SKDLength n = list->count, i = first; i < n; i++) {
+	for (SKDLength n = list->count, i = 1; i < n; i++) {
 		BTOASTNode* const item = bto_ast_child(list, i);
-		const SKDType* const slot = bto_sema_ok(result) ? bto_sema_slot(want, n_parts) : SKD_NULLPTR;
 		if (item->kind == BTO_AST_SPREAD) {
-			result = bto_sema_join(constant
-				? bto_sema_constant(sema, item, slot)
-				: bto_sema_spread_operand(sema, item, slot), result);
+			result = bto_sema_join(bto_sema_constant(sema, item, SKD_NULLPTR), result);
 		}
-		n_parts += bto_ast_count_parts(item);
 	}
 	return result;
 }
 
 // Check the items of 'list' from 'first' on against 'want', as constants when 'constant' is set.
-// Since the slots of later items depend on how many parts a spread gives, spreads are checked
-// first. The receiver of a method counts as the first part of a call and is checked as a place by
-// bto_sema_call.
+// When 'items' is given and every item succeeds, expand them into scratch arrays. The receiver of a
+// method counts as the first part of a call and is checked as a place by bto_sema_call.
 static const SKDType* bto_sema_check_items(BTOSema* sema, BTOASTNode* list, SKDLength first,
                                            const SKDType* want, SKDBool constant,
                                            BTOSemaItems* items)
 {
-	const SKDType* const spreads = bto_sema_check_spreads(sema, list, first, want, constant);
-	const SKDLength n_parts = bto_ast_count_items(list, first);
-	const SKDType* result = spreads;
-	for bto_ast_each_part(it, list, first) {
-		// The positions of the items after a failed spread are unknown.
-		const SKDType* const slot = bto_sema_ok(spreads) ? bto_sema_slot(want, it.slot) : SKD_NULLPTR;
-		if (it.item->kind != BTO_AST_SPREAD) {
-			result = bto_sema_join(constant
-				? bto_sema_constant(sema, it.item, slot)
-				: bto_sema_expression(sema, it.item, slot), result);
+	const SKDType* result = &SKD_TYPE_VOID;
+	SKDBool spread_ok = true;
+	SKDLength n_parts = 0;
+	for (SKDLength n = list->count, i = first; i < n; i++) {
+		BTOASTNode* const item = bto_ast_child(list, i);
+		const SKDType* const slot = spread_ok ? bto_sema_slot(want, n_parts) : SKD_NULLPTR;
+		const SKDType* checked = SKD_NULLPTR;
+		if (constant) {
+			checked = bto_sema_constant(sema, item, slot);
+		} else if (item->kind == BTO_AST_SPREAD) {
+			checked = bto_sema_spread_operand(sema, item, slot);
+		} else {
+			checked = bto_sema_expression(sema, item, slot);
 		}
+		spread_ok = spread_ok && (item->kind != BTO_AST_SPREAD || bto_sema_ok(checked));
+		result = bto_sema_join(checked, result);
+		n_parts += bto_ast_count_parts(item);
 	}
 	// Bind the open variables of the items of a failed list to poison since nothing is left to infer
 	// them from.
@@ -4625,14 +4624,20 @@ static const SKDType* bto_sema_check_items(BTOSema* sema, BTOASTNode* list, SKDL
 			bto_sema_bind(sema, var, &SKD_TYPE_POISON);
 		}
 	}
+	if (!items) {
+		return result;
+	}
 	skd_memory_fill(items, 0, sizeof *items);
+	if (!bto_sema_ok(result)) {
+		return result;
+	}
 	items->scratch = skd_acquire_scratch(sema->ctx);
 	items->parts = BTO_SEMA_TEMP(sema, items->scratch, BTOASTPart, n_parts + 2);
 	items->types = BTO_SEMA_TEMP(sema, items->scratch, const SKDType*, n_parts + 2);
 	for (BTOASTPart it = list->kind == BTO_AST_CALL
 	                   ? bto_ast_arg_first(list)
 	                   : bto_ast_part_first(list, first);
-	     bto_sema_ok(result) && it.item; bto_ast_part_next(list, &it))
+	     it.item; bto_ast_part_next(list, &it))
 	{
 		items->parts[it.slot] = it;
 		items->types[it.slot] = it.type;
@@ -4718,7 +4723,7 @@ SKD_NOINLINE static const SKDType* bto_sema_instance_type(BTOSema* sema, BTOASTN
 	const SKDArgs generics = skd_type_generics(type);
 	const SKDLength listed = bto_sema_type_param_count(type);
 	const SKDLength values = skd_slice_length(generics) - listed;
-	const SKDType* const spreads = bto_sema_check_spreads(sema, node, 1, SKD_NULLPTR, true);
+	const SKDType* const spreads = bto_sema_check_spreads(sema, node);
 	bto_sema_propagate(spreads);
 	const SKDLength have = bto_ast_count_items(node, 1);
 	if (have != values) {
@@ -5036,7 +5041,7 @@ static const SKDType* bto_sema_overload_value(BTOSema* sema, BTOASTNode* node, B
 	SKDLength fits = 0;
 	const SKDType* result = bto_sema_generic_args(sema, node, scratch, &brackets);
 	if (bto_sema_ok(result) && instance) {
-		result = bto_sema_check_spreads(sema, instance, 1, SKD_NULLPTR, true);
+		result = bto_sema_check_spreads(sema, instance);
 	}
 	if (!bto_sema_ok(result)) {
 		bto_sema_release(sema, scratch);
@@ -5292,18 +5297,15 @@ SKD_NOINLINE static const SKDType* bto_sema_field(BTOSema* sema, BTOASTNode* nod
 }
 
 static const SKDType* bto_sema_check_key(BTOSema* sema, BTOASTNode* node, const SKDType* want) {
-	BTOSemaItems keys;
-	const SKDType* result =
-		bto_sema_check_items(sema, node, 1, want, false, &keys);
-	if (bto_sema_ok(result) && keys.count != 1) {
+	const SKDType* const result = bto_sema_check_items(sema, node, 1, want, false, SKD_NULLPTR);
+	bto_sema_propagate(result);
+	if (bto_ast_count_items(node, 1) != 1) {
 		const SKDType* const base = skd_type_nonref(bto_ast_child(node, 0)->resolved);
-		result = bto_sema_error(sema, node, "'{}' accepts one index", base);
-	} else if (bto_sema_ok(result)) {
-		const SKDType* const key = bto_sema_default_var(sema, keys.types[0]);
-		result = want && want != key ? bto_sema_check(sema, keys.parts[0].item, want, key) : key;
+		return bto_sema_error(sema, node, "'{}' accepts one index", base);
 	}
-	bto_sema_release(sema, keys.scratch);
-	return result;
+	const BTOASTPart first = bto_ast_part_first(node, 1);
+	const SKDType* const key = bto_sema_default_var(sema, first.type);
+	return want && want != key ? bto_sema_check(sema, first.item, want, key) : key;
 }
 
 static const SKDType* bto_sema_integer_index(BTOSema* sema, BTOASTNode* node) {
@@ -5355,18 +5357,17 @@ SKD_NOINLINE static const SKDType* bto_sema_texel_type(BTOSema* sema, BTOASTNode
 SKD_NOINLINE static const SKDType* bto_sema_texel(BTOSema* sema, BTOASTNode* node,
                                                   const SKDType* image, SKDBool sample)
 {
-	BTOSemaItems coords;
-	const SKDType* result = bto_sema_check_items(sema, node, 1, SKD_NULLPTR, false, &coords);
-	for (SKDLength n = coords.count, i = 0; i < n; i++) {
-		BTOASTNode* const coord = coords.parts[i].item;
-		const SKDType* type = bto_sema_default_var(sema, coords.types[i]);
+	const SKDType* result = bto_sema_check_items(sema, node, 1, SKD_NULLPTR, false, SKD_NULLPTR);
+	bto_sema_propagate(result);
+	SKDLength count = 0;
+	for bto_ast_each_part(it, node, 1) {
+		const SKDType* type = bto_sema_default_var(sema, it.type);
 		if (!bto_sema_scalar_like(type, SKD_KINDS_INT)) {
-			type = bto_sema_error(sema, coord, "a coordinate must be an integer, not '{}'", type);
+			type = bto_sema_error(sema, it.item, "a coordinate must be an integer, not '{}'", type);
 		}
 		result = bto_sema_join(type, result);
+		count++;
 	}
-	const SKDLength count = coords.count;
-	bto_sema_release(sema, coords.scratch);
 	return bto_sema_then(result, bto_sema_texel_type(sema, node, image, sample, count));
 }
 
@@ -5725,7 +5726,6 @@ SKD_NOINLINE static const SKDType* bto_sema_fill(BTOSema* sema, BTOASTNode* list
 	const SKDBool components = skd_type_is_vector_or_matrix(aggregate);
 	const SKDType* const component = components ? skd_type_scalar_part(aggregate) : SKD_NULLPTR;
 	const BTOASTNode* reported = SKD_NULLPTR;
-	BTOSemaItems items;
 	*n_slots = 0;
 	if (keyed) {
 		SKDArena* const scratch = skd_acquire_scratch(sema->ctx);
@@ -5744,28 +5744,27 @@ SKD_NOINLINE static const SKDType* bto_sema_fill(BTOSema* sema, BTOASTNode* list
 		*n_slots = components ? skd_const_count(aggregate) : skd_type_length(aggregate);
 		return result;
 	}
-	const SKDType* result = bto_sema_check_items(sema, list, 0, component ? SKD_NULLPTR : aggregate,
-		false, &items);
-	for (SKDLength n = items.count, i = 0; i < n; i++) {
-		BTOASTNode* const item = items.parts[i].item;
-		const SKDType* const want = component ? component : bto_sema_member_type(aggregate, i);
-		const SKDType* have = component && bto_sema_var(sema, items.types[i])
-			? bto_sema_check(sema, item, component, items.types[i])
-			: bto_sema_default_var(sema, items.types[i]);
+	const SKDType* result =
+		bto_sema_check_items(sema, list, 0, component ? SKD_NULLPTR : aggregate, false, SKD_NULLPTR);
+	bto_sema_propagate(result);
+	for bto_ast_each_part(it, list, 0) {
+		const SKDType* const want = component ? component : bto_sema_member_type(aggregate, it.slot);
+		const SKDType* have = component && bto_sema_var(sema, it.type)
+			? bto_sema_check(sema, it.item, component, it.type)
+			: bto_sema_default_var(sema, it.type);
 		const SKDBool lanes = component && have->kind == SKD_TYPE_KIND_VECTOR
 		                   && skd_type_scalar_part(have) == component;
 		*n_slots += lanes ? skd_type_lanes(have) : 1;
 		// Items other than spreads and components were checked against their slots already.
-		if ((!component && item->kind != BTO_AST_SPREAD) || !want || want == have || lanes) {
+		if ((!component && it.item->kind != BTO_AST_SPREAD) || !want || want == have || lanes) {
 			result = bto_sema_join(have, result);
-		} else if (item != reported) {
-			result = bto_sema_report_mismatch(sema, item, want, have);
-			reported = item;
+		} else if (it.item != reported) {
+			result = bto_sema_report_mismatch(sema, it.item, want, have);
+			reported = it.item;
 		} else {
 			result = &SKD_TYPE_POISON;
 		}
 	}
-	bto_sema_release(sema, items.scratch);
 	return result;
 }
 
