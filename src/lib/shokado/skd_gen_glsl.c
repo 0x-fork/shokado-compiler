@@ -343,7 +343,7 @@ static void skd_glsl_insert_name(SKDGLSL* glsl, const void* key, SKDString name)
 static void skd_glsl_field(const SKDGLSL* glsl, SKDStream* stream, const SKDType* type,
                            SKDLength index)
 {
-	const SKDString name = type->as.structure.names[index];
+	const SKDString name = skd_type_struct_fields(type)[index].name;
 	SKDLength end = skd_string_length(name);
 	for (; end > 0 && skd_char_is_digit(skd_slice_load(name, end - 1)); end--) {
 	}
@@ -387,7 +387,7 @@ static void skd_glsl_type(SKDGLSL* glsl, SKDStream* stream, const SKDType* type)
 	const SKDType* const base = skd_type_unarray(type);
 	SKDLength count = 0;
 	if (base->kind == SKD_TYPE_KIND_SCALAR) {
-		skd_glsl_scalar_name(glsl, stream, base->as.scalar, false);
+		skd_glsl_scalar_name(glsl, stream, skd_type_as_scalar(base)->scalar, false);
 	} else if (base->kind == SKD_TYPE_KIND_VECTOR) {
 		skd_glsl_scalar_name(glsl, stream, skd_type_scalar_of(base), true);
 		skd_fmt(stream, "vec{}", skd_type_lanes(base));
@@ -400,7 +400,7 @@ static void skd_glsl_type(SKDGLSL* glsl, SKDStream* stream, const SKDType* type)
 		skd_glsl_type(glsl, stream, skd_type_underlying(base));
 	} else if (base->kind == SKD_TYPE_KIND_STRUCT) {
 		skd_stream_print(stream, *skd_glsl_lookup(glsl, base, SKD_STRING("")));
-	} else if (base->kind == SKD_TYPE_KIND_REFERENCE) {
+	} else if (base->kind == SKD_TYPE_KIND_REF) {
 		skd_glsl_type(glsl, stream, skd_type_nonref(base));
 	} else if (skd_type_is_handle(base)) {
 		skd_stream_print(stream, skd_type_is_sampled(base) ? SKD_STRING("uvec4") : SKD_STRING("uvec2"));
@@ -423,11 +423,13 @@ static void skd_glsl_opaque_type(SKDStream* stream, const SKDType* type, SKDBool
 		SKD_STRING_INIT(""), SKD_STRING_INIT("1D"), SKD_STRING_INIT("2D"), SKD_STRING_INIT("3D"),
 		SKD_STRING_INIT(""), SKD_STRING_INIT(""), SKD_STRING_INIT("Cube")
 	};
-	const SKDImageType image = type->as.image;
-	const SKDString dim = image.multisampled ? SKD_STRING("2DMS") : DIMS[image.dimensions];
+	const SKDTypeImage* const image = skd_type_as_image(type);
+	const SKDString dim = skd_type_is_multisampled(image)
+		? SKD_STRING("2DMS")
+		: DIMS[image->dimensions];
 	const SKDString prefix = SKD_GLSL_SCALARS[skd_type_scalar_row(skd_type_texel(type))].names[1];
 	const SKDString kind = sampled ? SKD_STRING("sampler") : SKD_STRING("image");
-	const SKDString array = image.layered ? SKD_STRING("Array") : SKD_STRING("");
+	const SKDString array = skd_type_is_layered(image) ? SKD_STRING("Array") : SKD_STRING("");
 	const SKDString compares = shadow ? SKD_STRING("Shadow") : SKD_STRING("");
 	skd_fmt(stream, "{}{}{}{}{}", prefix, kind, dim, array, compares);
 }
@@ -445,20 +447,19 @@ static void skd_glsl_name_type(SKDGLSL* glsl, const SKDType* type) {
 	} else if (structure && skd_glsl_lookup(glsl, type, SKD_STRING(""))) {
 		return;
 	}
-	const SKDTypes parts = skd_type_params(type);
-	for skd_slice_each(const SKDType* const, elem, parts) {
-		skd_glsl_name_type(glsl, *elem);
+	for (SKDLength n = skd_type_part_count(type), i = 0; i < n; i++) {
+		skd_glsl_name_type(glsl, skd_type_part(type, i));
 	}
 	if (!structure) {
 		return;
 	}
 	SKDStream* const types = glsl->types;
-	const SKDString name = skd_glsl_choose_name(glsl, type->as.structure.name, 0);
+	const SKDString name = skd_glsl_choose_name(glsl, skd_type_as_struct(type)->name, 0);
 	skd_glsl_insert_name(glsl, type, name);
 	skd_fmt(types, "struct {} {{\n", name);
 	for (SKDLength n = skd_type_length(type), i = 0; i < n; i++) {
 		skd_stream_print_char(types, '\t');
-		skd_glsl_type(glsl, types, skd_slice_load(type->parts, i));
+		skd_glsl_type(glsl, types, skd_type_member(type, i));
 		skd_stream_print_char(types, ' ');
 		skd_glsl_field(glsl, types, type, i);
 		skd_stream_print(types, SKD_STRING(";\n"));
@@ -606,11 +607,11 @@ static void skd_glsl_constant(SKDGLSL* glsl, SKDStream* stream, const SKDType* t
 	SKDLength count = 0;
 	const SKDType* elem = skd_glsl_elem(type, &count);
 	const SKDScalarType component = skd_type_scalar_of(type);
-	const SKDType scalar = skd_type_scalar(component.kind, component.bits);
+	const SKDType* const scalar = skd_type_scalar(component.kind, component.bits);
 	const SKDBool vector = type->kind == SKD_TYPE_KIND_VECTOR;
 	if (vector || type->kind == SKD_TYPE_KIND_MATRIX) {
 		count = vector ? skd_type_lanes(type) : (SKDLength)skd_type_cols(type) * skd_type_rows(type);
-		elem = &scalar;
+		elem = scalar;
 	} else if (!elem && type->kind != SKD_TYPE_KIND_STRUCT) {
 		skd_glsl_literal(glsl, stream, type, data[(*offset)++]);
 		return;
@@ -618,7 +619,7 @@ static void skd_glsl_constant(SKDGLSL* glsl, SKDStream* stream, const SKDType* t
 	skd_glsl_type(glsl, stream, type);
 	skd_stream_print_char(stream, '(');
 	for (SKDLength i = 0; i < count; i++) {
-		const SKDType* const at = elem ? elem : skd_slice_load(type->parts, i);
+		const SKDType* const at = elem ? elem : skd_type_member(type, i);
 		skd_glsl_separate(stream, i);
 		skd_glsl_constant(glsl, stream, at, data, offset);
 	}
@@ -793,10 +794,11 @@ static void skd_glsl_cast_word(SKDGLSL* glsl, SKDStream* stream, const SKDIRInst
 		skd_glsl_value(glsl, stream, type, operand);
 		return;
 	}
-	const SKDType word = skd_type_scalar(kind, 32);
-	SKDSequentialType vector;
-	skd_type_sequential(&vector, SKD_TYPE_KIND_VECTOR, &word, skd_type_lanes(type));
-	const SKDType* const target = type->kind == SKD_TYPE_KIND_VECTOR ? &vector.type : &word;
+	const SKDType* const word = skd_type_scalar(kind, 32);
+	const SKDTypeCounted vector = {
+		{ SKD_TYPE_KIND_VECTOR, 0, 0, 0 }, word, SKD_NULLPTR, skd_type_lanes(type)
+	};
+	const SKDType* const target = type->kind == SKD_TYPE_KIND_VECTOR ? &vector.base : word;
 	skd_glsl_construct(glsl, stream, target, type, operand);
 }
 
@@ -874,8 +876,8 @@ static void skd_glsl_sample(SKDGLSL* glsl, SKDStream* stream, const SKDIRInst* i
 	const SKDLength bias = skd_ir_image_operand(inst, SKD_IR_IMAGE_BIAS);
 	const SKDUint32 bits = skd_ir_index(inst, mask);
 	const SKDType* const image = skd_glsl_type_of(glsl, skd_ir_index(inst, 0));
-	const SKDBool cube = image->as.image.dimensions == 6;
-	const SKDBool layered = image->as.image.layered;
+	const SKDBool cube = skd_type_as_image(image)->dimensions == 6;
+	const SKDBool layered = skd_type_is_layered(image);
 	const SKDUint32 lanes = skd_type_coordinates(image) + layered;
 	const SKDBool clamped = (bits & SKD_IR_IMAGE_CLAMP) != 0;
 	const SKDString head = sparse ? SKD_STRING("sparseTexture") : SKD_STRING("texture");
@@ -954,12 +956,13 @@ static void skd_glsl_lod(SKDGLSL* glsl, SKDStream* stream, const SKDGLSLFrame* f
                          const SKDIRInst* inst)
 {
 	const SKDIRValue result = skd_ir_result(inst);
-	SKDSequentialType pair;
-	skd_type_sequential(&pair, SKD_TYPE_KIND_VECTOR, skd_glsl_type_of(glsl, result), 2);
+	const SKDTypeCounted pair = {
+		{ SKD_TYPE_KIND_VECTOR, 0, 0, 0 }, skd_glsl_type_of(glsl, result), SKD_NULLPTR, 2
+	};
 	if (glsl->base.options->es) {
 		skd_glsl_fail(glsl, "GLSL ES has no query of the level of detail");
 	}
-	skd_glsl_declare_(glsl, stream, frame, SKD_STRING(""), &pair.type, result, SKD_STRING("_l = "));
+	skd_glsl_declare_(glsl, stream, frame, SKD_STRING(""), &pair.base, result, SKD_STRING("_l = "));
 	skd_stream_print(stream, SKD_STRING("textureQueryLod("));
 	skd_glsl_texel(glsl, stream, inst, 1);
 	skd_stream_print(stream, SKD_STRING(");\n"));
@@ -1296,7 +1299,7 @@ static void skd_glsl_call(SKDGLSL* glsl, SKDStream* stream, const SKDGLSLFrame* 
 	skd_fmt(stream, "{}(", glsl->fn_names[function_id]);
 	for skd_slice_enumerate(i, params) {
 		skd_glsl_separate(stream, i);
-		if (skd_slice_load(params, i)->kind != SKD_TYPE_KIND_REFERENCE) {
+		if (skd_slice_load(params, i)->kind != SKD_TYPE_KIND_REF) {
 			skd_glsl_operand(glsl, stream, inst, i + 1);
 		} else {
 			skd_glsl_reference(glsl, stream, skd_slice_load(operands, i + 1));
@@ -1701,16 +1704,16 @@ static void skd_glsl_signature(SKDGLSL* glsl, SKDStream* stream, SKDUint32 funct
 	skd_fmt(stream, " {}(", glsl->fn_names[function_id]);
 	for skd_slice_enumerate(i, params) {
 		const SKDType* const param = skd_slice_load(params, i);
-		const SKDBool reference = param->kind == SKD_TYPE_KIND_REFERENCE;
+		const SKDBool reference = param->kind == SKD_TYPE_KIND_REF;
 		skd_glsl_separate(stream, i);
 		skd_stream_print(stream, reference ? SKD_STRING("inout ") : SKD_STRING(""));
 		skd_glsl_type(glsl, stream, param);
 		skd_fmt(stream, " r{}", skd_slice_load(args, i));
 	}
-	for (SKDLength n = tuple ? skd_slice_length(result->parts) : 0, i = 0; i < n; i++) {
+	for (SKDLength n = tuple ? skd_type_length(result) : 0, i = 0; i < n; i++) {
 		skd_glsl_separate(stream, skd_slice_length(params) + i);
 		skd_stream_print(stream, SKD_STRING("out "));
-		skd_glsl_type(glsl, stream, skd_slice_load(result->parts, i));
+		skd_glsl_type(glsl, stream, skd_type_member(result, i));
 		skd_fmt(stream, " out_{}_", i);
 	}
 	skd_stream_print_char(stream, ')');
@@ -1770,7 +1773,7 @@ static void skd_glsl_main(SKDGLSL* glsl) {
 	}
 	for skd_slice_enumerate(i, entry->outputs) {
 		const SKDIRBinding binding = skd_slice_load(entry->outputs, i);
-		const SKDType* const field = skd_slice_load(result->parts, i);
+		const SKDType* const field = skd_type_member(result, i);
 		if (binding.kind != SKD_IR_BIND_BUILTIN) {
 			skd_glsl_varying(glsl, binding, field, true);
 			continue;
@@ -1827,15 +1830,15 @@ static void skd_glsl_images(SKDGLSL* glsl) {
 		const SKDBool unformatted = !sampled && !formatted && (access & 1) != 0;
 		const SKDScalarKind texel = skd_type_texel(global->symbol.type).kind;
 		const SKDString format = formatted ? SKD_GLSL_FORMATS[texel] : SKD_STRING("");
-		const SKDImageType image = global->symbol.type->as.image;
+		const SKDTypeImage* const image = skd_type_as_image(global->symbol.type);
 		if (es) {
-			if (image.dimensions == 1) {
+			if (image->dimensions == 1) {
 				skd_glsl_fail(glsl, "GLSL ES has no 1D images or textures");
-			} else if (image.layered && image.dimensions == 6) {
+			} else if (skd_type_is_layered(image) && image->dimensions == 6) {
 				skd_glsl_fail(glsl, "GLSL ES 3.10 has no layered cubes");
-			} else if (image.multisampled && !sampled) {
+			} else if (skd_type_is_multisampled(image) && !sampled) {
 				skd_glsl_fail(glsl, "GLSL ES has no multisampled images");
-			} else if (image.multisampled && image.layered) {
+			} else if (skd_type_is_multisampled(image) && skd_type_is_layered(image)) {
 				skd_glsl_fail(glsl, "GLSL ES 3.10 has no layered multisampled textures");
 			} else if (unformatted) {
 				skd_glsl_fail(glsl, "GLSL ES cannot read an image that has no format");

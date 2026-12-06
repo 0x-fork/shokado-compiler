@@ -43,7 +43,7 @@ static void skd_opt_sroa_assign_leaves(SKDOptSROA* sroa, SKDIRValue value, SKDLe
 
 static SKDLength skd_opt_sroa_width(SKDOptSROA* sroa, const SKDType* type) {
 	const SKDLength width = skd_opt_sroa_count(sroa, type);
-	if (width != 0 || type->kind == SKD_TYPE_KIND_REFERENCE || skd_type_is_handle(type)) {
+	if (width != 0 || type->kind == SKD_TYPE_KIND_REF || skd_type_is_handle(type)) {
 		return width;
 	}
 	return 1;

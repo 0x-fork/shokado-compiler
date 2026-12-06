@@ -139,9 +139,9 @@ static SKDBool skd_vm_loader_invoke(SKDVMLoader* loader, const SKDVMLoaderCall* 
 	const SKDTypes inputs = skd_type_params(call->type);
 	const SKDTypes outputs = skd_type_results(call->type);
 	const SKDUint64 top = skd_slice_length(vm->memory) & ~15ull;
-	const SKDUint32* const params = call->type->as.signature.frame;
-	const SKDUint32* const results = params + call->type->as.signature.arity;
-	const SKDUint64 args = call->type->as.signature.frame_size;
+	SKDUint32 params[SKD_IR_PARAMS + SKD_IR_IMPLICIT];
+	SKDUint32 results[SKD_IR_LIMIT];
+	const SKDUint64 args = skd_vm_signature_frame(call->type, params, results);
 	SKDUint8* const base = memory + top - args;
 	if (call->entry == 0) {
 		return skd_vm_loader_fail(loader, call->from, "call to a function without a body");

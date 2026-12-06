@@ -296,7 +296,7 @@ static SKDBool skd_opt_inline_is_allowed(const SKDOptInline* in, const SKDIRFunc
 	} else if (in->always_only && callee->inlining != SKD_IR_INLINE_ALWAYS) {
 		return false;
 	}
-	return !in->has_const_ops || !callee->symbol.type->as.signature.constant;
+	return !in->has_const_ops || !skd_type_is_const_fn(callee->symbol.type);
 }
 
 static SKDBool skd_opt_inline_is_straight(const SKDIRFunction* callee, const SKDOptCallee* info,
@@ -469,7 +469,6 @@ static void skd_opt_inline_module(SKDIRModule* module, SKDLength* inlined, SKDBo
                                   SKDContext* ctx)
 {
 	const SKDIRFunctions functions = module->functions;
-	const SKDType boolean = skd_type_scalar(SKD_SCALAR_KIND_BOOL, 32);
 	const SKDLength n_callees = skd_slice_length(functions) + 1;
 	SKDOptInline in;
 	skd_memory_fill(&in, 0, sizeof in);
@@ -478,7 +477,7 @@ static void skd_opt_inline_module(SKDIRModule* module, SKDLength* inlined, SKDBo
 	skd_ir_pass_init(&in.pass, module, ctx);
 	const SKDAllocator* const allocator = &in.pass.stack.arena->allocator;
 	in.callees = SKD_ALLOC_ARRAY(ctx, allocator, SKDOptCallee, n_callees, true);
-	skd_type_intern(&module->types, ctx, boolean, &in.boolean);
+	in.boolean = &SKD_TYPE_B32;
 	in.map = skd_acquire_scratch_vec(in.pass.ctx, SKDIROperand, 64);
 	in.edges = skd_acquire_scratch_vec(in.pass.ctx, SKDIROperand, 64);
 	in.undefs = skd_acquire_scratch_vec(in.pass.ctx, SKDIRSlot, 8);

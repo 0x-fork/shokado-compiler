@@ -163,101 +163,22 @@ static void skd_gen_bto_ranges(SKDGenBTO* gen, SKDRanges ranges) {
 	skd_gen_bto_line(gen, "SKDRange R[{}];\n", (SKDUint64)SKD_MAX(skd_slice_length(ranges), 1));
 	for skd_slice_enumerate(i, ranges) {
 		const SKDRange* const range = skd_slice_addr(ranges, i);
-		skd_gen_bto_line(gen, "R[{}].low.u = {}ull;\n", i, range->low);
-		skd_gen_bto_line(gen, "R[{}].high.u = {}ull;\n", i, range->high);
+		skd_gen_bto_line(gen, "R[{}].low = {}ull;\n", i, range->low);
+		skd_gen_bto_line(gen, "R[{}].high = {}ull;\n", i, range->high);
 	}
 }
 
-static void skd_gen_bto_inputs(SKDGenBTO* gen, const SKDType* type) {
-	const SKDUint8* const inputs = type->as.structure.inputs;
-	const SKDLength length = skd_type_length(type);
-	if (!inputs) {
-		return;
-	}
-	skd_gen_bto_line(gen, "SKDUint8 I[{}];\n", (SKDUint64)SKD_MAX(length, 1));
-	for (SKDLength i = 0; i < length; i++) {
-		skd_gen_bto_line(gen, "I[{}] = {};\n", i, inputs[i]);
-	}
-	skd_gen_bto_line(gen, "t.as.structure.inputs = I;\n");
-}
-
-static void skd_gen_bto_write_attributes(SKDGenBTO* gen, const SKDType* type) {
-	if (type->kind == SKD_TYPE_KIND_SCALAR) {
-		const SKDString kind = SKD_GEN_BTO_SCALARS[type->as.scalar.kind];
-		const SKDUint32 bits = type->as.scalar.bits;
-		skd_gen_bto_line(gen, "t.as.scalar = skd_type_scalar_make({}, {});\n", kind, bits);
-	} else if (type->kind == SKD_TYPE_KIND_PARAM) {
-		const SKDRanges values = type->as.param.values;
-		skd_gen_bto_clone_string(gen, type->as.param.name, "t.as.param.name");
-		skd_gen_bto_line(gen, "t.as.param.index = {};\n", type->as.param.index);
-		skd_gen_bto_line(gen, "t.as.param.bound = {};\n", SKD_GEN_BTO_BOUNDS[type->as.param.bound]);
-		skd_gen_bto_ranges(gen, values);
-		skd_gen_bto_line(gen, "t.as.param.values.buffer = R;\n");
-		skd_gen_bto_line(gen, "t.as.param.values.length = {};\n", skd_slice_length(values));
-	} else if (type->kind == SKD_TYPE_KIND_SIGNATURE) {
-		const SKDUint64 contexts = type->as.signature.contexts;
-		const SKDUint64 implicits = type->as.signature.implicits;
-		skd_gen_bto_line(gen, "t.as.signature.arity = {};\n", (SKDUint64)type->as.signature.arity);
-		skd_gen_bto_line(gen, "t.as.signature.implicits = {};\n", implicits);
-		skd_gen_bto_line(gen, "t.as.signature.contexts = {};\n", contexts);
-		skd_gen_bto_line(gen, "t.as.signature.consts = {};\n", type->as.signature.consts);
-		skd_gen_bto_line(gen, "t.as.signature.constant = {};\n", type->as.signature.constant);
-	} else if (type->kind == SKD_TYPE_KIND_FUNCTION) {
-		skd_gen_bto_clone_string(gen, type->as.function, "t.as.function");
-	} else if (type->kind == SKD_TYPE_KIND_SPACE) {
-		skd_gen_bto_line(gen, "t.as.space = {};\n", SKD_GEN_BTO_SPACES[type->as.space]);
-	} else if (type->kind == SKD_TYPE_KIND_IMAGE) {
-		const SKDImageType* const image = &type->as.image;
-		skd_gen_bto_line(gen, "t.as.image.dimensions = {};\n", image->dimensions);
-		skd_gen_bto_line(gen, "t.as.image.kind = {};\n", SKD_GEN_BTO_IMAGES[image->kind]);
-		skd_gen_bto_line(gen, "t.as.image.layered = {};\n", image->layered);
-		skd_gen_bto_line(gen, "t.as.image.multisampled = {};\n", image->multisampled);
-	} else if (type->kind == SKD_TYPE_KIND_ENUM) {
-		const SKDEnums enums = type->as.enumeration.enums;
-		skd_gen_bto_line(gen, "SKDEnumerator E[{}];\n", (SKDUint64)SKD_MAX(skd_slice_length(enums), 1));
-		for skd_slice_enumerate(i, enums) {
-			const SKDEnumerator* const enumerator = skd_slice_addr(enums, i);
-			skd_gen_bto_clone_string(gen, enumerator->name, "E[{}].name", i);
-			skd_gen_bto_line(gen, "E[{}].value = {};\n", i, enumerator->value);
-		}
-		skd_gen_bto_clone_string(gen, type->as.enumeration.name, "t.as.enumeration.name");
-		skd_gen_bto_line(gen, "t.as.enumeration.enums.buffer = E;\n");
-		skd_gen_bto_line(gen, "t.as.enumeration.enums.length = {};\n", skd_slice_length(enums));
-	} else if (type->kind == SKD_TYPE_KIND_DOMAIN) {
-		const SKDRanges ranges = type->as.domain.ranges;
-		skd_gen_bto_ranges(gen, ranges);
-		skd_gen_bto_clone_string(gen, type->as.domain.name, "t.as.domain.name");
-		skd_gen_bto_line(gen, "t.as.domain.ranges.buffer = R;\n");
-		skd_gen_bto_line(gen, "t.as.domain.ranges.length = {};\n", skd_slice_length(ranges));
-	} else if (type->kind == SKD_TYPE_KIND_STRUCT) {
-		const SKDLength length = skd_type_length(type);
-		const SKDUint32 flags =
-			type->as.structure.flags & (SKD_STRUCT_BOUND | SKD_STRUCT_FEATURE);
-		skd_gen_bto_line(gen, "SKDString N[{}];\n", (SKDUint64)SKD_MAX(length, 1));
-		for (SKDLength i = 0; i < length; i++) {
-			skd_gen_bto_clone_string(gen, type->as.structure.names[i], "N[{}]", i);
-		}
-		skd_gen_bto_clone_string(gen, type->as.structure.name, "t.as.structure.name");
-		skd_gen_bto_line(gen, "t.as.structure.names = N;\n");
-		skd_gen_bto_line(gen, "t.as.structure.flags = {};\n", flags);
-		skd_gen_bto_line(gen, "t.as.structure.operand = {};\n", type->as.structure.operand);
-		skd_gen_bto_line(gen, "t.as.structure.layout = {};\n", type->as.structure.layout);
-		skd_gen_bto_inputs(gen, type);
-	}
-}
-
-static void skd_gen_bto_write_args(SKDGenBTO* gen, SKDArgs args) {
+static void skd_gen_bto_write_args(SKDGenBTO* gen, const SKDType* type, SKDLength count) {
 	SKDStream* const stream = gen->base.stream;
-	const SKDUint64 count = (SKDUint64)skd_slice_length(args);
 	if (count == 0) {
 		return;
 	}
-	skd_gen_bto_line(gen, "SKDArg A[{}];\n", count);
+	skd_gen_bto_line(gen, "SKDArg A[{}];\n", (SKDUint64)count);
 	for (SKDLength i = 0; i < count; i++) {
-		const SKDArg* const arg = skd_slice_addr(args, i);
-		const SKDValues value = arg->value;
+		const SKDArg arg = skd_type_arg(type, i);
+		const SKDValues value = arg.value;
 		const SKDUint64 length = (SKDUint64)skd_slice_length(value);
-		skd_gen_bto_line(gen, "A[{}].type = T[{}];\n", i, skd_gen_bto_index(gen, arg->type));
+		skd_gen_bto_line(gen, "A[{}].type = T[{}];\n", i, skd_gen_bto_index(gen, arg.type));
 		if (length == 0) {
 			skd_gen_bto_line(gen, "A[{}].value.buffer = SKD_NULLPTR;\n", i);
 		} else {
@@ -271,41 +192,184 @@ static void skd_gen_bto_write_args(SKDGenBTO* gen, SKDArgs args) {
 		}
 		skd_gen_bto_line(gen, "A[{}].value.length = {};\n", i, length);
 	}
-	skd_gen_bto_line(gen, "t.args.buffer = A;\n");
-	skd_gen_bto_line(gen, "t.args.length = {};\n", count);
 }
 
 // Write a type once, after every type it is made of.
 static void skd_gen_bto_add_type(SKDGenBTO* gen, const SKDType* type) {
-	const SKDTypes parts = type->parts;
-	const SKDArgs args = type->args;
-	const SKDUint64 count = (SKDUint64)skd_slice_length(parts);
+	const SKDLength count = skd_type_part_count(type);
+	const SKDLength n_args = skd_type_arg_count(type);
 	SKDUint32 index = 0;
 	if (skd_set_find(skd_pointer, &gen->types, type, &index)) {
 		return;
 	}
-	for skd_slice_each(const SKDType* const, elem, parts) {
-		skd_gen_bto_add_type(gen, *elem);
+	for (SKDLength i = 0; i < count; i++) {
+		skd_gen_bto_add_type(gen, skd_type_part(type, i));
 	}
-	for skd_slice_each(const SKDArg, elem, args) {
-		skd_gen_bto_add_type(gen, elem->type);
+	for (SKDLength i = 0; i < n_args; i++) {
+		skd_gen_bto_add_type(gen, skd_type_arg(type, i).type);
 	}
 	index = (SKDUint32)skd_vec_length(gen->types.keys);
 	skd_set_insert(gen->base.ctx, skd_pointer, &gen->types, type);
+	if (type->kind == SKD_TYPE_KIND_SCALAR) {
+		const SKDScalarType scalar = skd_type_as_scalar(type)->scalar;
+		skd_gen_bto_line(gen, "T[{}] = skd_type_scalar({}, {});\n", index,
+			SKD_GEN_BTO_SCALARS[scalar.kind], scalar.bits);
+		return;
+	} else if (type->kind == SKD_TYPE_KIND_SPACE) {
+		skd_gen_bto_line(gen, "T[{}] = skd_type_space({});\n", index,
+			SKD_GEN_BTO_SPACES[skd_type_as_space(type)->space]);
+		return;
+	} else if (type->kind == SKD_TYPE_KIND_SAMPLER) {
+		skd_gen_bto_line(gen, "T[{}] = skd_type_sampler();\n", index);
+		return;
+	} else if (skd_type_is_void(type)) {
+		skd_gen_bto_line(gen, "T[{}] = skd_type_void();\n", index);
+		return;
+	}
 	skd_gen_bto_open(gen);
 	if (count != 0) {
-		skd_gen_bto_line(gen, "const SKDType* P[{}];\n", count);
+		skd_gen_bto_line(gen, "const SKDType* P[{}];\n", (SKDUint64)count);
 	}
-	for skd_slice_enumerate(i, parts) {
-		skd_gen_bto_line(gen, "P[{}] = T[{}];\n", i, skd_gen_bto_index(gen, skd_slice_load(parts, i)));
+	for (SKDLength i = 0; i < count; i++) {
+		skd_gen_bto_line(gen, "P[{}] = T[{}];\n", i, skd_gen_bto_index(gen, skd_type_part(type, i)));
 	}
-	const SKDString kind = SKD_GEN_BTO_KINDS[type->kind];
+	skd_gen_bto_write_args(gen, type, n_args);
 	const SKDString list = skd_gen_bto_list_of(count, "P");
-	skd_gen_bto_line(gen, "t = skd_type_compose({}, {}, {});\n", kind, list, count);
-	skd_gen_bto_write_args(gen, args);
-	skd_gen_bto_write_attributes(gen, type);
-	skd_gen_bto_line(gen,
-		"if (!skd_type_intern(&module->types, ctx, t, &T[{}])) {{ return false; }}\n", index);
+	const SKDString alist = skd_gen_bto_list_of(n_args, "A");
+	switch (type->kind) {
+	case SKD_TYPE_KIND_VECTOR: case SKD_TYPE_KIND_MATRIX: case SKD_TYPE_KIND_ARRAY:
+		skd_gen_bto_line(gen,
+			"if (!skd_type_intern_counted(&module->types, ctx, {}, P[0], A[0], &T[{}]))"
+			" {{ return false; }}\n",
+			SKD_GEN_BTO_KINDS[type->kind], index);
+		break;
+	case SKD_TYPE_KIND_TABLE:
+		skd_gen_bto_line(gen,
+			"if (!skd_type_intern_table(&module->types, ctx, P[0], P[1], &T[{}]))"
+			" {{ return false; }}\n",
+			index);
+		break;
+	case SKD_TYPE_KIND_REF:
+		skd_gen_bto_line(gen,
+			"if (!skd_type_intern_ref_in(&module->types, ctx, P[0], P[1], &T[{}]))"
+			" {{ return false; }}\n",
+			index);
+		break;
+	case SKD_TYPE_KIND_TUPLE:
+		skd_gen_bto_line(gen,
+			"if (!skd_type_intern_tuple(&module->types, ctx, {}, {}, &T[{}]))"
+			" {{ return false; }}\n",
+			list, count, index);
+		break;
+	case SKD_TYPE_KIND_IMAGE: {
+		const SKDTypeImage* const img = skd_type_as_image(type);
+		skd_gen_bto_line(gen, "SKDImageInfo info = {{ {}, {}, {}, {} }};\n",
+			(SKDUint32)img->dimensions, SKD_GEN_BTO_IMAGES[img->image_kind],
+			skd_type_is_layered(img), skd_type_is_multisampled(img));
+		skd_gen_bto_line(gen,
+			"if (!skd_type_intern_image(&module->types, ctx, P[0], info, A[0], A[1], &T[{}]))"
+			" {{ return false; }}\n",
+			index);
+		break;
+	}
+	case SKD_TYPE_KIND_PARAM: {
+		const SKDTypeParam* const p = skd_type_as_param(type);
+		const SKDRanges values = skd_type_param_values(p);
+		skd_gen_bto_clone_string(gen, p->name, "s");
+		skd_gen_bto_ranges(gen, values);
+		skd_gen_bto_line(gen, "SKDRanges V = {{ R, {} }};\n", skd_slice_length(values));
+		skd_gen_bto_line(gen,
+			"if (!skd_type_intern_param(&module->types, ctx, s, {}, {}, {}, V, &T[{}]))"
+			" {{ return false; }}\n",
+			p->index, SKD_GEN_BTO_BOUNDS[p->bound],
+			count != 0 ? SKD_STRING("P[0]") : SKD_STRING("SKD_NULLPTR"), index);
+		break;
+	}
+	case SKD_TYPE_KIND_FN:
+		skd_gen_bto_clone_string(gen, skd_type_as_fn(type)->name, "s");
+		skd_gen_bto_line(gen, "SKDArgs G = {{ {}, {} }};\n", alist, (SKDUint64)n_args);
+		skd_gen_bto_line(gen,
+			"if (!skd_type_intern_fn(&module->types, ctx, P[0], s, G, &T[{}]))"
+			" {{ return false; }}\n",
+			index);
+		break;
+	case SKD_TYPE_KIND_SIG: {
+		const SKDTypeSig* const sig = skd_type_as_sig(type);
+		const SKDLength arity = sig->n_params;
+		const SKDString plist = arity != 0 ? SKD_STRING("P + 1") : SKD_STRING("SKD_NULLPTR");
+		skd_gen_bto_line(gen, "SKDSigSpec spec = {{ P[0], {{ {}, {} }}, {{ {}, {} }}, ",
+			plist, (SKDUint64)arity, alist, (SKDUint64)n_args);
+		skd_fmt(gen->base.stream, "{}ull, {}, {}, {} }};\n", sig->consts, (SKDUint64)sig->implicits,
+			(SKDUint64)sig->contexts, skd_type_is_const_fn(sig));
+		skd_gen_bto_line(gen,
+			"if (!skd_type_make_sig(&module->types, ctx, &spec, &T[{}]))"
+			" {{ return false; }}\n",
+			index);
+		break;
+	}
+	case SKD_TYPE_KIND_ENUM: {
+		const SKDTypeEnum* const e = skd_type_as_enum(type);
+		const SKDEnums enums = skd_type_enums(e);
+		skd_gen_bto_line(gen, "SKDEnumerator E[{}];\n", (SKDUint64)SKD_MAX(skd_slice_length(enums), 1));
+		for skd_slice_enumerate(i, enums) {
+			const SKDEnumerator* const enumerator = skd_slice_addr(enums, i);
+			skd_gen_bto_clone_string(gen, enumerator->name, "E[{}].name", i);
+			skd_gen_bto_line(gen, "E[{}].value = {};\n", i, enumerator->value);
+		}
+		skd_gen_bto_clone_string(gen, e->name, "s");
+		skd_gen_bto_line(gen, "SKDEnums V = {{ E, {} }};\n", skd_slice_length(enums));
+		skd_gen_bto_line(gen,
+			"if (!skd_type_make_enum(&module->types, ctx, a, s, P[0], V, &T[{}]))"
+			" {{ return false; }}\n",
+			index);
+		break;
+	}
+	case SKD_TYPE_KIND_DOMAIN: {
+		const SKDTypeDomain* const d = skd_type_as_domain(type);
+		const SKDTypeRange* const ranges = skd_type_domain_ranges(d);
+		skd_gen_bto_line(gen, "SKDRange R[{}];\n", (SKDUint64)SKD_MAX(d->n_ranges, 1));
+		for (SKDLength i = 0; i < d->n_ranges; i++) {
+			skd_gen_bto_line(gen, "R[{}].low = {}ull; R[{}].high = {}ull;\n",
+				i, ranges[i].low, i, ranges[i].high);
+		}
+		skd_gen_bto_clone_string(gen, d->name, "s");
+		skd_gen_bto_line(gen, "SKDRanges V = {{ R, {} }};\n", (SKDUint64)d->n_ranges);
+		skd_gen_bto_line(gen,
+			"if (!skd_type_make_domain(&module->types, ctx, a, s, P[0], V, &T[{}]))"
+			" {{ return false; }}\n",
+			index);
+		break;
+	}
+	case SKD_TYPE_KIND_STRUCT: {
+		const SKDTypeStruct* const st = skd_type_as_struct(type);
+		const SKDLength length = st->n_fields;
+		const SKDTypeField* const fields = skd_type_struct_fields(st);
+		const SKDUint32 flags = st->struct_flags & (SKD_STRUCT_BOUND | SKD_STRUCT_FEATURE);
+		SKDBool has_inputs = false;
+		skd_gen_bto_line(gen, "SKDString N[{}];\n", (SKDUint64)SKD_MAX(length, 1));
+		for (SKDLength i = 0; i < length; i++) {
+			skd_gen_bto_clone_string(gen, fields[i].name, "N[{}]", i);
+			has_inputs = has_inputs || fields[i].input != 0;
+		}
+		if (has_inputs) {
+			skd_gen_bto_line(gen, "SKDUint8 I[{}];\n", (SKDUint64)SKD_MAX(length, 1));
+			for (SKDLength i = 0; i < length; i++) {
+				skd_gen_bto_line(gen, "I[{}] = {};\n", i, fields[i].input);
+			}
+		}
+		skd_gen_bto_clone_string(gen, st->name, "s");
+		skd_gen_bto_line(gen, "SKDStructSpec spec = {{ s, {{ {}, {} }}, N, {}, ",
+			list, (SKDUint64)length, has_inputs ? SKD_STRING("I") : SKD_STRING("SKD_NULLPTR"));
+		skd_fmt(gen->base.stream, "{{ {}, {} }}, {}, {}, (SKDLayoutRule){} }};\n",
+			alist, (SKDUint64)n_args, st->operand, flags, st->layout);
+		skd_gen_bto_line(gen,
+			"if (!skd_type_make_struct(&module->types, ctx, a, &spec, &T[{}])) {{ return false; }}\n",
+			index);
+		break;
+	}
+	default:
+		break;
+	}
 	skd_gen_bto_close(gen);
 }
 
@@ -315,8 +379,8 @@ static void skd_gen_bto_write_types(SKDGenBTO* gen) {
 	skd_fmt(stream,
 		"static SKDBool build_types(SKDIRModule* module, SKDContext* ctx, const SKDType** T) {{\n"
 		"\tconst SKDAllocator* const a = &module->arena.allocator;\n"
-		"\tSKDType t;\n\tSKDString s;\n"
-		"\t(void)a;\n\t(void)T;\n\t(void)t;\n\t(void)s;\n");
+		"\tSKDString s;\n"
+		"\t(void)module;\n\t(void)ctx;\n\t(void)a;\n\t(void)T;\n\t(void)s;\n");
 	gen->depth = 1;
 	for skd_slice_each(const SKDIRAlias, elem, module->aliases) {
 		skd_gen_bto_add_type(gen, elem->symbol.type);
@@ -438,7 +502,7 @@ static SKDBool skd_gen_bto_print_number(const SKDGenBTO* gen, const SKDIRInst* i
 	if (type->kind != SKD_TYPE_KIND_SCALAR) {
 		return false;
 	}
-	const SKDScalarType scalar = type->as.scalar;
+	const SKDScalarType scalar = skd_type_as_scalar(type)->scalar;
 	const SKDUint32 bits = scalar.bits;
 	const SKDBool real = scalar.kind == SKD_SCALAR_KIND_FLOAT;
 	if (real && (bits > 32 || !skd_f32_is_finite((SKDUint32)imm))) {

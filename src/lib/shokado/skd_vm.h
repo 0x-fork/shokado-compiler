@@ -114,6 +114,27 @@ SKD_INLINE SKDUint32 skd_vm_dims(SKDUint32 rows, SKDUint32 inner, SKDUint32 cols
 	return rows | inner << 4 | cols << 8 | left << 12 | right << 16 | out << 20;
 }
 
+SKD_INLINE SKDUint64 skd_vm_signature_frame(const SKDType* signature, SKDUint32* params,
+                                            SKDUint32* results)
+{
+	const SKDTypes inputs = skd_type_params(signature);
+	const SKDTypes outputs = skd_type_results(signature);
+	SKDUint64 at = 0;
+	for skd_slice_enumerate(i, inputs) {
+		const SKDUint32 offset = skd_type_place(skd_slice_load(inputs, i), &at);
+		if (params) {
+			params[i] = offset;
+		}
+	}
+	for skd_slice_enumerate(i, outputs) {
+		const SKDUint32 offset = skd_type_place(skd_slice_load(outputs, i), &at);
+		if (results) {
+			results[i] = offset;
+		}
+	}
+	return SKD_ALIGN(at, 16);
+}
+
 SKD_EXTERN_C_END
 
 #endif

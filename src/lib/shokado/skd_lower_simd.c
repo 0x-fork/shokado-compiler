@@ -469,7 +469,7 @@ static void skd_lower_simd_equal(SKDLowerSimd* simd) {
 	if (lanes == 1) {
 		every = skd_lower_simd_make(simd, compare, &SKD_TYPE_B32, type, x, first);
 	} else {
-		const SKDType* const tests = skd_lower_intern_vector(pass, SKD_TYPE_B32.as.scalar, lanes);
+		const SKDType* const tests = skd_lower_intern_vector(pass, SKD_TYPE_B32_.scalar, lanes);
 		const SKDIROperand same = skd_lower_simd_make(simd, compare, tests, type, x, first);
 		every = skd_lower_simd_apply(simd, SKD_IR_ALL, &SKD_TYPE_B32, same, SKD_IR_NONE);
 	}
@@ -718,6 +718,6 @@ void skd_lower_simd(SKDIRModule* module, SKDLowerFlags flags, SKDContext* ctx) {
 	SKDUint64 wants[SKD_IR_OPCODE_WORDS] = { 0 };
 	skd_ir_opcodes_add(wants, SKD_IR_SIMDELECT, SKD_IR_SIMDBNE);
 	skd_ir_opcodes_add(wants, SKD_IR_INPUT, SKD_IR_INPUT);
-	skd_type_intern_vector(&module->types, ctx, SKD_TYPE_U32.as.scalar, 4, &simd.ballot);
+	skd_type_intern_vector(&module->types, ctx, SKD_TYPE_U32_.scalar, 4, &simd.ballot);
 	skd_ir_pass_apply(&simd.pass, module, ctx, skd_lower_simd_function, wants, true);
 }

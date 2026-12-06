@@ -85,17 +85,18 @@ BTOAffineSet bto_affine_type_set(const SKDType* type) {
 	const SKDScalarType scalar = skd_type_scalar_of(underlying);
 	if (type->kind == SKD_TYPE_KIND_ENUM) {
 		BTOAffineSet set = bto_affine_set(1, 0);
-		const SKDEnums enums = type->as.enumeration.enums;
-		for skd_slice_enumerate(i, enums) {
-			const SKDSint64 value = skd_slice_addr(enums, type->as.enumeration.order[i])->value;
-			bto_affine_add_span(&set, value, value);
+		for skd_slice_each(const SKDEnumerator, item, skd_type_enums(type)) {
+			const BTOAffineSet one = bto_affine_set(item->value, item->value);
+			set = bto_affine_union(&set, &one);
 		}
 		return set;
 	} else if (type->kind == SKD_TYPE_KIND_DOMAIN && scalar.kind != SKD_SCALAR_KIND_FLOAT) {
+		const SKDTypeDomain* const d = skd_type_as_domain(type);
+		const SKDTypeRange* const ranges = skd_type_domain_ranges(d);
 		BTOAffineSet set = bto_affine_set(1, 0);
-		for skd_slice_each(const SKDRange, range, type->as.domain.ranges) {
-			const SKDSint64 low = bto_affine_value(underlying, range->low);
-			bto_affine_add_span(&set, low, bto_affine_value(underlying, range->high));
+		for (SKDLength i = 0; i < d->n_ranges; i++) {
+			const SKDSint64 low = bto_affine_value(underlying, ranges[i].low);
+			bto_affine_add_span(&set, low, bto_affine_value(underlying, ranges[i].high));
 		}
 		return set;
 	} else if (underlying->kind != SKD_TYPE_KIND_SCALAR || scalar.kind == SKD_SCALAR_KIND_FLOAT) {
@@ -281,7 +282,7 @@ BTOAffineSlot bto_affine_bracket_slot(BTOBracket bracket) {
 }
 
 BTOAffineSet bto_affine_values(const SKDType* param) {
-	const SKDRanges values = param->as.param.values;
+	const SKDRanges values = skd_type_param_values(param);
 	return skd_slice_length(values) != 0
 		? bto_affine_ranges(values)
 		: bto_affine_type_set(skd_type_param_type(param));
@@ -297,20 +298,20 @@ static void bto_affine_narrow(SKDContext* ctx, BTOAffineTypes* seen, const SKDTy
 		return;
 	}
 	skd_set_insert(ctx, skd_pointer, seen, type);
-	for skd_slice_each(const SKDType* const, part, type->parts) {
-		bto_affine_narrow(ctx, seen, *part, index, sets);
+	for (SKDLength n = skd_type_part_count(type), i = 0; i < n; i++) {
+		bto_affine_narrow(ctx, seen, skd_type_part(type, i), index, sets);
 	}
-	for skd_slice_enumerate(i, type->args) {
-		const SKDArg arg = skd_slice_load(type->args, i);
+	for (SKDLength n = skd_type_arg_count(type), i = 0; i < n; i++) {
+		const SKDArg arg = skd_type_arg(type, i);
 		bto_affine_narrow(ctx, seen, arg.type, index, sets);
 		if (skd_arg_has_value(arg) || arg.type->kind != SKD_TYPE_KIND_PARAM) {
 			continue;
 		}
-		const SKDUint32 param = arg.type->as.param.index;
+		const SKDUint32 param = skd_type_as_param(arg.type)->index;
 		if (index != BTO_AFFINE_NONE && param != index) {
 			continue;
 		}
-		const BTOAffineSlot slot = bto_affine_slot(type->kind, i);
+		const BTOAffineSlot slot = bto_affine_slot((SKDTypeKind)type->kind, i);
 		if (slot != BTO_AFFINE_UNCOUNTED) {
 			BTOAffineSet* const set = &sets[index == BTO_AFFINE_NONE ? param : 0];
 			*set = bto_affine_intersect(set, &BTO_AFFINE_SLOTS[slot].counts);
@@ -323,8 +324,8 @@ static void bto_affine_narrow_owner(SKDContext* ctx, const SKDType* owner, SKDUi
 {
 	BTOAffineTypes seen;
 	skd_acquire_scratch_set(ctx, &seen, 16);
-	for skd_slice_each(const SKDType* const, part, owner->parts) {
-		bto_affine_narrow(ctx, &seen, *part, index, sets);
+	for (SKDLength n = skd_type_part_count(owner), i = 0; i < n; i++) {
+		bto_affine_narrow(ctx, &seen, skd_type_part(owner, i), index, sets);
 	}
 	skd_release_scratch_set(ctx, &seen);
 }
@@ -605,7 +606,7 @@ static SKDBool bto_affine_is_integer(const SKDType* type) {
 	if (type->kind != SKD_TYPE_KIND_SCALAR) {
 		return false;
 	}
-	const SKDScalarKind kind = type->as.scalar.kind;
+	const SKDScalarKind kind = skd_type_as_scalar(type)->scalar.kind;
 	return kind == SKD_SCALAR_KIND_SINT || kind == SKD_SCALAR_KIND_UINT;
 }
 

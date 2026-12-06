@@ -284,7 +284,7 @@ SKDBool bto_ast_endless(const BTOASTNode* loop) {
 
 SKDBool bto_ast_has_const_params(const BTOASTNode* fn) {
 	const SKDType* const type = fn->resolved;
-	return type->kind == SKD_TYPE_KIND_SIGNATURE && type->as.signature.consts != 0
+	return type->kind == SKD_TYPE_KIND_SIG && skd_type_as_sig(type)->consts != 0
 	    && !bto_ast_primitive(fn);
 }
 

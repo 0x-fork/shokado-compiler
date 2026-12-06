@@ -150,7 +150,7 @@ SKD_INLINE const SKDType* skd_lower_intern_reference(SKDIRPass* pass, const SKDT
                                                      SKDSpace space)
 {
 	const SKDType* reference = SKD_NULLPTR;
-	skd_type_intern_reference(&pass->module->types, pass->ctx, target, space, &reference);
+	skd_type_intern_ref(&pass->module->types, pass->ctx, target, space, &reference);
 	return reference;
 }
 
@@ -284,7 +284,7 @@ SKD_INLINE const SKDType* skd_gen_type_of(const SKDGenerator* generator, SKDIRVa
 }
 
 SKD_INLINE SKDBool skd_gen_is_word(const SKDType* type) {
-	return type->kind == SKD_TYPE_KIND_SCALAR && type->as.scalar.bits == 32;
+	return type->kind == SKD_TYPE_KIND_SCALAR && skd_type_as_scalar(type)->scalar.bits == 32;
 }
 
 SKD_INLINE const SKDType* skd_gen_operand_type(const SKDGenerator* generator, const SKDIRInst* inst,

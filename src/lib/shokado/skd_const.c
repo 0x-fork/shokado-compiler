@@ -211,9 +211,15 @@ SKDBool skd_const_parse(SKDString text, SKDUint32 radix, const SKDType* type, SK
 }
 
 SKDLength skd_const_offset(const SKDType* type, SKDLength index) {
-	return type->kind == SKD_TYPE_KIND_STRUCT
-		? type->as.structure.lanes[index]
-		: index * skd_const_count(skd_type_member(type, 0));
+	if (type->kind != SKD_TYPE_KIND_STRUCT) {
+		return index * skd_const_count(skd_type_member(type, 0));
+	}
+	const SKDTypeField* const fields = skd_type_struct_fields(type);
+	SKDLength offset = 0;
+	for (SKDLength i = 0; i < index; i++) {
+		offset += skd_const_count(fields[i].type);
+	}
+	return offset;
 }
 
 SKDBool skd_const_init(SKDContext* ctx, SKDConst* constant, const SKDAllocator* allocator,
@@ -269,8 +275,9 @@ SKDUint64 skd_const_encode(SKDScalarType scalar, SKDUint64 value) {
 void skd_const_store(const SKDType* type, SKDUint8* at, const SKDUint64* lanes, SKDLength* i) {
 	const SKDType* const under = skd_type_underlying(type);
 	if (under->kind == SKD_TYPE_KIND_SCALAR) {
-		const SKDUint64 bits = skd_const_encode(under->as.scalar, lanes[(*i)++]);
-		skd_const_store_bits(at, under->as.scalar.bits / 8, bits);
+		const SKDScalarType scalar = skd_type_as_scalar(under)->scalar;
+		const SKDUint64 bits = skd_const_encode(scalar, lanes[(*i)++]);
+		skd_const_store_bits(at, scalar.bits / 8, bits);
 		return;
 	}
 	for (SKDLength n = skd_type_length(under), k = 0; k < n; k++) {
@@ -281,8 +288,9 @@ void skd_const_store(const SKDType* type, SKDUint8* at, const SKDUint64* lanes, 
 void skd_const_load(const SKDType* type, const SKDUint8* at, SKDUint64* lanes, SKDLength* i) {
 	const SKDType* const under = skd_type_underlying(type);
 	if (under->kind == SKD_TYPE_KIND_SCALAR) {
-		const SKDUint64 bits = skd_const_load_bits(at, under->as.scalar.bits / 8);
-		lanes[(*i)++] = skd_const_decode(under->as.scalar, bits);
+		const SKDScalarType scalar = skd_type_as_scalar(under)->scalar;
+		const SKDUint64 bits = skd_const_load_bits(at, scalar.bits / 8);
+		lanes[(*i)++] = skd_const_decode(scalar, bits);
 		return;
 	}
 	for (SKDLength n = skd_type_length(under), k = 0; k < n; k++) {

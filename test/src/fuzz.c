@@ -211,14 +211,14 @@ static void generate(const SKDIRModule* module, SKDStream* stream) {
 static SKDUint64 zeros[256];
 
 static SKDBool by_value(const SKDType* type) {
-	return type->kind != SKD_TYPE_KIND_REFERENCE && skd_const_bounded(type);
+	return type->kind != SKD_TYPE_KIND_REF && skd_const_bounded(type);
 }
 
 static SKDLength leaves(const SKDType* type) {
 	const SKDBool tuple = type->kind == SKD_TYPE_KIND_TUPLE;
 	SKDLength count = tuple ? 0 : skd_const_count(type);
-	for (SKDLength n = tuple ? skd_slice_length(type->parts) : 0, i = 0; i < n; i++) {
-		count += skd_const_count(skd_slice_load(type->parts, i));
+	for (SKDLength n = tuple ? skd_type_length(type) : 0, i = 0; i < n; i++) {
+		count += skd_const_count(skd_type_member(type, i));
 	}
 	return count;
 }
@@ -232,8 +232,8 @@ static void call(SKDVMLoader* loader, const SKDIRFunction* fn, SKDUint32 entry) 
 	SKDConst args[SKD_IR_LIMIT];
 	SKDLength count = leaves(type);
 	SKDBool values = tuple || by_value(type);
-	for (SKDLength n = tuple ? skd_slice_length(type->parts) : 0, k = 0; k < n; k++) {
-		values = values && by_value(skd_slice_load(type->parts, k));
+	for (SKDLength n = tuple ? skd_type_length(type) : 0, k = 0; k < n; k++) {
+		values = values && by_value(skd_type_member(type, k));
 	}
 	for skd_slice_enumerate(k, params) {
 		const SKDType* const param = skd_slice_load(params, k);

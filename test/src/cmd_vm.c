@@ -92,8 +92,8 @@ static const VMCase VM_CASES[] = {
 
 static void vm_kinds(const SKDType* type, SKDScalarKind* kinds, SKDLength* count) {
 	if (type->kind == SKD_TYPE_KIND_STRUCT || type->kind == SKD_TYPE_KIND_TUPLE) {
-		for skd_slice_each(const SKDType* const, part, type->parts) {
-			vm_kinds(*part, kinds, count);
+		for (SKDLength n = skd_type_length(type), i = 0; i < n; i++) {
+			vm_kinds(skd_type_member(type, i), kinds, count);
 		}
 		return;
 	}

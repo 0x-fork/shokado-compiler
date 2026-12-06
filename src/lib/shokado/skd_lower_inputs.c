@@ -96,22 +96,20 @@ SKD_LOWER_EACH(inputs)
 static void skd_lower_inputs_signature(SKDLowerInputs* inputs, SKDIRFunction* fn) {
 	SKDIRPass* const pass = &inputs->pass;
 	SKDContext* const ctx = pass->ctx;
-	const SKDType* const signature = fn->symbol.type;
+	const SKDTypeSig* const signature = skd_type_as_sig(fn->symbol.type);
 	const SKDTypes params = skd_type_params(signature);
-	const SKDLength n_parts = skd_slice_length(signature->parts);
+	const SKDLength arity = skd_slice_length(params);
 	const SKDLength n_args = skd_slice_length(fn->args);
-	const SKDType** const parts = skd_alloca_array(&pass->stack, const SKDType*, n_parts);
+	const SKDType** const kept_params = skd_alloca_array(&pass->stack, const SKDType*, arity);
 	SKDIRValue* const args =
 		SKD_ALLOC_ARRAY(ctx, &pass->module->arena.allocator, SKDIRValue, n_args + 1, true);
-	const SKDBool defined = n_args == skd_slice_length(params);
+	const SKDBool defined = n_args == arity;
 	const SKDLength first = skd_type_contexts_first(signature);
-	SKDType value = *signature;
 	SKDLength n_params = 0;
 	SKDLength n_contexts = 0;
-	parts[0] = skd_type_result(signature);
 	for skd_slice_enumerate(i, params) {
 		const SKDType* const param = skd_slice_load(params, i);
-		parts[1 + n_params] = param;
+		kept_params[n_params] = param;
 		if (defined) {
 			args[n_params] = skd_slice_load(fn->args, i);
 		}
@@ -119,14 +117,15 @@ static void skd_lower_inputs_signature(SKDLowerInputs* inputs, SKDIRFunction* fn
 		n_params += kept;
 		n_contexts += kept && i >= first;
 	}
-	if (n_params == skd_slice_length(params)) {
+	if (n_params == arity) {
 		return;
 	}
 	fn->method = fn->method && !skd_lower_inputs_is_empty(skd_slice_load(params, 0));
-	value.parts = skd_agg(SKDTypes){ parts, 1 + n_params };
-	value.as.signature.arity = n_params;
-	value.as.signature.contexts = n_contexts;
-	skd_type_intern(&pass->module->types, ctx, value, &fn->symbol.type);
+	const SKDSigSpec spec = {
+		signature->result, skd_agg(SKDTypes){ kept_params, n_params }, skd_type_generics(signature),
+		signature->consts, signature->implicits, (SKDUint8)n_contexts, skd_type_is_const_fn(signature)
+	};
+	skd_type_make_sig(&pass->module->types, ctx, &spec, &fn->symbol.type);
 	fn->args = skd_agg(SKDIRValues){ args, defined ? n_params : n_args };
 }
 

@@ -74,7 +74,7 @@ static SKDIROperand skd_lower_ranges_test(SKDLowerRanges* ranges, SKDLowerSpan s
 }
 
 static SKDIROperand skd_lower_ranges_narrow(SKDLowerRanges* ranges, SKDIROperand value) {
-	return ranges->word->as.scalar.bits == 64
+	return skd_type_as_scalar(ranges->word)->scalar.bits == 64
 		? skd_lower_cast(&ranges->lower, SKD_IR_CONVERT, &SKD_TYPE_U32, value, ranges->word)
 		: value;
 }
@@ -167,13 +167,8 @@ static SKDIROperand skd_lower_ranges_read(SKDLowerRanges* ranges, SKDUint32 whic
 	const SKDLength n_spans = cached->n_spans;
 	const SKDUint32 size = skd_lower_ranges_size(ranges);
 	const SKDType* const type = which == 2 ? &SKD_TYPE_U32 : ranges->word;
-	const SKDUint64 length = size;
-	const SKDType* elem = type;
 	const SKDType* table = SKD_NULLPTR;
-	SKDArg extent = skd_arg_value(&SKD_TYPE_U32, &length, 1);
-	SKDType array = skd_type_compose(SKD_TYPE_KIND_ARRAY, &elem, 1);
-	array.args = skd_agg(SKDArgs){ &extent, 1 };
-	skd_type_intern(&module->types, ctx, array, &table);
+	skd_type_intern_array(&module->types, ctx, type, size, &table);
 	if (cached->globals[which] == ~0u) {
 		SKDUint64* const data = SKD_ALLOC_ARRAY(ctx, &ranges->arena->allocator, SKDUint64, size, false);
 		SKDIRGlobal global;
@@ -251,25 +246,29 @@ static SKDSint32 skd_lower_ranges_compare(const void* udata, const void* a, cons
 static void skd_lower_ranges_cache(SKDLowerRanges* ranges, SKDScalarType scalar) {
 	SKDContext* const ctx = ranges->lower.pass.ctx;
 	const SKDAllocator* const allocator = &ranges->arena->allocator;
-	const SKDRanges list = ranges->domain->as.domain.ranges;
-	const SKDLength n_ranges = skd_slice_length(list);
+	const SKDType* const key = ranges->domain;
+	const SKDLength most = key->kind == SKD_TYPE_KIND_DOMAIN
+		? skd_type_as_domain(key)->n_ranges
+		: skd_type_as_enum(key)->n_enums;
 	const SKDBool real = scalar.kind == SKD_SCALAR_KIND_FLOAT;
 	SKDLowerDomain* const cached = ranges->current;
-	SKDLowerSpan* const spans = SKD_ALLOC_ARRAY(ctx, allocator, SKDLowerSpan, n_ranges, false);
-	SKDLowerSpan* const spare = SKD_ALLOC_ARRAY(ctx, allocator, SKDLowerSpan, n_ranges, false);
+	SKDLowerSpan* const spans = SKD_ALLOC_ARRAY(ctx, allocator, SKDLowerSpan, most, false);
+	SKDLowerSpan* const spare = SKD_ALLOC_ARRAY(ctx, allocator, SKDLowerSpan, most, false);
 	cached->spans = spans;
-	cached->n_spans = n_ranges;
 	cached->monotonic = true;
 	cached->singles = true;
 	cached->globals[0] = cached->globals[1] = cached->globals[2] = ~0u;
-	for skd_slice_enumerate(i, list) {
-		const SKDRange range = skd_slice_load(list, i);
-		SKDLowerSpan* const span = &spans[i];
-		span->position = ranges->domain->as.domain.positions[i] & ranges->mask;
+	SKDLength n_spans = 0;
+	SKDLength cursor = 0;
+	SKDUint64 next_pos = 0;
+	SKDRange range;
+	for (SKDUint64 at = 0; skd_type_next_run(key, &cursor, &next_pos, &range); at = next_pos) {
+		SKDLowerSpan* const span = &spans[n_spans];
+		span->position = at & ranges->mask;
 		if (real) {
 			span->low = skd_const_encode(scalar, range.low) & ranges->mask;
 			span->high = span->low;
-			if (i != 0 && spans[i - 1].low >= span->low) {
+			if (n_spans != 0 && spans[n_spans - 1].low >= span->low) {
 				cached->monotonic = false;
 			}
 		} else {
@@ -279,9 +278,11 @@ static void skd_lower_ranges_cache(SKDLowerRanges* ranges, SKDScalarType scalar)
 				cached->singles = false;
 			}
 		}
+		n_spans++;
 	}
+	cached->n_spans = n_spans;
 	if (!cached->monotonic) {
-		skd_sort(spans, spare, n_ranges, sizeof *spans, skd_lower_ranges_compare, SKD_NULLPTR);
+		skd_sort(spans, spare, n_spans, sizeof *spans, skd_lower_ranges_compare, SKD_NULLPTR);
 	}
 }
 

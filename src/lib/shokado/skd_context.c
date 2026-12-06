@@ -16,7 +16,8 @@ static void skd_context_display(SKDStream* stream, const void* data, SKDUint32 t
 	const SKDBool has_value = tag == SKD_TAG_ARG && skd_arg_has_value(**(const SKDArg* const*)data);
 	const SKDType* const type = has_value ? SKD_NULLPTR : skd_context_type(data, tag);
 	if (type && type->kind == SKD_TYPE_KIND_PARAM && !skd_type_is_const_param(type)) {
-		skd_fmt(stream, "{}: {}", type->as.param.name, skd_type_bound_name(type->as.param.bound));
+		const SKDTypeParam* const param = skd_type_as_param(type);
+		skd_fmt(stream, "{}: {}", param->name, skd_type_bound_name((SKDBound)param->bound));
 	} else {
 		skd_stream_display(stream, data, tag);
 	}

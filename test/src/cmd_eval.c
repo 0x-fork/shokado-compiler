@@ -168,14 +168,15 @@ static SKDBool eval_test(Suite* suite) {
 		skd_ir_literal(0), skd_ir_literal(0), skd_ir_literal(0), skd_ir_literal(0)
 	};
 	const SKDIRInst* insts[SKD_COUNTOF(EVAL_CASES)];
-	const SKDType* parts[1] = { SKD_NULLPTR };
 	const SKDType* signature = SKD_NULLPTR;
 	SKDIRModule module;
 	SKDIRBuilder b;
 	skd_ir_module_init(&module, ctx);
-	skd_type_intern(&module.types, ctx, skd_type_void(), &parts[0]);
-	const SKDType value = skd_type_compose(SKD_TYPE_KIND_SIGNATURE, parts, 1);
-	skd_type_intern(&module.types, ctx, value, &signature);
+	const SKDSigSpec spec = {
+		skd_type_void(), skd_agg(SKDTypes){ SKD_NULLPTR, 0 },
+		skd_agg(SKDArgs){ SKD_NULLPTR, 0 }, 0, 0, 0, false
+	};
+	skd_type_make_sig(&module.types, ctx, &spec, &signature);
 	skd_ir_builder_init(&b, &module, ctx);
 	SKDIRFunction* const fn =
 		skd_ir_function_begin(&b, SKD_STRING("cases"), signature, SKD_IR_LINKAGE_INTERNAL, false);

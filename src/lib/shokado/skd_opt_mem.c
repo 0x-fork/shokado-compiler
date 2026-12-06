@@ -361,11 +361,11 @@ static void skd_opt_narrow_step(SKDOptNarrow* narrow, SKDIRBlock* block, SKDLeng
 		const SKDBool split = skd_opt_narrow_is_split(narrow, user);
 		SKDOptNarrowMember* const member = &narrow->members.values[found];
 		if (member->access == SKD_IR_VALUE_NONE) {
-			const SKDType* parts[2] = { type, skd_type_space_of(skd_ir_edit_type(editor, pointer)) };
+			const SKDType* const space = skd_type_space_of(skd_ir_edit_type(editor, pointer));
 			const SKDIROperand operands[2] = { skd_ir_value(pointer), skd_ir_literal(id) };
 			const SKDType* access = SKD_NULLPTR;
-			const SKDType reference = skd_type_compose(SKD_TYPE_KIND_REFERENCE, parts, 2);
-			skd_type_intern(&narrow->pass.module->types, narrow->pass.ctx, reference, &access);
+			skd_type_intern_ref_in(&narrow->pass.module->types, narrow->pass.ctx, type, space,
+				&access);
 			member->access = skd_ir_edit_insert(editor, block, at, SKD_IR_ACCESS, access, operands, 2);
 		}
 		if (split) {

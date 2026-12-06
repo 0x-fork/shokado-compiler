@@ -278,7 +278,7 @@ void skd_gen_check(SKDGenerator* generator, const SKDIRFunction* fn) {
 			unset->symbol.name);
 	}
 	for skd_slice_each(const SKDType* const, elem, params) {
-		if ((*elem)->kind == SKD_TYPE_KIND_REFERENCE && skd_type_is_shared(*elem)) {
+		if ((*elem)->kind == SKD_TYPE_KIND_REF && skd_type_is_shared(*elem)) {
 			skd_fail(ctx, SKD_STATUS_GEN,
 				"'{}' takes a reference to memory outside the thread and was not cloned for its calls",
 				fn->symbol.name);

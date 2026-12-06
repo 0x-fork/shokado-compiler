@@ -82,7 +82,7 @@ struct SKDVMBuilder {
 	SKDVMLoop           loop;
 	SKDUint32           at;
 	SKDBool             unchecked;
-	const SKDUint32*    results;
+	SKDUint32           results[SKD_IR_LIMIT];
 };
 
 static SKDUint32 skd_vm_size(const SKDType* type) {
@@ -95,7 +95,7 @@ static SKDUint32 skd_vm_reserve(SKDVMBuilder* b, SKDUint64 size, SKDUint64 align
 }
 
 static SKDUint32 skd_vm_local(SKDVMBuilder* b, const SKDType* type) {
-	return skd_vm_reserve(b, type->size, type->align);
+	return skd_vm_reserve(b, type->size, skd_type_align(type));
 }
 
 static SKDUint32 skd_vm_here(const SKDVMBuilder* b) {
@@ -181,7 +181,7 @@ static void skd_vm_emit_chunks(SKDVMBuilder* b, SKDUint32 family, const SKDType*
 	const SKDUint32 size = (SKDUint32)type->size;
 	const SKDUint32 offsets = (store ? 0 : x) | (load ? 0 : y);
 	const SKDUint32 low = offsets & (0 - offsets);
-	const SKDUint32 align = SKD_MIN(SKD_MIN(low == 0 ? 16 : low, type->align), 16);
+	const SKDUint32 align = SKD_MIN(SKD_MIN(low == 0 ? 16 : low, skd_type_align(type)), 16);
 	const SKDBool blocks = family != SKD_VM_OP_EXTRACT && family != SKD_VM_OP_INSERT;
 	const SKDUint32 block = load
 		? SKD_VM_OP_LOAD_BLOCK
@@ -648,8 +648,9 @@ static void skd_vm_emit_call(SKDVMBuilder* b, const SKDIRInst* inst) {
 	const SKDTypes inputs = skd_type_params(signature);
 	const SKDTypes outputs = skd_type_results(signature);
 	const SKDUint32 outgoing = 0u - (SKDUint32)b->size;
-	const SKDUint32* const params = signature->as.signature.frame;
-	const SKDUint32* const results = params + signature->as.signature.arity;
+	SKDUint32 params[SKD_IR_PARAMS + SKD_IR_IMPLICIT];
+	SKDUint32 results[SKD_IR_LIMIT];
+	skd_vm_signature_frame(signature, params, results);
 	if (!skd_ir_body(callee) && !skd_vm_extern(b, function)) {
 		skd_vm_begin(b, SKD_VM_OP_ILLEGAL);
 		return;
@@ -681,7 +682,7 @@ static void skd_vm_emit_scan(SKDVMBuilder* b, const SKDIRInst* inst, SKDUint32 o
 static void skd_vm_emit_bit(SKDVMBuilder* b, const SKDIRInst* inst, SKDUint32 out) {
 	const SKDUint32 one = skd_vm_scratch(b, 1);
 	skd_vm_emit_imm(b, one, 4, 1);
-	skd_vm_emit2(b, skd_vm_kernel_of(SKD_IR_BAND, SKD_TYPE_U32.as.scalar), 0, out);
+	skd_vm_emit2(b, skd_vm_kernel_of(SKD_IR_BAND, SKD_TYPE_U32_.scalar), 0, out);
 	skd_vm_word(b, b->slots[skd_ir_index(inst, 0)]);
 	skd_vm_word(b, one);
 }
@@ -898,7 +899,8 @@ static void skd_vm_extents(SKDVMBuilder* b, SKDUint64* temps, SKDUint64* outgoin
 			if (opcode == SKD_IR_CALL) {
 				const SKDUint32 function_id = skd_ir_index(inst, 0);
 				const SKDIRFunction* const callee = skd_slice_load(b->base.module->functions, function_id);
-				*outgoing = SKD_MAX(*outgoing, callee->symbol.type->as.signature.frame_size);
+				*outgoing = SKD_MAX(*outgoing, skd_vm_signature_frame(callee->symbol.type, SKD_NULLPTR,
+					SKD_NULLPTR));
 			} else if (opcode == SKD_IR_LOOP) {
 				const SKDUint64 header = skd_vm_measure_staging(b, skd_ir_block(fn, inst, 0), 0);
 				const SKDUint64 exit = skd_vm_measure_staging(b, *block, i + 1);
@@ -1195,8 +1197,8 @@ static void skd_vm_analyze(SKDVMBuilder* b) {
 
 static void skd_vm_place_args(SKDVMBuilder* b) {
 	const SKDIRFunction* const fn = b->base.function;
-	const SKDUint32* const params = fn->symbol.type->as.signature.frame;
-	b->results = params + fn->symbol.type->as.signature.arity;
+	SKDUint32 params[SKD_IR_PARAMS + SKD_IR_IMPLICIT];
+	skd_vm_signature_frame(fn->symbol.type, params, b->results);
 	for skd_vec_each(SKDUint32, slot, b->slots) {
 		*slot = SKD_VM_UNPLACED;
 	}

@@ -329,13 +329,14 @@ static const SKDAIRRelease SKD_AIR_RELEASES[] = {
 	"v96:128:128-v128:128:128-v192:256:256-v256:256:256-v512:512:512-v1024:1024:1024-n8:16:32"
 
 static SKDString skd_air_texture_type(const SKDType* type) {
-	const SKDImageType* const image = &type->as.image;
+	const SKDTypeImage* const image = skd_type_as_image(type);
 	const SKDUint32 base = image->dimensions == 6 ? 3 : image->dimensions - 1;
-	return SKD_AIR_TEXTURE_TYPES[(image->multisampled ? 4 : base) * 2 + image->layered];
+	return SKD_AIR_TEXTURE_TYPES[(skd_type_is_multisampled(image) ? 4 : base) * 2
+	                             + skd_type_is_layered(image)];
 }
 
 static SKDAIRAccess skd_air_access(const SKDType* image) {
-	return image->as.image.multisampled
+	return skd_type_is_multisampled(image)
 		? SKD_AIR_READ
 		: (skd_type_is_image(image) ? SKD_AIR_READ_WRITE : SKD_AIR_SAMPLE);
 }
@@ -411,9 +412,10 @@ static SKDUint32 skd_air_memory(SKDAIR* air, const SKDType* type) {
 	const SKDUint32 i8 = skd_llvmbc_int(gen, 8);
 	SKDVec(SKDUint32) fields = skd_acquire_scratch_vec(ctx, SKDUint32, 16);
 	SKDUint64 end = 0;
-	for skd_slice_enumerate(i, type->parts) {
-		const SKDType* const field = skd_slice_load(type->parts, i);
-		const SKDUint64 offset = skd_layout_offset(type, i);
+	const SKDTypeField* const parts = skd_type_struct_fields(type);
+	for (SKDLength n = skd_type_as_struct(type)->n_fields, i = 0; i < n; i++) {
+		const SKDType* const field = parts[i].type;
+		const SKDUint64 offset = parts[i].offset;
 		if (offset != end) {
 			skd_vec_push(ctx, fields, skd_llvmbc_array(gen, offset - end, i8));
 		}
@@ -445,7 +447,7 @@ static SKDUint32 skd_air_arg_type(SKDAIR* air, SKDIRBinding binding, const SKDTy
 	} else if (!buffer || !skd_type_has_handles(target)) {
 		return skd_llvmbc_lower(air->llvm, type);
 	}
-	const SKDUint32 space = SKD_AIR_SPACES[skd_type_space_of(type)->as.space];
+	const SKDUint32 space = SKD_AIR_SPACES[skd_type_as_space(skd_type_space_of(type))->space];
 	return skd_llvmbc_pointer(air->llvm, skd_air_memory(air, held), space);
 }
 
@@ -557,12 +559,12 @@ static SKDUint64 skd_air_bind(void* udata, SKDUint32 global, const SKDType* type
 static SKDUint64 skd_air_lower_return(void* udata, const SKDIRInst* inst) {
 	const SKDAIR* const air = (const SKDAIR*)udata;
 	SKDLLVMBCGen* const gen = air->llvm;
-	const SKDTypes fields = skd_llvmbc_operand_type(gen, inst, 0)->parts;
+	const SKDType* const out_type = skd_llvmbc_operand_type(gen, inst, 0);
 	const SKDUint64 value = skd_llvmbc_value(gen, inst, 0);
 	SKDUint64 outputs = skd_llvmbc_constant_undef(gen, air->result);
 	SKDLength at = 0;
-	for skd_slice_enumerate(i, fields) {
-		const SKDType* const field = skd_slice_load(fields, i);
+	for (SKDLength n = skd_type_length(out_type), i = 0; i < n; i++) {
+		const SKDType* const field = skd_type_member(out_type, i);
 		const SKDUint64 part = skd_llvmbc_extract_value(gen, skd_llvmbc_lower(gen, field), value, i);
 		if (field->kind != SKD_TYPE_KIND_MATRIX) {
 			outputs = skd_llvmbc_insert_value(gen, outputs, part, at++);
@@ -589,7 +591,7 @@ static SKDString skd_air_type_name(SKDAIR* air, const SKDType* type) {
 	SKDLLVMBCGen* const gen = air->llvm;
 	const SKDType* const leaf = skd_type_unarray(type);
 	if (leaf->kind == SKD_TYPE_KIND_STRUCT) {
-		return leaf->as.structure.name;
+		return skd_type_as_struct(leaf)->name;
 	} else if (skd_type_is_sampled(leaf)) {
 		return skd_llvmbc_format(gen, "{}", leaf);
 	} else if (skd_type_is_handle(leaf)) {
@@ -687,7 +689,8 @@ static SKDUint64 skd_air_handle_info(SKDAIR* air, const SKDType* handle) {
 static SKDAIRInfo skd_air_struct_info(SKDAIR* air, const SKDType* type, SKDBool indirect) {
 	SKDLLVMBCGen* const gen = air->llvm;
 	SKDContext* const ctx = air->base.ctx;
-	const SKDTypes fields = skd_type_params(type);
+	const SKDTypeField* const fields = skd_type_struct_fields(type);
+	const SKDLength n_fields = skd_type_as_struct(type)->n_fields;
 	const SKDUint64 key = skd_hash_key(type) + indirect;
 	SKDUint32 found = 0;
 	if (skd_table_find_key(&air->struct_info_ids, key, &found)) {
@@ -695,10 +698,10 @@ static SKDAIRInfo skd_air_struct_info(SKDAIR* air, const SKDType* type, SKDBool 
 	}
 	const SKDLength mark = skd_llvmbc_mark(gen);
 	SKDUint64 location = 0;
-	for skd_slice_enumerate(i, fields) {
-		const SKDType* const field = skd_slice_load(fields, i);
-		const SKDString name = type->as.structure.names[i];
-		const SKDUint64 offset = skd_layout_offset(type, i);
+	for (SKDLength i = 0; i < n_fields; i++) {
+		const SKDType* const field = fields[i].type;
+		const SKDString name = fields[i].name;
+		const SKDUint64 offset = fields[i].offset;
 		const SKDType* leaf = field;
 		SKDUint64 size = field->size;
 		SKDUint64 n_elems = 0;
@@ -739,7 +742,7 @@ static SKDAIRInfo skd_air_struct_info(SKDAIR* air, const SKDType* type, SKDBool 
 			skd_air_add_pair(gen, "air.indirect_argument", skd_llvmbc_int_node(gen, 32, location));
 		} else {
 			const SKDUint64 n_handles = handle ? count : 1;
-			skd_air_add_indirect(air, i, location, n_handles, leaf->kind, leaf, name, type_name);
+			skd_air_add_indirect(air, i, location, n_handles, skd_type_kind(leaf), leaf, name, type_name);
 		}
 		location += count * n_locations;
 	}
@@ -816,7 +819,8 @@ static SKDUint64 skd_air_argument(SKDAIR* air, SKDLength index) {
 			skd_air_add_pair(gen, "air.struct_type_info", skd_air_handle_info(air, leaf));
 		}
 		skd_air_add_pair(gen, "air.arg_type_size", skd_llvmbc_int_node(gen, 32, size));
-		skd_air_add_pair(gen, "air.arg_type_align_size", skd_llvmbc_int_node(gen, 32, type->align));
+		skd_air_add_pair(gen, "air.arg_type_align_size",
+			skd_llvmbc_int_node(gen, 32, skd_type_align(type)));
 	}
 	if (!kind) {
 		kind = skd_llvmbc_string_(gen, skd_air_type_name(air, type));
@@ -825,14 +829,14 @@ static SKDUint64 skd_air_argument(SKDAIR* air, SKDLength index) {
 	return skd_llvmbc_node_from(gen, mark);
 }
 
-static SKDTypes skd_air_outputs(const SKDAIR* air) {
-	return skd_type_result(air->base.entry->symbol.type)->parts;
+static const SKDType* skd_air_output_type(const SKDAIR* air, SKDLength index) {
+	return skd_type_member(skd_type_result(air->base.entry->symbol.type), index);
 }
 
 // Make output metadata as written by the Metal compiler.
 static SKDUint64 skd_air_output(SKDAIR* air, SKDLength index, SKDUint32 column) {
 	SKDLLVMBCGen* const gen = air->llvm;
-	const SKDType* const field = skd_slice_load(skd_air_outputs(air), index);
+	const SKDType* const field = skd_air_output_type(air, index);
 	SKDIRBinding binding = skd_slice_load(air->base.entry->outputs, index);
 	binding.number += column;
 	const SKDLength mark = skd_llvmbc_mark(gen);
@@ -890,7 +894,7 @@ static void skd_air_build_metadata(SKDAIR* air) {
 	skd_llvmbc_named_list(gen, SKD_STRING("air.compile_options"), mark);
 	parts[0] = skd_llvmbc_entry_node(gen);
 	for skd_slice_enumerate(i, air->base.entry->outputs) {
-		const SKDType* const field = skd_slice_load(skd_air_outputs(air), i);
+		const SKDType* const field = skd_air_output_type(air, i);
 		const SKDUint32 n_columns = field->kind == SKD_TYPE_KIND_MATRIX ? skd_type_cols(field) : 1;
 		for (SKDUint32 c = 0; c < n_columns; c++) {
 			skd_llvmbc_add(gen, skd_air_output(air, i, c));
@@ -1132,7 +1136,7 @@ static SKDUint64 skd_air_intrinsic(SKDLLVMBCGen* gen, SKDAIROp op, const SKDIRIn
 	const SKDLLVMBCValues values = { skd_array_begin(args), skd_array_length(args) };
 	const SKDUint64 call = skd_llvmbc_intrinsic(gen, name, returned, values, attributes);
 	if (local) {
-		const SKDUint64 loaded = skd_llvmbc_load(gen, local, lowered, result->natural);
+		const SKDUint64 loaded = skd_llvmbc_load(gen, local, lowered, skd_type_natural(result));
 		skd_llvmbc_map_value(gen, skd_ir_result(inst) + 1, loaded);
 	}
 	return word && !by_result ? skd_llvmbc_zext(gen, call, lowered) : call;
@@ -1221,7 +1225,7 @@ static SKDUint64 skd_air_sampler(SKDAIR* air, const SKDIRInst* inst) {
 
 static SKDUint64 skd_air_depth_texel(SKDAIR* air, SKDUint64 depth) {
 	SKDLLVMBCGen* const gen = air->llvm;
-	const SKDScalarType real = SKD_TYPE_F32.as.scalar;
+	const SKDScalarType real = SKD_TYPE_F32_.scalar;
 	const SKDUint32 f32 = skd_llvmbc_scalar(gen, real);
 	const SKDUint64 zero = skd_llvmbc_constant_null(gen, f32);
 	const SKDUint64 one = skd_llvmbc_constant_number(gen, real, 0x3f800000u);
@@ -1234,14 +1238,15 @@ static SKDLength skd_air_coords(SKDAIR* air, const SKDIRInst* inst, const SKDTyp
                                 SKDBool offset, SKDUint64* coords)
 {
 	SKDLLVMBCGen* const gen = air->llvm;
-	const SKDBool cube = image->as.image.dimensions == 6;
-	const SKDBool layered = cube || image->as.image.layered;
+	const SKDTypeImage* const img = skd_type_as_image(image);
+	const SKDBool cube = img->dimensions == 6;
+	const SKDBool layered = cube || skd_type_is_layered(img);
 	const SKDUint32 lanes = skd_type_coordinates(image) - cube;
 	const SKDUint32 i32 = skd_llvmbc_int(gen, 32);
 	const SKDUint32 coord_type = skd_llvmbc_vector(gen, lanes, i32);
 	const SKDUint64 coord = skd_llvmbc_value(gen, inst, 1);
 	const SKDBool shifted = offset && (air->release->features & SKD_AIR_OFFSETS) && !cube
-	                     && !image->as.image.multisampled && lanes > 1;
+	                     && !skd_type_is_multisampled(img) && lanes > 1;
 	SKDLength n_coords = 1;
 	coords[0] = coord;
 	if (layered) {
@@ -1251,7 +1256,7 @@ static SKDLength skd_air_coords(SKDAIR* air, const SKDIRInst* inst, const SKDTyp
 		}
 		coords[0] = skd_llvmbc_build_vector(gen, coord_type, skd_agg(SKDLLVMBCValues){ parts, lanes });
 		coords[n_coords++] = parts[lanes];
-		if (cube && image->as.image.layered) {
+		if (cube && skd_type_is_layered(img)) {
 			const SKDUint64 six = skd_llvmbc_i32(gen, 6);
 			coords[1] = skd_llvmbc_op(gen, SKD_IR_UREM, parts[lanes], six);
 			coords[n_coords++] = skd_llvmbc_op(gen, SKD_IR_UDIV, parts[lanes], six);
@@ -1277,7 +1282,7 @@ static SKDUint64 skd_air_image(SKDAIR* air, SKDAIROp op, const SKDIRInst* inst) 
 	const SKDBool indexed = !store && skd_slice_length(skd_ir_operands(inst)) == 3;
 	SKDUint64 coords[3];
 	SKDArray(SKDUint64, 8) args;
-	if (store && image->as.image.multisampled) {
+	if (store && skd_type_is_multisampled(image)) {
 		return skd_air_fail(air, "Metal cannot write to '{}'", image);
 	}
 	const SKDLength n_coords = skd_air_coords(air, inst, image, !store, coords);
@@ -1312,10 +1317,10 @@ static SKDUint64 skd_air_image(SKDAIR* air, SKDAIROp op, const SKDIRInst* inst) 
 static SKDUint64 skd_air_spatial(SKDAIR* air, const SKDIRInst* inst, const SKDType* image) {
 	SKDLLVMBCGen* const gen = air->llvm;
 	const SKDUint32 lanes = skd_type_coordinates(image);
-	const SKDUint32 f32 = skd_llvmbc_scalar(gen, SKD_TYPE_F32.as.scalar);
+	const SKDUint32 f32 = skd_llvmbc_scalar(gen, SKD_TYPE_F32_.scalar);
 	const SKDUint64 coord = skd_llvmbc_value(gen, inst, 1);
 	SKDUint64 parts[3];
-	if (!image->as.image.layered) {
+	if (!skd_type_is_layered(image)) {
 		return coord;
 	}
 	for (SKDUint32 i = 0; i < lanes; i++) {
@@ -1327,7 +1332,7 @@ static SKDUint64 skd_air_spatial(SKDAIR* air, const SKDIRInst* inst, const SKDTy
 
 static SKDUint64 skd_air_layer(SKDAIR* air, const SKDIRInst* inst, const SKDType* image) {
 	SKDLLVMBCGen* const gen = air->llvm;
-	const SKDScalarType real = SKD_TYPE_F32.as.scalar;
+	const SKDScalarType real = SKD_TYPE_F32_.scalar;
 	const SKDUint32 f32 = skd_llvmbc_scalar(gen, real);
 	const SKDUint64 coord = skd_llvmbc_value(gen, inst, 1);
 	const SKDUint64 last = skd_llvmbc_extract_element(gen, f32, coord, skd_type_coordinates(image));
@@ -1355,9 +1360,9 @@ static SKDUint64 skd_air_sample(SKDAIR* air, SKDAIROp op, const SKDIRInst* inst)
 	const SKDLength offset = skd_ir_image_operand(inst, SKD_IR_IMAGE_OFFSET);
 	const SKDLength offsets = skd_ir_image_operand(inst, SKD_IR_IMAGE_OFFSETS);
 	const SKDLength clamp = skd_ir_image_operand(inst, SKD_IR_IMAGE_CLAMP);
-	const SKDUint32 dimensions = image->as.image.dimensions;
+	const SKDUint32 dimensions = skd_type_as_image(image)->dimensions;
 	const SKDUint32 lane = skd_llvmbc_scalar(gen, skd_type_texel(image));
-	const SKDUint32 f32 = skd_llvmbc_scalar(gen, SKD_TYPE_F32.as.scalar);
+	const SKDUint32 f32 = skd_llvmbc_scalar(gen, SKD_TYPE_F32_.scalar);
 	const SKDUint32 i8 = skd_llvmbc_int(gen, 8);
 	const SKDUint32 lanes = depth && !gather ? 1 : 4;
 	const SKDUint32 overload = compared ? 1 : lanes;
@@ -1382,7 +1387,7 @@ static SKDUint64 skd_air_sample(SKDAIR* air, SKDAIROp op, const SKDIRInst* inst)
 		skd_array_push(args, skd_llvmbc_i32(gen, 1));
 	}
 	skd_array_push(args, skd_air_spatial(air, inst, image));
-	if (image->as.image.layered) {
+	if (skd_type_is_layered(image)) {
 		skd_array_push(args, skd_air_layer(air, inst, image));
 	}
 	if (compared) {
@@ -1443,7 +1448,7 @@ static SKDUint64 skd_air_lod(SKDAIR* air, const SKDIRInst* inst) {
 	SKDLLVMBCGen* const gen = air->llvm;
 	const SKDType* const image = skd_llvmbc_operand_type(gen, inst, 0);
 	const SKDBool depth = skd_air_compared(air, inst);
-	const SKDUint32 f32 = skd_llvmbc_scalar(gen, SKD_TYPE_F32.as.scalar);
+	const SKDUint32 f32 = skd_llvmbc_scalar(gen, SKD_TYPE_F32_.scalar);
 	const SKDUint64 sampler = skd_air_sampler(air, inst);
 	const SKDUint64 texture = skd_air_texture(air, inst, depth);
 	const SKDUint64 at = skd_air_spatial(air, inst, image);
@@ -1466,7 +1471,7 @@ static SKDUint64 skd_air_query(SKDAIR* air, SKDAIROp op, const SKDIRInst* inst) 
 	const SKDType* const image = skd_llvmbc_operand_type(gen, inst, 0);
 	const SKDBool depth = skd_air_compared(air, inst);
 	const SKDUint32 i32 = skd_llvmbc_int(gen, 32);
-	const SKDBool leveled = !image->as.image.multisampled;
+	const SKDBool leveled = !skd_type_is_multisampled(image);
 	const SKDBool has_level = skd_slice_length(skd_ir_operands(inst)) == 2;
 	const SKDUint64 texture = skd_air_texture(air, inst, depth);
 	const SKDUint64 level = has_level
@@ -1476,7 +1481,8 @@ static SKDUint64 skd_air_query(SKDAIR* air, SKDAIROp op, const SKDIRInst* inst) 
 	const SKDLLVMBCValues texture_only = { args, 1 };
 	const SKDLLVMBCValues sized = { args, leveled ? 2u : 1u };
 	const SKDString none = SKD_STRING("");
-	const SKDUint32 n_sizes = skd_type_coordinates(image) - (image->as.image.dimensions == 6);
+	const SKDUint32 n_sizes = skd_type_coordinates(image)
+	                        - (skd_type_as_image(image)->dimensions == 6);
 	SKDArray(SKDUint64, 4) parts;
 	if (op != SKD_AIR_OP_GET_WIDTH) {
 		return skd_air_texture_call(air, op, image, depth, none, 1, i32, texture_only);
@@ -1485,7 +1491,7 @@ static SKDUint64 skd_air_query(SKDAIR* air, SKDAIROp op, const SKDIRInst* inst) 
 	for (SKDUint32 i = 0; i < n_sizes; i++) {
 		skd_array_push(parts, skd_air_texture_call(air, SIZES[i], image, depth, none, 1, i32, sized));
 	}
-	if (image->as.image.layered) {
+	if (skd_type_is_layered(image)) {
 		const SKDAIROp layers = SKD_AIR_OP_GET_ARRAY_SIZE;
 		const SKDUint64 n_layers =
 			skd_air_texture_call(air, layers, image, depth, none, 1, i32, texture_only);
@@ -1513,7 +1519,7 @@ static SKDUint64 skd_air_bitcast(SKDAIR* air, const SKDIRInst* inst) {
 	}
 	if (!from && !skd_type_is_handle(result)) {
 		return 0;
-	} else if (bits->kind == SKD_TYPE_KIND_SCALAR && bits->as.scalar.bits == 32) {
+	} else if (bits->kind == SKD_TYPE_KIND_SCALAR && skd_type_as_scalar(bits)->scalar.bits == 32) {
 		return skd_air_fail(air, "Metal has no heap for the slot of '{}' to index yet", handle);
 	}
 	const SKDUint32 n_parts = skd_type_is_sampled(handle) ? 2 : 1;
@@ -1697,7 +1703,7 @@ static SKDUint64 skd_air_pointer_atomic(SKDAIR* air, SKDAIROp op, const SKDIRIns
 	skd_array_push(args, pointer);
 	if (swaps) {
 		const SKDUint64 expected = skd_llvmbc_local(gen, target);
-		skd_llvmbc_store(gen, expected, skd_llvmbc_value(gen, inst, 1), target->natural);
+		skd_llvmbc_store(gen, expected, skd_llvmbc_value(gen, inst, 1), skd_type_natural(target));
 		skd_array_push(args, expected);
 	}
 	if (opcode != SKD_IR_ATOMICLOAD) {
@@ -1778,13 +1784,14 @@ static SKDUint64 skd_air_atomic(SKDAIR* air, SKDAIROp op, const SKDIRInst* inst)
 	const SKDType* const reference = skd_llvmbc_operand_type(air->llvm, inst, 0);
 	const SKDType* const target = skd_type_nonref(reference);
 	const SKDScalarType scalar = skd_type_scalar_of(target);
-	const SKDSpace space = skd_type_space_of(reference)->as.space;
+	const SKDSpace space = skd_type_as_space(skd_type_space_of(reference))->space;
 	const SKDUint32 scope = skd_llvmbc_scope(air->llvm, inst, n_operands - 2);
 	const SKDUint32 semantics = skd_ir_index(inst, n_operands - 1);
 	const SKDBool texture = space == SKD_SPACE_IMAGE;
 	const SKDIRInst* const def = skd_llvmbc_operand_def(air->llvm, inst, 0);
 	const SKDBool cube = texture
-	                  && skd_llvmbc_operand_type(air->llvm, def, 0)->as.image.dimensions == 6;
+	                  && skd_type_as_image(skd_llvmbc_operand_type(air->llvm, def, 0))
+	                     ->dimensions == 6;
 	if (scalar.bits != 32 || (scalar.kind == SKD_SCALAR_KIND_FLOAT && space != SKD_SPACE_STORAGE)) {
 		const SKDString name = SKD_IR_OPCODES[opcode].name;
 		const SKDString memory = skd_type_space_name(space);
@@ -1855,14 +1862,16 @@ static const SKDLLVMBCTarget SKD_AIR_TARGET = {
 static SKDUint32 skd_air_result(SKDAIR* air) {
 	SKDLLVMBCGen* const gen = air->llvm;
 	SKDContext* const ctx = air->base.ctx;
+	const SKDType* const out = skd_type_result(air->base.entry->symbol.type);
 	SKDVec(SKDUint32) lowered = skd_acquire_scratch_vec(ctx, SKDUint32, 16);
-	for skd_slice_each(const SKDType* const, field, skd_air_outputs(air)) {
-		if ((*field)->kind != SKD_TYPE_KIND_MATRIX) {
-			skd_vec_push(ctx, lowered, skd_llvmbc_lower(gen, *field));
+	for (SKDLength n = skd_type_length(out), i = 0; i < n; i++) {
+		const SKDType* const field = skd_type_member(out, i);
+		if (field->kind != SKD_TYPE_KIND_MATRIX) {
+			skd_vec_push(ctx, lowered, skd_llvmbc_lower(gen, field));
 			continue;
 		}
-		const SKDUint32 column = skd_llvmbc_lower(gen, skd_type_member(*field, 0));
-		for (SKDUint32 n = skd_type_cols(*field), c = 0; c < n; c++) {
+		const SKDUint32 column = skd_llvmbc_lower(gen, skd_type_member(field, 0));
+		for (SKDUint32 m = skd_type_cols(field), c = 0; c < m; c++) {
 			skd_vec_push(ctx, lowered, column);
 		}
 	}

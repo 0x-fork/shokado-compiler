@@ -484,7 +484,7 @@ SKDIREvalResult skd_ir_eval_value(SKDContext* ctx, const SKDIREval* eval, SKDCon
 	for (SKDLength i = 0; i < count; i++) {
 		operands[i] = skd_ir_eval_operand(module, fn, constants, inst, i, &literals[i]);
 	}
-	if (type->kind == SKD_TYPE_KIND_REFERENCE) {
+	if (type->kind == SKD_TYPE_KIND_REF) {
 		SKDConst view;
 		const SKDIREvalResult evaluated =
 			skd_ir_eval(eval, inst, operands, SKD_NULLPTR, &view, reason);

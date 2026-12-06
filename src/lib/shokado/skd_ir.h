@@ -656,7 +656,6 @@ struct SKDIRBuilder {
 	SKDVec(SKDIRAlias)     aliases;
 	SKDIRInsertion         insertion;
 	SKDStatus              status;                 // builds are no-ops once it is not OK
-	SKDType                none_type;              // type for no value
 	SKDIRBlock             none_block;
 	SKDIRFunction          none_function;
 	SKDIRGlobal            none_global;
@@ -1151,7 +1150,6 @@ struct SKDIREditor {
 	SKDVec(SKDIREdit)      edits;                  // backed by a scratch arena of the context
 	SKDStatus              status;                 // edits are no-ops once it is not OK
 	SKDBool                rewritten;
-	SKDType                none_type;
 	SKDIRValueInfo         none_info;
 	SKDIRBlock             none_block;
 	SKDUint32              none[SKD_IR_NONE_SIZE]; // instruction returned by edits after a failure

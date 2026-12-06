@@ -162,7 +162,7 @@ static SKDIROperand skd_lower_heaps_index(SKDLowerHeaps* heaps, SKDLowerPlace at
 	if (aggregate->kind == SKD_TYPE_KIND_STRUCT) {
 		return skd_ir_literal(skd_const_offset(aggregate, index.word));
 	}
-	const SKDUint64 stride = skd_type_elem(aggregate)->leaves;
+	const SKDUint64 stride = skd_type_leaves(skd_type_elem(aggregate));
 	if (index.literal) {
 		return skd_ir_literal(index.word * stride);
 	}

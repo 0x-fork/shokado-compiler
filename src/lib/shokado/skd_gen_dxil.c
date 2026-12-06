@@ -656,7 +656,7 @@ static SKDUint64 skd_dxil_load_input(SKDDXIL* dxil, SKDUint32 id, const SKDType*
 	const SKDUint32 columns = dxil->inputs[id].columns;
 	const SKDScalarType scalar = skd_type_scalar_of(type);
 	const SKDBool logical = scalar.kind == SKD_SCALAR_KIND_BOOL;
-	const SKDScalarType loaded = logical ? SKD_TYPE_U32.as.scalar : scalar;
+	const SKDScalarType loaded = logical ? SKD_TYPE_U32_.scalar : scalar;
 	const SKDUint32 i32 = skd_llvmbc_int(gen, 32);
 	SKDUint8 text[8];
 	const SKDString overload = skd_llvmbc_overload(text, loaded, 1);
@@ -726,11 +726,11 @@ static SKDUint64 skd_dxil_lower_argument(void* udata, SKDIRBinding binding, cons
 static SKDUint64 skd_dxil_lower_return(void* udata, const SKDIRInst* inst) {
 	SKDDXIL* const dxil = (SKDDXIL*)udata;
 	SKDLLVMBCGen* const gen = dxil->llvm;
-	const SKDTypes fields = skd_llvmbc_operand_type(gen, inst, 0)->parts;
+	const SKDType* const out_type = skd_llvmbc_operand_type(gen, inst, 0);
 	const SKDUint64 value = skd_llvmbc_value(gen, inst, 0);
 	for (SKDLength n = skd_vec_length(dxil->outputs), i = 0; i < n; i++) {
 		const SKDDXILElement* const element = &dxil->outputs[i];
-		const SKDType* const field = skd_slice_load(fields, element->field);
+		const SKDType* const field = skd_type_member(out_type, element->field);
 		const SKDBool array = field->kind == SKD_TYPE_KIND_ARRAY;
 		const SKDScalarType scalar = skd_type_scalar_of(array ? skd_type_elem(field) : field);
 		const SKDUint32 lane = skd_llvmbc_scalar(gen, scalar);
@@ -882,7 +882,7 @@ static SKDUint64 skd_dxil_heap_base(SKDDXIL* dxil, SKDIRValue value, SKDUint32 i
 	const SKDDXILResource view = skd_dxil_constants(dxil, name, i32, 4);
 	const SKDUint64 handle = skd_dxil_binding_handle(dxil, dxil->resource_of, index, &view, 0);
 	dxil->values[value].heap = true;
-	return skd_dxil_cbuffer_load(dxil, handle, 0, 0, 0, SKD_TYPE_U32.as.scalar, 1);
+	return skd_dxil_cbuffer_load(dxil, handle, 0, 0, 0, SKD_TYPE_U32_.scalar, 1);
 }
 
 static SKDUint64 skd_dxil_immediate(SKDDXIL* dxil, SKDUint32 global) {
@@ -955,8 +955,9 @@ static SKDUint64 skd_dxil_image_handle(SKDDXIL* dxil, const SKDIRInst* inst, con
 	};
 	SKDLLVMBCGen* const gen = dxil->llvm;
 	const SKDDXILValue* const record = &dxil->values[skd_ir_index(inst, 0)];
+	const SKDTypeImage* const img = skd_type_as_image(type);
 	const SKDBool storage = skd_type_is_image(type);
-	const SKDBool ms = type->as.image.multisampled;
+	const SKDBool ms = skd_type_is_multisampled(img);
 	const SKDScalarType texel = skd_type_texel(type);
 	const SKDUint32 field = skd_llvmbc_vector(gen, 4, skd_llvmbc_scalar(gen, texel));
 	SKDString prefix;
@@ -972,7 +973,7 @@ static SKDUint64 skd_dxil_image_handle(SKDDXIL* dxil, const SKDIRInst* inst, con
 		prefix = SKD_STRING("");
 		view.resource_class = SKD_DXIL_SRV;
 	}
-	view.kind = KINDS[type->as.image.dimensions][type->as.image.layered][ms];
+	view.kind = KINDS[img->dimensions][skd_type_is_layered(img)][ms];
 	view.samples = ms ? (SKDUint8)skd_type_samples(type) : 0;
 	view.component = SKD_DXIL_COMPONENTS[skd_type_scalar_row(texel)];
 	view.basic = view.kind | (SKDUint32)storage << 12;
@@ -1018,9 +1019,12 @@ static SKDUint64 skd_dxil_query(SKDDXIL* dxil, const SKDIRInst* inst) {
 	const SKDUint32 fields[4] = { i32, i32, i32, i32 };
 	const SKDString none = SKD_STRING("");
 	const SKDUint32 sizes = skd_dxil_named(dxil, "dx.types.Dimensions", none, fields, 4);
+	const SKDUint64 fallback = skd_type_is_multisampled(type)
+		? skd_llvmbc_constant_undef(gen, i32)
+		: skd_llvmbc_i32(gen, 0);
 	const SKDUint64 level = skd_slice_length(skd_ir_operands(inst)) == 2
 		? skd_llvmbc_index_value(gen, inst, 1, 32)
-		: (type->as.image.multisampled ? skd_llvmbc_constant_undef(gen, i32) : skd_llvmbc_i32(gen, 0));
+		: fallback;
 	const SKDUint64 args[2] = { skd_dxil_image_handle(dxil, inst, type), level };
 	const SKDLLVMBCValues values = { args, 2 };
 	const SKDUint64 dimensions = skd_dxil_call(dxil, SKD_DXIL_OP_GET_DIMENSIONS, none, sizes, values);
@@ -1032,7 +1036,7 @@ static void skd_dxil_coordinates(SKDDXIL* dxil, const SKDType* type, SKDUint64 p
                                  SKDUint64 undef, SKDUint64* at)
 {
 	const SKDUint32 i32 = skd_llvmbc_int(dxil->llvm, 32);
-	const SKDUint32 lanes = skd_type_coordinates(type) + type->as.image.layered;
+	const SKDUint32 lanes = skd_type_coordinates(type) + skd_type_is_layered(type);
 	skd_dxil_scalarize(dxil->llvm, i32, position, lanes, undef, at, 3);
 }
 
@@ -1042,7 +1046,7 @@ static SKDUint64 skd_dxil_texel(SKDDXIL* dxil, const SKDIRInst* inst) {
 	const SKDType* const type = skd_llvmbc_operand_type(gen, inst, 0);
 	const SKDBool store = skd_ir_opcode(inst) == SKD_IR_IMGSTORE;
 	const SKDBool storage = skd_type_is_image(type);
-	const SKDBool ms = type->as.image.multisampled;
+	const SKDBool ms = skd_type_is_multisampled(type);
 	const SKDScalarType texel = skd_type_texel(type);
 	const SKDUint32 lane = skd_llvmbc_scalar(gen, texel);
 	const SKDUint32 i32 = skd_llvmbc_int(gen, 32);
@@ -1097,17 +1101,18 @@ static SKDUint64 skd_dxil_sample(SKDDXIL* dxil, const SKDIRInst* inst) {
 	const SKDBool compared = uncompared != dense;
 	const SKDType* const type = skd_llvmbc_operand_type(gen, inst, 0);
 	const SKDLength count = skd_slice_length(skd_ir_operands(inst));
+	const SKDTypeImage* const img = skd_type_as_image(type);
 	const SKDScalarType texel = skd_type_texel(type);
 	const SKDUint32 lane = skd_llvmbc_scalar(gen, texel);
-	const SKDUint32 f32 = skd_llvmbc_scalar(gen, SKD_TYPE_F32.as.scalar);
+	const SKDUint32 f32 = skd_llvmbc_scalar(gen, SKD_TYPE_F32_.scalar);
 	const SKDUint32 i32 = skd_llvmbc_int(gen, 32);
 	const SKDUint32 i1 = skd_llvmbc_int(gen, 1);
 	const SKDUint32 coordinates = skd_type_coordinates(type);
-	const SKDUint32 n_offsets = type->as.image.dimensions == 6 ? 0 : type->as.image.dimensions;
+	const SKDUint32 n_offsets = img->dimensions == 6 ? 0 : img->dimensions;
 	const SKDUint64 at = skd_llvmbc_value(gen, inst, 1);
 	const SKDUint64 undef = skd_llvmbc_constant_undef(gen, f32);
 	const SKDUint64 none = skd_llvmbc_constant_undef(gen, i32);
-	const SKDUint32 lanes = coordinates + type->as.image.layered;
+	const SKDUint32 lanes = coordinates + skd_type_is_layered(img);
 	SKDArray(SKDUint64, SKD_DXIL_ARGUMENTS) args;
 	SKDUint8 text[8];
 	skd_array_init(args);
@@ -1537,7 +1542,7 @@ static SKDUint64 skd_dxil_view_id_node(SKDDXIL* dxil) {
 }
 
 static SKDBool skd_dxil_has_low_precision(SKDLLVMBCGen* gen) {
-	const SKDScalarType half = SKD_TYPE_F16.as.scalar;
+	const SKDScalarType half = SKD_TYPE_F16_.scalar;
 	if (skd_llvmbc_uses_float(gen, 16) && skd_llvmbc_uses_type(gen, skd_llvmbc_scalar(gen, half))) {
 		return true;
 	}
@@ -1720,9 +1725,10 @@ static SKDUint32 skd_dxil_footprint(const SKDDXIL* dxil, const SKDType* type, SK
 		*align = narrow ? bytes : SKD_MAX(bytes, 4);
 		return SKD_ALIGN(bytes, *align) * skd_type_lanes(t);
 	} else if (t->kind == SKD_TYPE_KIND_STRUCT) {
+		const SKDTypeField* const fields = skd_type_struct_fields(t);
 		*align = 1;
-		for skd_slice_each(const SKDType* const, field, skd_type_params(t)) {
-			const SKDUint32 bytes = skd_dxil_footprint(dxil, *field, &inner);
+		for (SKDLength n = skd_type_as_struct(t)->n_fields, i = 0; i < n; i++) {
+			const SKDUint32 bytes = skd_dxil_footprint(dxil, fields[i].type, &inner);
 			size = SKD_ALIGN(size, inner) + bytes;
 			*align = SKD_MAX(*align, inner);
 		}
@@ -2134,7 +2140,7 @@ static SKDUint64 skd_dxil_wave(SKDDXIL* dxil, SKDDXILOp op, const SKDIRInst* ins
 	const SKDUint32 lanes = skd_type_lanes(type);
 	const SKDBool quad = op == SKD_DXIL_OP_QUAD_READ_LANE_AT || op == SKD_DXIL_OP_QUAD_OP;
 	const SKDBool widened = quad && scalar.kind == SKD_SCALAR_KIND_BOOL;
-	const SKDScalarType carried = widened ? SKD_TYPE_U32.as.scalar : scalar;
+	const SKDScalarType carried = widened ? SKD_TYPE_U32_.scalar : scalar;
 	const SKDUint32 vector = skd_llvmbc_vector(gen, lanes, skd_llvmbc_scalar(gen, carried));
 	const SKDUint32 i1 = skd_llvmbc_int(gen, 1);
 	const SKDUint64 value = skd_llvmbc_value(gen, inst, first);
@@ -2283,7 +2289,7 @@ static SKDUint64 skd_dxil_translate(void* udata, const SKDIRInst* inst) {
 		} else if (from_handle && skd_dxil_is_bound(&dxil->values[skd_ir_index(inst, 1)])) {
 			return skd_dxil_fail(dxil, "'{}' is bound to the entry point and has no handle to store",
 				type);
-		} else if (slot->kind != SKD_TYPE_KIND_SCALAR || slot->as.scalar.bits != 32) {
+		} else if (slot->kind != SKD_TYPE_KIND_SCALAR || skd_type_as_scalar(slot)->scalar.bits != 32) {
 			return 0;
 		} else if (slot == type) {
 			const SKDUint64 value = skd_llvmbc_value(gen, inst, 1);
@@ -2368,7 +2374,7 @@ static void skd_dxil_run(void* udata, SKDLLVMBCGen* gen, const SKDIRFunction* en
 		} else if (!builtin) {
 			semantic.interpolate = SKD_DXIL_INTERPOLATIONS[binding.interpolate][binding.sampling];
 		}
-		const SKDType* const field = skd_slice_load(result->parts, i);
+		const SKDType* const field = skd_type_member(result, i);
 		const SKDBool array = builtin && field->kind == SKD_TYPE_KIND_ARRAY;
 		const SKDType* each = field;
 		SKDUint32 lanes = 1;

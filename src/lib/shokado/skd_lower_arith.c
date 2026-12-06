@@ -193,13 +193,10 @@ static SKDIROperand skd_lower_arith_splat(SKDLower* arith, const SKDType* type, 
 static const SKDType* skd_lower_arith_vector_type(SKDLower* arith, SKDUint32 lanes,
                                                   SKDScalarKind kind, SKDUint32 bits)
 {
-	const SKDType scalar = skd_type_scalar(kind, bits);
-	const SKDType* interned = SKD_NULLPTR;
 	if (lanes != 1) {
-		return skd_lower_intern_vector(&arith->pass, scalar.as.scalar, lanes);
+		return skd_lower_intern_vector(&arith->pass, skd_type_scalar_make(kind, bits), lanes);
 	}
-	skd_type_intern(&arith->pass.module->types, arith->pass.ctx, scalar, &interned);
-	return interned;
+	return skd_type_scalar(kind, bits);
 }
 
 static const SKDType* skd_lower_arith_test(SKDLower* arith, const SKDType* type) {
@@ -331,7 +328,8 @@ static void skd_lower_arith_classify(SKDLower* arith) {
 	if (skd_lower_arith_opcode(arith) == SKD_IR_ISNORMAL) {
 		const SKDIROperand x = skd_lower_arith_arg(arith, 1);
 		const SKDIROperand size = skd_lower_apply(arith, SKD_IR_FABS, real, x, SKD_IR_NONE);
-		const SKDIROperand least = skd_lower_arith_scalar(lane, skd_float_least(lane->as.scalar.bits));
+		const SKDUint32 bits = skd_type_as_scalar(lane)->scalar.bits;
+		const SKDIROperand least = skd_lower_arith_scalar(lane, skd_float_least(bits));
 		first = skd_lower_compare(arith, SKD_IR_FGEQ, arith->type, real, size, least);
 	} else {
 		first = skd_lower_arith_not(arith, SKD_IR_ISNAN);

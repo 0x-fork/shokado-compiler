@@ -1011,8 +1011,9 @@ SKDBool skd_vm_load_value(const SKDVM* vm, const SKDType* type, const SKDUint8* 
 {
 	const SKDType* const under = skd_type_underlying(type);
 	if (under->kind == SKD_TYPE_KIND_SCALAR) {
-		const SKDUint32 bytes = under->as.scalar.bits / 8;
-		values[(*i)++] = skd_const_decode(under->as.scalar, skd_const_load_bits(at, bytes));
+		const SKDScalarType scalar = skd_type_as_scalar(under)->scalar;
+		const SKDUint32 bytes = scalar.bits / 8;
+		values[(*i)++] = skd_const_decode(scalar, skd_const_load_bits(at, bytes));
 		return vm->initialized.size == 0 || skd_vm_initialized(vm, at, bytes);
 	}
 	for (SKDLength n = skd_type_length(under), k = 0; k < n; k++) {

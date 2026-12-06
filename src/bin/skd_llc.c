@@ -136,7 +136,7 @@ static SKDBool value_parse(const SKDType* type, SKDString text, SKDUint64* lane)
 		while (id < n_names && !skd_string_equal(skd_type_name(type, id), name)) {
 			id++;
 		}
-		*lane = id < n_names ? (SKDUint64)skd_slice_addr(type->as.enumeration.enums, id)->value : 0;
+		*lane = id < n_names ? (SKDUint64)skd_type_enum_items(type)[id].value : 0;
 		return id < n_names;
 	} else if (type->kind == SKD_TYPE_KIND_DOMAIN && real) {
 		const SKDBool parsed = skd_const_parse(digits, SKD_CONST_RADIX_ANY, underlying, &magnitude);
@@ -185,8 +185,9 @@ static const SKDType* feature_type(SKDIRModule* module, SKDContext* ctx, SKDStri
 }
 
 static SKDBool feature_has(const SKDType* type, SKDString name) {
-	for (SKDLength n = skd_slice_length(skd_type_params(type)), i = 0; i < n; i++) {
-		if (skd_string_equal(type->as.structure.names[i], name)) {
+	const SKDTypeField* const fields = skd_type_struct_fields(type);
+	for (SKDLength n = skd_type_as_struct(type)->n_fields, i = 0; i < n; i++) {
+		if (skd_string_equal(fields[i].name, name)) {
 			return true;
 		}
 	}
@@ -197,17 +198,17 @@ static SKDStatus payload_encode(SKDContext* ctx, SKDArena* scratch, const Featur
                                 const SKDType* type, SKDIRFeature* feature)
 {
 	const SKDDiagnostic diag = skd_diagnostic_bare(SKD_STATUS_INVALID);
-	const SKDTypes members = skd_type_params(type);
-	const SKDLength count = skd_slice_length(members);
+	const SKDTypeField* const members = skd_type_struct_fields(type);
+	const SKDLength count = skd_type_as_struct(type)->n_fields;
 	SKDUint8* const bytes = SKD_ALLOC_ARRAY(ctx, &scratch->allocator, SKDUint8, type->size, true);
 	SKDUint64* const lanes = SKD_ALLOC_ARRAY(ctx, &scratch->allocator, SKDUint64, count, true);
 	SKDLength at = 0;
 	if (!bytes || !lanes) {
 		return SKD_STATUS_OOM;
 	}
-	for skd_slice_enumerate(i, members) {
-		const SKDType* const member = skd_slice_load(members, i);
-		const SKDString name = type->as.structure.names[i];
+	for (SKDLength i = 0; i < count; i++) {
+		const SKDType* const member = members[i].type;
+		const SKDString name = members[i].name;
 		const FeatureField* const field = field_find(fields, feature->name, name);
 		if (!field) {
 			skd_report(ctx, diag, "'{}.{}' is not given", feature->name, name);

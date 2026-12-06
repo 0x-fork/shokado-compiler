@@ -102,8 +102,7 @@ static SKDStatus oom_targets(const SKDIRModule* module, const SKDString* targets
 
 static SKDStatus oom_dag(const Oom* oom, SKDContext* ctx, SKDIRModule* modules) {
 	SKDIRModule* const module = &modules[0];
-	SKDType types[41];
-	const SKDType* parts[40][2];
+	const SKDType* types[41];
 	SKDString names[2] = { SKD_STRING_INIT("a"), SKD_STRING_INIT("b") };
 	SKDUint8 labels[SKD_COUNTOF(types)][2];
 	SKDIRGlobal global;
@@ -111,17 +110,21 @@ static SKDStatus oom_dag(const Oom* oom, SKDContext* ctx, SKDIRModule* modules) 
 	SKDStream stream;
 	(void)oom;
 	skd_memory_fill(&global, 0, sizeof global);
-	types[0] = skd_type_scalar(SKD_SCALAR_KIND_FLOAT, 32);
+	types[0] = &SKD_TYPE_F32;
 	for (SKDLength i = 1; i < SKD_COUNTOF(types); i++) {
-		parts[i - 1][0] = parts[i - 1][1] = &types[i - 1];
-		types[i] = skd_type_compose(SKD_TYPE_KIND_STRUCT, parts[i - 1], 2);
+		const SKDType* parts[2] = { types[i - 1], types[i - 1] };
 		labels[i][0] = (SKDUint8)('A' + i / 26);
 		labels[i][1] = (SKDUint8)('a' + i % 26);
-		types[i].as.structure.name = skd_string_make(labels[i], 2);
-		types[i].as.structure.names = names;
+		const SKDStructSpec spec = {
+			skd_string_make(labels[i], 2), skd_agg(SKDTypes){ parts, 2 }, names, SKD_NULLPTR,
+			skd_agg(SKDArgs){ SKD_NULLPTR, 0 }, 0, 0, SKD_LAYOUT_NONE
+		};
+		if (!skd_type_make_struct(SKD_NULLPTR, ctx, &module->arena.allocator, &spec, &types[i])) {
+			return SKD_STATUS_OOM;
+		}
 	}
 	global.symbol.name = SKD_STRING("g");
-	global.symbol.type = &types[SKD_COUNTOF(types) - 1];
+	global.symbol.type = types[SKD_COUNTOF(types) - 1];
 	global.storage = SKD_IR_STORAGE_WORKGROUP;
 	global.symbol.file = SKD_IR_FILE_NONE;
 	module->globals = skd_agg(SKDIRGlobals){ globals, 1 };

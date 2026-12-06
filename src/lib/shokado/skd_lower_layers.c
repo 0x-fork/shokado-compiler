@@ -88,8 +88,9 @@ static SKDIROperand skd_lower_layers_coordinate(SKDLowerLayers* layers, SKDLower
 			? skd_ir_literal_of(lane, imm)
 			: skd_lower_insert_cast(pass, at, SKD_IR_CONVERT, lane, layer, &SKD_TYPE_I32);
 	}
-	if (!texel || image->as.image.dimensions != 6) {
-		const SKDType* const vector = skd_lower_intern_vector(pass, lane->as.scalar, lanes + 1);
+	if (!texel || skd_type_as_image(image)->dimensions != 6) {
+		const SKDType* const vector =
+			skd_lower_intern_vector(pass, skd_type_as_scalar(lane)->scalar, lanes + 1);
 		return skd_lower_insert(pass, at, SKD_IR_CONSTRUCT, vector, operands, 2);
 	}
 	const SKDIROperand pick[2] = { operands[0], skd_ir_literal(2) };
@@ -170,10 +171,14 @@ static void skd_lower_layers_visit(SKDIRPass* pass, SKDIRBlock* block, SKDLength
 		? skd_ir_value(found.base)
 		: skd_lower_insert(pass, here, SKD_IR_GLOBAL, found.image, &global, 1);
 	if (sampled) {
-		SKDType value = *found.image;
+		const SKDTypeImage* const img = skd_type_as_image(found.image);
+		const SKDImageInfo info = {
+			img->dimensions, SKD_IMAGE_SAMPLED, skd_type_is_layered(img),
+			skd_type_is_multisampled(img)
+		};
 		const SKDIROperand operands[2] = { base, skd_ir_operand(def, 1) };
-		value.as.image.kind = SKD_IMAGE_SAMPLED;
-		skd_type_intern(&pass->module->types, pass->ctx, value, &target);
+		skd_type_intern_image(&pass->module->types, pass->ctx, img->texel, info,
+			skd_type_image_arg(found.image, 0), skd_type_image_arg(found.image, 1), &target);
 		base = skd_lower_insert(pass, here, SKD_IR_SAMPLED, target, operands, 2);
 	}
 	skd_ir_store_operand(inst, 0, base);

@@ -133,7 +133,7 @@ static SKDBool skd_link_undefined_equal(const void* udata, SKDUint32 value, cons
 static void skd_link_check_types(SKDLinker* linker) {
 	const SKDType* const different = linker->types.different;
 	if (different != linker->different) {
-		const SKDString name = different->as.structure.name;
+		const SKDString name = skd_type_nominal_name(different);
 		linker->different = different;
 		skd_link_error(linker, "'{}' is defined differently by two modules", name);
 	}

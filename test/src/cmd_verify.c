@@ -117,7 +117,7 @@ static const LiteralCase VERIFY_LITERAL_CASES[] = {
 	VERIFY_LITERAL_CASE(NONE, QUADSWAP, 2, 1, 3, 0, "quadswap: has a direction that")
 };
 
-static const SKDLength VERIFY_TOTAL_AT = 4 * (1 + 3 + 10);
+static const SKDLength VERIFY_TOTAL_AT = 4 * (1 + 3 + 30);
 
 static SKDIRInst* verify_first(const SKDIRFunction* fn, SKDUint32 opcode) {
 	const SKDIRInsts insts = skd_ir_body(fn)->insts;
@@ -163,49 +163,45 @@ static SKDBool verify_take_edge(SKDIRFunction* fn) {
 	return false;
 }
 
-static const SKDType* verify_intern(SKDIRModule* module, SKDContext* ctx, SKDType type) {
-	const SKDType* made = SKD_NULLPTR;
-	return skd_type_intern(&module->types, ctx, type, &made) ? made : SKD_NULLPTR;
-}
-
 static const SKDType* verify_param(SKDIRModule* module, SKDContext* ctx) {
-	SKDType param = skd_type_compose(SKD_TYPE_KIND_PARAM, SKD_NULLPTR, 0);
-	param.as.param.name = SKD_STRING("T");
-	param.as.param.bound = SKD_BOUND_FLOATING;
-	return verify_intern(module, ctx, param);
+	const SKDType* made = SKD_NULLPTR;
+	return skd_type_intern_param(&module->types, ctx, SKD_STRING("T"), 0, SKD_BOUND_FLOATING,
+		SKD_NULLPTR, skd_agg(SKDRanges){ SKD_NULLPTR, 0 }, &made)
+		? made
+		: SKD_NULLPTR;
 }
 
 static const SKDType* verify_signature(SKDIRModule* module, SKDContext* ctx, const SKDType** parts,
                                        SKDLength count, const SKDType* generic)
 {
 	SKDArg arg = skd_arg_of(generic);
+	const SKDType* made = SKD_NULLPTR;
 	for (SKDLength i = 0; i < count; i++) {
 		if (!parts[i]) {
 			return SKD_NULLPTR;
 		}
 	}
-	SKDType value = skd_type_compose(SKD_TYPE_KIND_SIGNATURE, parts, count);
-	value.as.signature.arity = (SKDUint32)(count - 1);
-	value.args = generic ? skd_agg(SKDArgs){ &arg, 1 } : value.args;
-	return verify_intern(module, ctx, value);
+	const SKDSigSpec spec = {
+		parts[0], skd_agg(SKDTypes){ count > 1 ? parts + 1 : SKD_NULLPTR, count - 1 },
+		generic ? skd_agg(SKDArgs){ &arg, 1 } : skd_agg(SKDArgs){ SKD_NULLPTR, 0 },
+		0, 0, 0, false
+	};
+	return skd_type_make_sig(&module->types, ctx, &spec, &made) ? made : SKD_NULLPTR;
 }
 
 static const SKDType* verify_reference(SKDIRModule* module, SKDContext* ctx, const SKDType* target,
                                        SKDSpace space)
 {
 	const SKDType* made = SKD_NULLPTR;
-	return skd_type_intern_reference(&module->types, ctx, target, space, &made) ? made : SKD_NULLPTR;
+	return skd_type_intern_ref(&module->types, ctx, target, space, &made) ? made : SKD_NULLPTR;
 }
 
 static SKDBool verify_mutate(SKDIRModule* module, SKDContext* ctx, const Mutation* mutation) {
 	SKDIRFunction* const fn = suite_function(module->functions, mutation->function, SKD_NULLPTR);
 	SKDIRGlobal* const global = verify_bound(module, mutation->index);
 	SKDIRGlobal* const unbound = verify_unbound(module);
-	const SKDType* parts[2] = { SKD_NULLPTR, SKD_NULLPTR };
 	const SKDType* made = SKD_NULLPTR;
 	const SKDType** slot = SKD_NULLPTR;
-	SKDType type = skd_type_void();
-	SKDSequentialType array;
 	if (!fn || (!global && (mutation->field == BINDING || mutation->field == STORE))
 	 || (!unbound && mutation->field == UNBOUND))
 	{
@@ -216,15 +212,14 @@ static SKDBool verify_mutate(SKDIRModule* module, SKDContext* ctx, const Mutatio
 	case PRIMITIVE: fn->opcode = mutation->value; return true;
 	case EDGE: return verify_take_edge(fn);
 	case ARITY: {
-		SKDType* const signature = (SKDType*)fn->symbol.type;
-		signature->as.signature.arity = (SKDUint8)skd_slice_length(signature->parts);
+		SKDTypeSig* const signature = (SKDTypeSig*)fn->symbol.type;
+		signature->implicits = (SKDUint8)(signature->n_params + 1);
 		return true;
 	}
 	case UNBOUND: unbound->binding.kind = (SKDUint8)mutation->value; return true;
 	case TYPE:
-		slot = &fn->symbol.type;
-		type = skd_type_scalar(SKD_SCALAR_KIND_UINT, 32);
-		break;
+		fn->symbol.type = &SKD_TYPE_U32;
+		return true;
 	case STAGES: fn->stages = (SKDUint8)mutation->value; return true;
 	case SCOPE: fn->scope = (SKDUint8)mutation->value; return true;
 	case MODES: fn->modes = (SKDUint8)mutation->value; return true;
@@ -237,20 +232,35 @@ static SKDBool verify_mutate(SKDIRModule* module, SKDContext* ctx, const Mutatio
 			return false;
 		}
 		slot = &skd_slice_addr(fn->values, skd_ir_result(inst))->type;
-		type = skd_type_compose(SKD_TYPE_KIND_REFERENCE, parts, 2);
-		parts[0] = skd_type_nonref(*slot);
-		parts[1] = verify_intern(module, ctx, skd_type_space((SKDSpace)mutation->value));
-		if (!parts[1]) {
-			return false;
+		if (mutation->value < SKD_SPACE_COUNT) {
+			if (!skd_type_intern_ref(&module->types, ctx, skd_type_nonref(*slot),
+				(SKDSpace)mutation->value, &made))
+			{
+				return false;
+			}
+			*slot = made;
+		} else {
+			SKDTypeSpace* const bad = SKD_ALLOC(ctx, &module->arena.allocator, SKDTypeSpace, true);
+			SKDTypeRef* const ref =
+				SKD_ALLOC(ctx, &module->arena.allocator, SKDTypeRef, true);
+			if (!bad || !ref) {
+				return false;
+			}
+			bad->base.kind = SKD_TYPE_KIND_SPACE;
+			bad->space = (SKDSpace)mutation->value;
+			ref->base.kind = SKD_TYPE_KIND_REF;
+			ref->parts[0] = skd_type_nonref(*slot);
+			ref->parts[1] = &bad->base;
+			*slot = &ref->base;
 		}
-		break;
+		return true;
 	}
 	case STORE:
 		global->binding.kind = (SKDUint8)mutation->value;
 		for skd_slice_each(SKDIRValueInfo, info, fn->values) {
 			const SKDBool same = info->def && skd_ir_opcode(info->def) == SKD_IR_GLOBAL
 			                  && skd_slice_load(module->globals, skd_ir_index(info->def, 0)) == global;
-			if (same && !skd_type_intern_reference(&module->types, ctx,
+			if (same && !skd_type_intern_ref(&module->types, ctx,
 				skd_type_nonref(info->type), SKD_SPACE_CONSTANT, &info->type))
 			{
 				return false;
@@ -271,24 +281,17 @@ static SKDBool verify_mutate(SKDIRModule* module, SKDContext* ctx, const Mutatio
 		return true;
 	}
 	case ARGUMENT:
-		slot = &skd_slice_addr(fn->values, skd_slice_load(fn->args, mutation->index))->type;
-		type = skd_type_scalar(SKD_SCALAR_KIND_UINT, 8);
-		break;
+		skd_slice_addr(fn->values, skd_slice_load(fn->args, mutation->index))->type = &SKD_TYPE_U8;
+		return true;
 	case TUPLE:
 		slot = &skd_slice_addr(fn->values, skd_slice_load(fn->args, mutation->index))->type;
-		parts[0] = verify_intern(module, ctx, skd_type_void());
-		if (!parts[0]) {
+		if (!skd_type_intern_array(&module->types, ctx, &SKD_TYPE_VOID, 1, &made)) {
 			return false;
 		}
-		skd_type_sequential(&array, SKD_TYPE_KIND_ARRAY, parts[0], 1);
-		type = array.type;
-		break;
+		*slot = made;
+		return true;
 	}
-	if (!slot || !skd_type_intern(&module->types, ctx, type, &made)) {
-		return false;
-	}
-	*slot = made;
-	return true;
+	return false;
 }
 
 static SKDBool verify_clear_passed(Suite* suite, SKDBool ok) {
@@ -326,28 +329,22 @@ static SKDBool verify_check(Suite* suite, SKDString bytes, const Mutation* mutat
 static SKDBool verify_deep(Suite* suite, SKDLength nesting, SKDString message) {
 	SKDContext* const ctx = &suite->host.context;
 	const SKDAllocator* const allocator = &suite->arena.allocator;
-	SKDType* const types = SKD_ALLOC_ARRAY(ctx, allocator, SKDType, nesting + 1, true);
-	const SKDType** const parts = SKD_ALLOC_ARRAY(ctx, allocator, const SKDType*, nesting, true);
-	SKDArg* const ones = SKD_ALLOC_ARRAY(ctx, allocator, SKDArg, nesting, true);
-	SKDUint64* const units = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint64, nesting, true);
+	SKDTypeCounted* const types = SKD_ALLOC_ARRAY(ctx, allocator, SKDTypeCounted, nesting, true);
 	SKDIRGlobal global;
 	SKDIRGlobal* globals = &global;
 	SKDIRModule source;
 	SKDIRModule module;
-	if (!types || !parts || !ones || !units) {
+	if (!types) {
 		return false;
 	}
 	skd_memory_fill(&global, 0, sizeof global);
 	for (SKDLength i = 0; i < nesting; i++) {
-		parts[i] = &types[i + 1];
-		units[i] = 1;
-		ones[i] = skd_arg_value(&SKD_TYPE_U32, &units[i], 1);
-		types[i] = skd_type_compose(SKD_TYPE_KIND_ARRAY, parts + i, 1);
-		types[i].args = skd_agg(SKDArgs){ &ones[i], 1 };
+		types[i].base.kind = SKD_TYPE_KIND_ARRAY;
+		types[i].elem = i + 1 < nesting ? &types[i + 1].base : &SKD_TYPE_I32;
+		types[i].count = 1;
 	}
-	types[nesting] = skd_type_scalar(SKD_SCALAR_KIND_SINT, 32);
 	global.symbol.name = SKD_STRING("g");
-	global.symbol.type = types;
+	global.symbol.type = &types[0].base;
 	global.storage = SKD_IR_STORAGE_WORKGROUP;
 	global.symbol.file = SKD_IR_FILE_NONE;
 	skd_ir_module_init(&source, ctx);
@@ -370,31 +367,51 @@ static SKDBool verify_deep(Suite* suite, SKDLength nesting, SKDString message) {
 
 static SKDBool verify_kind_parts(Suite* suite, SKDTypeKind kind) {
 	SKDContext* const ctx = &suite->host.context;
-	SKDString names[1] = { SKD_STRING_INIT("a") };
-	SKDUint64 offsets[1] = { 0 };
-	SKDLength lanes[1] = { 0 };
-	SKDType field = kind == SKD_TYPE_KIND_SCALAR
-		? skd_type_scalar(SKD_SCALAR_KIND_UINT, 32)
-		: skd_type_compose(kind, SKD_NULLPTR, 0);
-	const SKDType* parts[1] = { &field };
-	SKDType structure = skd_type_compose(SKD_TYPE_KIND_STRUCT, parts, 1);
-	SKDIRGlobal global;
-	SKDIRGlobal* globals = &global;
+	const SKDString names[1] = { SKD_STRING_INIT("a") };
+	SKDTypeCounted bad_counted;
+	SKDTypeEnum bad_enum;
+	const SKDType* field = &SKD_TYPE_U32;
+	skd_memory_fill(&bad_counted, 0, sizeof bad_counted);
+	skd_memory_fill(&bad_enum, 0, sizeof bad_enum);
+	if (kind == SKD_TYPE_KIND_ENUM) {
+		bad_enum.base.kind = SKD_TYPE_KIND_ENUM;
+		field = &bad_enum.base;
+	} else if (kind != SKD_TYPE_KIND_SCALAR) {
+		bad_counted.base.kind = (SKDUint8)kind;
+		field = &bad_counted.base;
+	}
 	SKDIRModule source;
 	SKDIRModule module;
+	SKDIRGlobal global;
+	SKDIRGlobal* globals = &global;
 	const SKDString message = SKD_STRING("the IR image is damaged");
-	structure.as.structure.name = SKD_STRING("S");
-	structure.as.structure.names = names;
-	structure.as.structure.offsets = offsets;
-	structure.as.structure.lanes = lanes;
-	structure.as.structure.layout = SKD_LAYOUT_STD430;
-	skd_memory_fill(&global, 0, sizeof global);
-	global.symbol.name = SKD_STRING("g");
-	global.symbol.type = &structure;
-	global.symbol.file = SKD_IR_FILE_NONE;
-	global.storage = SKD_IR_STORAGE_WORKGROUP;
 	skd_ir_module_init(&source, ctx);
 	skd_ir_module_init(&module, ctx);
+	const SKDType* structure = SKD_NULLPTR;
+	const SKDStructSpec spec = {
+		SKD_STRING("S"), skd_agg(SKDTypes){ &field, 1 }, names, SKD_NULLPTR,
+		skd_agg(SKDArgs){ SKD_NULLPTR, 0 }, 0, 0, SKD_LAYOUT_STD430
+	};
+	SKDTypeStruct* const raw = (SKDTypeStruct*)skd_alloc(ctx, &source.arena.allocator,
+		SKD_ALIGN(sizeof(SKDTypeStruct), SKD_ALIGNOF(SKDTypeField)) + sizeof(SKDTypeField),
+		8, true);
+	if (kind == SKD_TYPE_KIND_SCALAR) {
+		skd_type_make_struct(SKD_NULLPTR, ctx, &source.arena.allocator, &spec, &structure);
+	} else if (raw) {
+		raw->base.kind = SKD_TYPE_KIND_STRUCT;
+		raw->name = SKD_STRING("S");
+		raw->layout = SKD_LAYOUT_STD430;
+		raw->n_fields = 1;
+		SKDTypeField* const fields = (SKDTypeField*)skd_type_struct_fields(raw);
+		fields[0].type = field;
+		fields[0].name = names[0];
+		structure = &raw->base;
+	}
+	skd_memory_fill(&global, 0, sizeof global);
+	global.symbol.name = SKD_STRING("g");
+	global.symbol.type = structure;
+	global.symbol.file = SKD_IR_FILE_NONE;
+	global.storage = SKD_IR_STORAGE_WORKGROUP;
 	source.globals = skd_agg(SKDIRGlobals){ &globals, 1 };
 	suite_clear_diagnostics(suite);
 	bytecode_copy(&module, &source, ctx);
@@ -416,13 +433,15 @@ static SKDBool verify_generic(Suite* suite) {
 	const SKDType* inner = t;
 	for (SKDLength i = 0; inner && i < 40; i++) {
 		const SKDType* parts[2] = { inner, inner };
-		SKDType value = skd_type_compose(SKD_TYPE_KIND_STRUCT, parts, 2);
-		value.as.structure.name = SKD_STRING("S");
-		value.as.structure.names = names;
-		value.as.structure.layout = SKD_LAYOUT_STD430;
-		inner = verify_intern(&module, ctx, value);
+		const SKDStructSpec spec = {
+			SKD_STRING("S"), skd_agg(SKDTypes){ parts, 2 }, names, SKD_NULLPTR,
+			skd_agg(SKDArgs){ SKD_NULLPTR, 0 }, 0, 0, SKD_LAYOUT_STD430
+		};
+		if (!skd_type_make_struct(&module.types, ctx, &module.arena.allocator, &spec, &inner)) {
+			inner = SKD_NULLPTR;
+		}
 	}
-	const SKDType* parts[2] = { verify_intern(&module, ctx, skd_type_void()), inner };
+	const SKDType* parts[2] = { &SKD_TYPE_VOID, inner };
 	const SKDType* const fn = verify_signature(&module, ctx, parts, 2, t);
 	skd_ir_builder_init(&b, &module, ctx);
 	SKDBool ok = fn;
@@ -489,8 +508,8 @@ static SKDBool verify_abs_diff(Suite* suite, SKDScalarKind result, SKDString mes
 	SKDIRModule module;
 	SKDIRBuilder b;
 	skd_ir_module_init(&module, ctx);
-	const SKDType* const r = verify_intern(&module, ctx, skd_type_scalar(result, 32));
-	const SKDType* const x = verify_intern(&module, ctx, skd_type_scalar(SKD_SCALAR_KIND_SINT, 32));
+	const SKDType* const r = skd_type_scalar(result, 32);
+	const SKDType* const x = &SKD_TYPE_I32;
 	const SKDType* parts[2] = { r, x };
 	const SKDType* const fn = verify_signature(&module, ctx, parts, 2, SKD_NULLPTR);
 	skd_ir_builder_init(&b, &module, ctx);
@@ -513,8 +532,8 @@ static SKDBool verify_cast(Suite* suite, SKDIROpcode opcode, SKDScalarKind from,
 	SKDIRModule module;
 	SKDIRBuilder b;
 	skd_ir_module_init(&module, ctx);
-	const SKDType* const source = verify_intern(&module, ctx, skd_type_scalar(from, 32));
-	const SKDType* const target = verify_intern(&module, ctx, skd_type_scalar(to, 32));
+	const SKDType* const source = skd_type_scalar(from, 32);
+	const SKDType* const target = skd_type_scalar(to, 32);
 	const SKDType* parts[2] = { target, source };
 	const SKDType* const fn = verify_signature(&module, ctx, parts, 2, SKD_NULLPTR);
 	skd_ir_builder_init(&b, &module, ctx);
@@ -536,14 +555,14 @@ static SKDBool verify_classify(Suite* suite, SKDBool domain, SKDString message) 
 	SKDIRModule module;
 	SKDIRBuilder b;
 	skd_ir_module_init(&module, ctx);
-	const SKDType* const real =
-		verify_intern(&module, ctx, skd_type_scalar(SKD_SCALAR_KIND_FLOAT, 32));
-	const SKDType* const b32 = verify_intern(&module, ctx, skd_type_scalar(SKD_SCALAR_KIND_BOOL, 32));
-	const SKDType* lanes[1] = { real };
-	SKDType steps = skd_type_compose(SKD_TYPE_KIND_DOMAIN, lanes, 1);
-	steps.as.domain.ranges = skd_agg(SKDRanges){ &range, 1 };
-	steps.as.domain.name = SKD_STRING("Steps");
-	const SKDType* const source = domain ? verify_intern(&module, ctx, steps) : real;
+	const SKDType* const real = &SKD_TYPE_F32;
+	const SKDType* const b32 = &SKD_TYPE_B32;
+	const SKDType* source = real;
+	if (domain && !skd_type_make_domain(&module.types, ctx, &module.arena.allocator,
+		SKD_STRING("Steps"), real, skd_agg(SKDRanges){ &range, 1 }, &source))
+	{
+		source = SKD_NULLPTR;
+	}
 	const SKDType* parts[2] = { b32, source };
 	const SKDType* const fn = verify_signature(&module, ctx, parts, 2, SKD_NULLPTR);
 	skd_ir_builder_init(&b, &module, ctx);
@@ -563,9 +582,11 @@ static SKDBool verify_classify(Suite* suite, SKDBool domain, SKDString message) 
 static const SKDType* verify_sequential(SKDIRModule* module, SKDContext* ctx, SKDTypeKind kind,
                                         const SKDType* part, SKDUint64 count)
 {
-	SKDSequentialType seq;
-	skd_type_sequential(&seq, kind, part, count);
-	return verify_intern(module, ctx, seq.type);
+	const SKDType* made = SKD_NULLPTR;
+	return skd_type_intern_counted(&module->types, ctx, kind, part,
+		skd_arg_value(&SKD_TYPE_U32, &count, 1), &made)
+		? made
+		: SKD_NULLPTR;
 }
 
 static const SKDType* verify_buffer(SKDIRModule* module, SKDContext* ctx, const SKDType* elem) {
@@ -577,7 +598,7 @@ static SKDIRFunction* verify_compute(SKDIRBuilder* b, SKDIRModule* module, SKDCo
                                      const SKDType* param)
 {
 	static const SKDIRBinding BUFFER = { 0, SKD_IR_BIND_STORAGE, SKD_IR_INTERPOLATE_SMOOTH };
-	const SKDType* parts[1] = { verify_intern(module, ctx, skd_type_void()) };
+	const SKDType* parts[1] = { &SKD_TYPE_VOID };
 	const SKDType* const fn = verify_signature(module, ctx, parts, 1, SKD_NULLPTR);
 	const SKDIROperand global = skd_ir_literal(0);
 	if (!fn) {
@@ -603,11 +624,9 @@ static SKDBool verify_finish(SKDIRBuilder* b) {
 }
 
 static SKDBool verify_build(SKDIRModule* module, SKDContext* ctx, enum Fold which) {
-	const SKDType real = skd_type_scalar(SKD_SCALAR_KIND_FLOAT, 32);
-	const SKDType* const f32 = verify_intern(module, ctx, real);
+	const SKDType* const f32 = &SKD_TYPE_F32;
 	const SKDType* const vec = verify_sequential(module, ctx, SKD_TYPE_KIND_VECTOR, f32, 4);
-	const SKDType boolean = skd_type_scalar(SKD_SCALAR_KIND_BOOL, 32);
-	const SKDType* const b32 = verify_intern(module, ctx, boolean);
+	const SKDType* const b32 = &SKD_TYPE_B32;
 	const SKDType* const bvec = verify_sequential(module, ctx, SKD_TYPE_KIND_VECTOR, b32, 4);
 	const SKDType* const elem = which == LANES ? f32 : vec;
 	const SKDType* const pointer = verify_reference(module, ctx, elem, SKD_SPACE_STORAGE);
@@ -688,8 +707,8 @@ static SKDBool verify_table(Suite* suite, SKDUint32 index, SKDBool stores, SKDSt
 	SKDIRModule module;
 	SKDIRBuilder b;
 	skd_ir_module_init(&module, ctx);
-	const SKDType* const u32 = verify_intern(&module, ctx, skd_type_scalar(SKD_SCALAR_KIND_UINT, 32));
-	const SKDType* const b32 = verify_intern(&module, ctx, skd_type_scalar(SKD_SCALAR_KIND_BOOL, 32));
+	const SKDType* const u32 = &SKD_TYPE_U32;
+	const SKDType* const b32 = &SKD_TYPE_B32;
 	const SKDType* const array = verify_sequential(&module, ctx, SKD_TYPE_KIND_ARRAY, u32, 4);
 	const SKDType* const table = verify_reference(&module, ctx, array, SKD_SPACE_CONSTANT);
 	const SKDType* const cell = verify_reference(&module, ctx, u32, SKD_SPACE_CONSTANT);
@@ -807,16 +826,18 @@ static SKDBool verify_edges(Suite* suite, SKDString bytes) {
 }
 
 static const SKDType* verify_dag_type(SKDIRModule* module, SKDContext* ctx, SKDLength depth) {
-	const SKDType* type = verify_intern(module, ctx, skd_type_scalar(SKD_SCALAR_KIND_FLOAT, 32));
+	const SKDType* type = &SKD_TYPE_F32;
 	for (SKDLength i = 0; type && i < depth; i++) {
 		SKDString names[2] = { SKD_STRING_INIT("a"), SKD_STRING_INIT("b") };
 		SKDUint8 name[2] = { (SKDUint8)('A' + i / 26), (SKDUint8)('a' + i % 26) };
 		const SKDType* parts[2] = { type, type };
-		SKDType value = skd_type_compose(SKD_TYPE_KIND_STRUCT, parts, 2);
-		value.as.structure.name = skd_string_make(name, 2);
-		value.as.structure.names = names;
-		value.as.structure.layout = SKD_LAYOUT_STD430;
-		type = verify_intern(module, ctx, value);
+		const SKDStructSpec spec = {
+			skd_string_make(name, 2), skd_agg(SKDTypes){ parts, 2 }, names, SKD_NULLPTR,
+			skd_agg(SKDArgs){ SKD_NULLPTR, 0 }, 0, 0, SKD_LAYOUT_STD430
+		};
+		if (!skd_type_make_struct(&module->types, ctx, &module->arena.allocator, &spec, &type)) {
+			type = SKD_NULLPTR;
+		}
 	}
 	return type;
 }
@@ -829,14 +850,18 @@ static SKDBool verify_feature(Suite* suite) {
 	SKDIRGlobal* globals = &global;
 	skd_ir_module_init(&module, ctx);
 	skd_memory_fill(&global, 0, sizeof global);
-	const SKDType* const u32 = verify_intern(&module, ctx, skd_type_scalar(SKD_SCALAR_KIND_UINT, 32));
+	const SKDType* const u32 = &SKD_TYPE_U32;
 	const SKDType* parts[1] = { verify_sequential(&module, ctx, SKD_TYPE_KIND_ARRAY, u32, 4) };
-	SKDType value = skd_type_compose(SKD_TYPE_KIND_STRUCT, parts, 1);
-	value.as.structure.name = SKD_STRING("F");
-	value.as.structure.names = names;
-	value.as.structure.flags = SKD_STRUCT_FEATURE;
+	const SKDStructSpec spec = {
+		SKD_STRING("F"), skd_agg(SKDTypes){ parts, 1 }, names, SKD_NULLPTR,
+		skd_agg(SKDArgs){ SKD_NULLPTR, 0 }, 0, SKD_STRUCT_FEATURE, SKD_LAYOUT_NONE
+	};
 	global.symbol.name = SKD_STRING("feat");
-	global.symbol.type = verify_intern(&module, ctx, value);
+	if (parts[0] && !skd_type_make_struct(&module.types, ctx, &module.arena.allocator, &spec,
+		&global.symbol.type))
+	{
+		global.symbol.type = SKD_NULLPTR;
+	}
 	global.symbol.file = SKD_IR_FILE_NONE;
 	global.storage = SKD_IR_STORAGE_CONSTANT;
 	module.globals = skd_agg(SKDIRGlobals){ &globals, 1 };
@@ -857,7 +882,7 @@ static SKDBool verify_half_data(Suite* suite, SKDUint64 bits, SKDString message)
 	skd_ir_module_init(&module, ctx);
 	skd_memory_fill(&global, 0, sizeof global);
 	global.symbol.name = SKD_STRING("half");
-	global.symbol.type = verify_intern(&module, ctx, skd_type_scalar(SKD_SCALAR_KIND_FLOAT, 16));
+	global.symbol.type = &SKD_TYPE_F16;
 	global.symbol.file = SKD_IR_FILE_NONE;
 	global.storage = SKD_IR_STORAGE_CONSTANT;
 	global.data = skd_agg(SKDIRImms){ &bits, 1 };
@@ -1032,10 +1057,9 @@ static SKDBool verify_uncloned(Suite* suite) {
 	SKDIRBuilder b;
 	SKDStream stream;
 	skd_ir_module_init(&module, ctx);
-	const SKDType real = skd_type_scalar(SKD_SCALAR_KIND_FLOAT, 32);
-	const SKDType* const f32 = verify_intern(&module, ctx, real);
+	const SKDType* const f32 = &SKD_TYPE_F32;
 	const SKDType* const buffer = verify_buffer(&module, ctx, f32);
-	const SKDType* parts[2] = { verify_intern(&module, ctx, skd_type_void()), buffer };
+	const SKDType* parts[2] = { &SKD_TYPE_VOID, buffer };
 	const SKDType* const take = verify_signature(&module, ctx, parts, 2, SKD_NULLPTR);
 	const SKDIROperand call[2] = { skd_ir_literal(1), skd_ir_value(1) };
 	SKDBool ok = take && verify_compute(&b, &module, ctx, buffer);
@@ -1061,18 +1085,12 @@ static SKDIROperand verify_texel(SKDIRBuilder* b, SKDIRModule* module, SKDContex
                                  const SKDType* u32)
 {
 	static const SKDIRBinding IMAGE = { 0, SKD_IR_BIND_IMAGE, SKD_IR_INTERPOLATE_SMOOTH };
-	const SKDType i32 = skd_type_scalar(SKD_SCALAR_KIND_SINT, 32);
-	const SKDType* const lane = verify_intern(module, ctx, i32);
-	const SKDType* const at = verify_sequential(module, ctx, SKD_TYPE_KIND_VECTOR, lane, 2);
+	const SKDType* const at = verify_sequential(module, ctx, SKD_TYPE_KIND_VECTOR, &SKD_TYPE_I32, 2);
 	SKDUint64 zeros[2] = { 0, 0 };
-	SKDArg counts[2] = {
-		skd_arg_value(&SKD_TYPE_U32, &zeros[0], 1), skd_arg_value(&SKD_TYPE_U32, &zeros[1], 1)
-	};
-	SKDType value = skd_type_compose(SKD_TYPE_KIND_IMAGE, &u32, 1);
-	value.as.image.dimensions = 2;
-	value.as.image.kind = SKD_IMAGE_STORAGE;
-	value.args = skd_agg(SKDArgs){ counts, 2 };
-	const SKDType* const image = verify_intern(module, ctx, value);
+	const SKDImageInfo info = { 2, SKD_IMAGE_STORAGE, false, false };
+	const SKDType* image = SKD_NULLPTR;
+	skd_type_intern_image(&module->types, ctx, u32, info, skd_arg_value(&SKD_TYPE_U32, &zeros[0], 1),
+		skd_arg_value(&SKD_TYPE_U32, &zeros[1], 1), &image);
 	const SKDType* const reference = image && at
 		? verify_reference(module, ctx, u32, SKD_SPACE_IMAGE)
 		: SKD_NULLPTR;
@@ -1100,8 +1118,7 @@ static SKDBool verify_literal_case(Suite* suite, const LiteralCase* test) {
 	SKDIRBuilder b;
 	SKDIROperand operands[4];
 	skd_ir_module_init(&module, ctx);
-	const SKDType word = skd_type_scalar(SKD_SCALAR_KIND_UINT, 32);
-	const SKDType* const u32 = verify_intern(&module, ctx, word);
+	const SKDType* const u32 = &SKD_TYPE_U32;
 	const SKDType* const buffer = verify_buffer(&module, ctx, u32);
 	const SKDType* const pointer = verify_reference(&module, ctx, u32, SKD_SPACE_STORAGE);
 	const SKDLength first = test->space != SPACE_NONE;
@@ -1176,16 +1193,11 @@ static SKDBool verify_unsized(Suite* suite, SKDUint64 count, SKDString message) 
 	SKDContext* const ctx = &suite->host.context;
 	SKDIRModule module;
 	SKDIRBuilder b;
-	SKDSequentialType array;
 	skd_ir_module_init(&module, ctx);
-	const SKDType* const u32 = verify_intern(&module, ctx, skd_type_scalar(SKD_SCALAR_KIND_UINT, 32));
-	const SKDType* parts[1] = { verify_intern(&module, ctx, skd_type_void()) };
+	const SKDType* const u32 = &SKD_TYPE_U32;
+	const SKDType* parts[1] = { &SKD_TYPE_VOID };
 	const SKDType* const fn = verify_signature(&module, ctx, parts, 1, SKD_NULLPTR);
-	const SKDType* values = SKD_NULLPTR;
-	if (u32) {
-		skd_type_sequential(&array, SKD_TYPE_KIND_ARRAY, u32, count);
-		values = verify_intern(&module, ctx, array.type);
-	}
+	const SKDType* const values = verify_sequential(&module, ctx, SKD_TYPE_KIND_ARRAY, u32, count);
 	skd_ir_builder_init(&b, &module, ctx);
 	if (fn && values) {
 		skd_ir_function_begin(&b, SKD_STRING("unused"), fn, SKD_IR_LINKAGE_INTERNAL, false);

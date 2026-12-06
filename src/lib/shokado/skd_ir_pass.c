@@ -352,31 +352,32 @@ SKDUint16 skd_ir_pass_effect_of(const SKDUint16* effects, const SKDIRInst* inst)
 SKDIRValue skd_ir_pass_add_params(SKDIRPass* pass, const SKDType* const* types, SKDLength count) {
 	SKDContext* const ctx = pass->ctx;
 	SKDIRFunction* const fn = pass->function;
-	const SKDType* const signature = fn->symbol.type;
-	const SKDLength n_parts = skd_slice_length(signature->parts);
-	const SKDLength last = 1 + signature->as.signature.arity;
+	const SKDTypeSig* const signature = skd_type_as_sig(fn->symbol.type);
+	const SKDTypes src = skd_type_params(signature);
+	const SKDLength arity = skd_slice_length(src);
 	const SKDLength n_args = skd_slice_length(fn->args);
-	const SKDType** const parts =
-		SKD_ALLOC_ARRAY(ctx, &pass->scratch->allocator, const SKDType*, n_parts + count, false);
+	const SKDType** const params =
+		SKD_ALLOC_ARRAY(ctx, &pass->scratch->allocator, const SKDType*, arity + count, false);
 	SKDIRValue* const values =
 		SKD_ALLOC_ARRAY(ctx, &pass->module->arena.allocator, SKDIRValue, n_args + count, false);
 	const SKDIRValue first = skd_ir_edit_reserve(&pass->editor, count);
-	SKDType value = *signature;
-	for (SKDLength i = 0; i < n_parts; i++) {
-		parts[i + (i >= last) * count] = skd_slice_load(signature->parts, i);
+	for (SKDLength i = 0; i < arity; i++) {
+		params[i] = skd_slice_load(src, i);
 	}
 	for (SKDLength i = 0; i < n_args; i++) {
 		values[i] = skd_slice_load(fn->args, i);
 	}
 	for (SKDLength i = 0; i < count; i++) {
-		parts[last + i] = types[i];
+		params[arity + i] = types[i];
 		values[n_args + i] = first + (SKDIRValue)i;
 		skd_ir_edit_define(&pass->editor, first + (SKDIRValue)i, types[i], SKD_NULLPTR);
 	}
-	value.parts = skd_agg(SKDTypes){ parts, n_parts + count };
-	value.as.signature.arity = (SKDUint8)(value.as.signature.arity + count);
-	value.as.signature.implicits = (SKDUint8)(value.as.signature.implicits + count);
-	skd_type_intern(&pass->module->types, ctx, value, &fn->symbol.type);
+	const SKDSigSpec spec = {
+		signature->result, skd_agg(SKDTypes){ params, arity + count }, skd_type_generics(signature),
+		signature->consts, (SKDUint8)(signature->implicits + count), signature->contexts,
+		skd_type_is_const_fn(signature)
+	};
+	skd_type_make_sig(&pass->module->types, ctx, &spec, &fn->symbol.type);
 	fn->args = skd_agg(SKDIRValues){ values, n_args + count };
 	return first;
 }

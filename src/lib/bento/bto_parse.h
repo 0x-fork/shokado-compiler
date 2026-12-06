@@ -243,7 +243,7 @@ SKD_INLINE SKDBool bto_ast_is_const_param(const BTOASTNode* node) {
 SKD_INLINE SKDBool bto_ast_per_instance(const BTOASTNode* node) {
 	return node->kind == BTO_AST_CONST && (node->count != 0 || node->op == BTO_TOKEN_FOR)
 	    && !node->constant && node->resolved
-	    && node->resolved->kind != SKD_TYPE_KIND_SIGNATURE
+	    && node->resolved->kind != SKD_TYPE_KIND_SIG
 	    && node->resolved->kind != SKD_TYPE_KIND_POISON;
 }
 
@@ -252,7 +252,7 @@ SKD_INLINE SKDBool bto_ast_is_feature(const BTOASTNode* node) {
 }
 
 SKD_INLINE SKDBool bto_ast_templated(const BTOASTNode* fn) {
-	return skd_type_is_generic(fn->resolved) || skd_type_takes_functions(fn->resolved);
+	return skd_type_is_generic(fn->resolved) || skd_type_takes_fns(fn->resolved);
 }
 
 SKD_INLINE SKDLength bto_ast_count_parts(const BTOASTNode* item) {
@@ -309,7 +309,7 @@ SKD_INLINE SKDBool bto_ast_is_texel(const BTOASTNode* node) {
 	const SKDType* const image = node->kind == BTO_AST_INDEX
 		? skd_type_nonref(bto_ast_child(node, 0)->resolved)
 		: SKD_NULLPTR;
-	return image && image->kind == SKD_TYPE_KIND_IMAGE && !image->as.image.layered;
+	return image && image->kind == SKD_TYPE_KIND_IMAGE && !skd_type_is_layered(image);
 }
 
 SKD_INLINE SKDBool bto_ast_is_sample(const BTOASTNode* node) {
@@ -317,7 +317,7 @@ SKD_INLINE SKDBool bto_ast_is_sample(const BTOASTNode* node) {
 		? bto_ast_child(node, 0)
 		: SKD_NULLPTR;
 	return texel && bto_ast_is_texel(texel)
-	    && skd_type_nonref(bto_ast_child(texel, 0)->resolved)->as.image.multisampled;
+	    && skd_type_is_multisampled(skd_type_nonref(bto_ast_child(texel, 0)->resolved));
 }
 
 SKD_INLINE SKDBool bto_ast_is_placeholder(const BTOASTNode* binding) {

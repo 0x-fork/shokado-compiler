@@ -183,11 +183,10 @@ static void main_values(int argc, char** argv, int at, MainValues* values) {
 }
 
 static SKDBool main_number(SKDString text, SKDFloat32* value) {
-	const SKDType f32 = skd_type_scalar(SKD_SCALAR_KIND_FLOAT, 32);
 	const SKDBool negative = skd_string_at(text, 0) == '-';
 	const SKDString digits = skd_string_drop(text, negative ? 1 : 0);
 	SKDUint64 bits = 0;
-	const SKDBool parsed = skd_const_parse(digits, 10, &f32, &bits);
+	const SKDBool parsed = skd_const_parse(digits, 10, &SKD_TYPE_F32, &bits);
 	const SKDFloat32 magnitude = skd_f32_from_bits((SKDUint32)bits);
 	*value = negative ? -magnitude : magnitude;
 	return parsed;
@@ -354,20 +353,20 @@ static SKDBool main_reflect(Suite* suite, MainShaders* shaders, const SKDIRFunct
 		const SKDBool floats = use == MAIN_FLOATS && binding.kind == SKD_IR_BIND_STORAGE
 		                    && (binding.number >= 2
 		                     || (skd_type_is_unsized(type) && main_is_f32(skd_type_elem(type), 1)));
-		const SKDBool storage = binding.kind == SKD_IR_BIND_IMAGE && type->kind == SKD_TYPE_KIND_IMAGE
-		                     && type->as.image.kind == SKD_IMAGE_STORAGE
-		                     && type->as.image.dimensions == 2 && !type->as.image.layered
-		                     && !type->as.image.multisampled;
+		const SKDTypeImage* const img = type->kind == SKD_TYPE_KIND_IMAGE
+			? skd_type_as_image(type)
+			: SKD_NULLPTR;
+		const SKDBool storage = binding.kind == SKD_IR_BIND_IMAGE && skd_type_is_image(type)
+		                     && img->dimensions == 2 && !skd_type_is_layered(img)
+		                     && !skd_type_is_multisampled(img);
 		const SKDBool unsigned_texels = storage && use == MAIN_FLOATS
 		                             && skd_type_texel(type).kind == SKD_SCALAR_KIND_UINT;
 		const SKDBool image = (storage && use == MAIN_IMAGE) || unsigned_texels;
-		const SKDBool sampled = binding.kind == SKD_IR_BIND_TEXTURE
-		                     && type->kind == SKD_TYPE_KIND_IMAGE
-		                     && type->as.image.kind == SKD_IMAGE_SAMPLED
-		                     && (type->as.image.dimensions == 2 || type->as.image.dimensions == 6)
-		                     && main_is_f32(*skd_slice_data(type->parts), 1);
-		const SKDBool cube = sampled && type->as.image.dimensions == 6;
-		const SKDBool layered = sampled && type->as.image.layered;
+		const SKDBool sampled = binding.kind == SKD_IR_BIND_TEXTURE && skd_type_is_sampled(type)
+		                     && (img->dimensions == 2 || img->dimensions == 6)
+		                     && main_is_f32(img->texel, 1);
+		const SKDBool cube = sampled && img->dimensions == 6;
+		const SKDBool layered = sampled && skd_type_is_layered(img);
 		static const RHIViewType VIEW_TYPES[2][2] = {
 			{ RHI_VIEW_TYPE_2D, RHI_VIEW_TYPE_2D_ARRAY }, { RHI_VIEW_TYPE_CUBE, RHI_VIEW_TYPE_CUBE_ARRAY }
 		};
@@ -448,7 +447,7 @@ static RHIProgram main_program(Suite* suite, const MainDevice* device, const Mai
 	RHIShader made[2];
 	for (SKDLength n = shaders->count, i = 0; i < n; i++) {
 		const SKDIRFunction* const entry = shaders->entries[i];
-		const SKDTypes fields = skd_type_result(entry->symbol.type)->parts;
+		const SKDType* const out = skd_type_result(entry->symbol.type);
 		made[i].stage = shaders->stages[i];
 		made[i].language = language;
 		made[i].entry = entry->symbol.name;
@@ -457,7 +456,7 @@ static RHIProgram main_program(Suite* suite, const MainDevice* device, const Mai
 			const SKDIRBinding binding = skd_slice_load(entry->outputs, k);
 			const SKDBool clip = binding.kind == SKD_IR_BIND_BUILTIN
 			                  && binding.number == SKD_IR_BUILTIN_CLIPDISTANCE;
-			const SKDType* const field = skd_slice_load(fields, k);
+			const SKDType* const field = skd_type_member(out, k);
 			made[i].n_clip_distances += clip ? (SKDUint32)skd_type_length(field) : 0;
 		}
 		if (suite_generate(suite, shaders->module, MAIN_LANGUAGES[language], made[i].entry,
