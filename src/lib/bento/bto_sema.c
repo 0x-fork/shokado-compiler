@@ -1237,10 +1237,6 @@ static BTOSemaTypo bto_sema_typo_make(SKDString name) {
 	return skd_agg(BTOSemaTypo){ name, SKD_STRING_INIT(""), distance };
 }
 
-static SKDBool bto_sema_typo_budget(BTOSema* sema, const BTOSemaTypo* typo) {
-	return typo->distance > 1 && sema->typo_cost++ < BTO_SEMA_TYPO_BUDGET;
-}
-
 static SKDLength bto_sema_edit_distance(BTOSema* sema, SKDString a, SKDString b, SKDLength limit) {
 	const SKDLength m = skd_string_length(a);
 	const SKDLength n = skd_string_length(b);
@@ -1270,29 +1266,31 @@ static SKDLength bto_sema_edit_distance(BTOSema* sema, SKDString a, SKDString b,
 	return rows[m % 3][n];
 }
 
-static void bto_sema_typo_add(BTOSema* sema, BTOSemaTypo* typo, SKDString candidate) {
+static SKDBool bto_sema_typo_add(BTOSema* sema, BTOSemaTypo* typo, SKDString candidate) {
+	if (typo->distance <= 1 || sema->typo_cost++ >= BTO_SEMA_TYPO_BUDGET) {
+		return false;
+	}
 	const SKDLength want = skd_string_length(typo->name);
 	const SKDLength have = skd_string_length(candidate);
 	const SKDLength gap = have > want ? have - want : want - have;
-	const SKDLength cost = gap < typo->distance
+	const SKDLength cost = have != 0 && gap < typo->distance
 		? bto_sema_edit_distance(sema, typo->name, candidate, typo->distance - 1)
 		: typo->distance;
 	if (cost < typo->distance) {
 		typo->best = candidate;
 		typo->distance = cost;
 	}
+	return true;
 }
 
 static BTOSemaTypo bto_sema_correct_typo(BTOSema* sema, SKDString name, BTOSemaKind kind) {
 	BTOSemaTypo typo = bto_sema_typo_make(name);
 	for (SKDLength n = skd_vec_length(sema->scopes), i = n - 1; i < n; i--) {
 		for skd_vec_each(const BTOSemaSymbol, symbol, sema->scopes[i].symbols) {
-			if (!bto_sema_typo_budget(sema, &typo)) {
-				return typo;
-			}
 			const SKDBool same = (symbol->kind == BTO_SEMA_CONST ? BTO_SEMA_VALUE : symbol->kind) == kind;
-			if (same) {
-				bto_sema_typo_add(sema, &typo, symbol->name);
+			const SKDString candidate = same ? symbol->name : SKD_STRING("");
+			if (!bto_sema_typo_add(sema, &typo, candidate)) {
+				return typo;
 			}
 		}
 	}
@@ -2075,11 +2073,9 @@ static const SKDType* bto_sema_named_space(BTOSema* sema, const BTOASTNode* node
 		return generic->resolved;
 	}
 	BTOSemaTypo typo = bto_sema_typo_make(name);
-	for (SKDLength i = 0; i < SKD_SPACE_COUNT; i++) {
-		if (!bto_sema_typo_budget(sema, &typo)) {
-			break;
-		}
-		bto_sema_typo_add(sema, &typo, skd_type_space_name((SKDSpace)i));
+	for (SKDLength i = 0; i < SKD_SPACE_COUNT
+	     && bto_sema_typo_add(sema, &typo, skd_type_space_name((SKDSpace)i)); i++)
+	{
 	}
 	return bto_sema_error_typo(sema, node->location[0], typo, "unknown memory space '{}'", name);
 }
@@ -5218,11 +5214,9 @@ static const SKDType* bto_sema_enumerator(BTOSema* sema, BTOASTNode* node,
 	const SKDBool field = enumeration->kind == SKD_TYPE_KIND_STRUCT;
 	const SKDString what = field ? SKD_STRING("field") : SKD_STRING("enumerator");
 	BTOSemaTypo typo = bto_sema_typo_make(name);
-	for (SKDLength n = skd_type_name_count(enumeration), i = 0; i < n; i++) {
-		if (!bto_sema_typo_budget(sema, &typo)) {
-			break;
-		}
-		bto_sema_typo_add(sema, &typo, skd_type_name(enumeration, i));
+	for (SKDLength n = skd_type_name_count(enumeration), i = 0;
+	     i < n && bto_sema_typo_add(sema, &typo, skd_type_name(enumeration, i)); i++)
+	{
 	}
 	return bto_sema_error_typo(sema, ref->at, typo, "'{}' has no {} '{}'", enumeration, what, name);
 }
@@ -6403,15 +6397,14 @@ SKD_NOINLINE static const SKDType* bto_sema_report_method(BTOSema* sema, const B
 	const BTOASTRef* const ref = bto_ast_ref(callee);
 	BTOSemaTypo typo = bto_sema_typo_make(ref->name);
 	for skd_vec_each(const BTOSemaSymbol, symbol, sema->scopes[0].symbols) {
-		if (!bto_sema_typo_budget(sema, &typo)) {
-			break;
-		}
 		const SKDLength split = skd_string_index(symbol->name, ':');
 		const SKDString name = split < skd_string_length(symbol->name)
 			? skd_string_drop(symbol->name, split + 2)
 			: symbol->name;
-		if (symbol->kind == BTO_SEMA_FUNCTION && bto_ast_method(symbol->node)) {
-			bto_sema_typo_add(sema, &typo, name);
+		const SKDBool ok = symbol->kind == BTO_SEMA_FUNCTION && bto_ast_method(symbol->node);
+		const SKDString candidate = ok ? name : SKD_STRING("");
+		if (!bto_sema_typo_add(sema, &typo, candidate)) {
+			break;
 		}
 	}
 	return bto_sema_error_typo(sema, ref->at, typo, "'{}' has no method '{}'", type, ref->name);
@@ -8309,11 +8302,9 @@ static const SKDType* bto_sema_param(BTOSema* sema, BTOASTNode* param, SKDUint32
 		bto_sema_help(sema, param->location[0], "write '{}: Any' to admit any type", name);
 	} else if (!skd_type_bound_find(text, &bound)) {
 		BTOSemaTypo typo = bto_sema_typo_make(text);
-		for (SKDLength i = 0; i < SKD_BOUND_COUNT; i++) {
-			if (!bto_sema_typo_budget(sema, &typo)) {
-				break;
-			}
-			bto_sema_typo_add(sema, &typo, skd_type_bound_name((SKDBound)i));
+		for (SKDLength i = 0; i < SKD_BOUND_COUNT
+		     && bto_sema_typo_add(sema, &typo, skd_type_bound_name((SKDBound)i)); i++)
+		{
 		}
 		result = bto_sema_error_typo(sema, bounded->location[0], typo, "unknown bound '{}'", text);
 		bound = SKD_BOUND_ANY;
