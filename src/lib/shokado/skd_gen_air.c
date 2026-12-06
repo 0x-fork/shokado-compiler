@@ -610,7 +610,7 @@ static SKDString skd_air_binding_name(SKDAIR* air, SKDIRBinding binding) {
 		return skd_ir_builtin_row((SKDIRBuiltin)binding.number)->name;
 	}
 	const SKDString kind = skd_ir_bind_row((SKDIRBind)binding.kind)->name;
-	const SKDString suffix = binding.index != 0 ? SKD_STRING("_1") : SKD_STRING("");
+	const SKDString suffix = skd_ir_bind_index(binding) != 0 ? SKD_STRING("_1") : SKD_STRING("");
 	return skd_llvmbc_format(air->llvm, "{}{}{}", kind, binding.number, suffix);
 }
 
@@ -842,6 +842,9 @@ static SKDUint64 skd_air_output(SKDAIR* air, SKDLength index, SKDUint32 column) 
 		skd_air_fail(air, "Metal has no '{}'", skd_ir_builtin_row((SKDIRBuiltin)binding.number)->name);
 	} else if (builtin) {
 		skd_llvmbc_add(gen, skd_llvmbc_string_(gen, SKD_AIR_BUILTINS[binding.number].name));
+		if (binding.number == SKD_IR_BUILTIN_POSITION && skd_ir_bind_invariant(binding)) {
+			skd_llvmbc_add_string(gen, "air.invariant");
+		}
 		if (binding.number == SKD_IR_BUILTIN_DEPTH) {
 			const SKDString depth = SKD_AIR_DEPTHS[skd_ir_depth(air->base.entry)];
 			skd_llvmbc_add_string(gen, "air.depth_qualifier");
@@ -851,7 +854,7 @@ static SKDUint64 skd_air_output(SKDAIR* air, SKDLength index, SKDUint32 column) 
 		skd_air_add_pair(gen, "air.vertex_output", skd_air_location(air, binding.number));
 	} else {
 		skd_air_add_pair(gen, "air.render_target", skd_llvmbc_int_node(gen, 32, binding.number));
-		skd_llvmbc_add_int(gen, 32, binding.index);
+		skd_llvmbc_add_int(gen, 32, skd_ir_bind_index(binding));
 	}
 	const SKDBool matrix = field->kind == SKD_TYPE_KIND_MATRIX;
 	const SKDType* const type = matrix ? skd_type_member(field, 0) : field;

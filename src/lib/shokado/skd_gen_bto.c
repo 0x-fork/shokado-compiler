@@ -830,7 +830,7 @@ static void skd_gen_bto_write_bindings_(SKDGenBTO* gen, SKDIRBindings bindings, 
 		const SKDString mode = SKD_GEN_BTO_INTERPOLATES[binding->interpolate];
 		const SKDString sampling = SKD_GEN_BTO_SAMPLINGS[binding->sampling];
 		skd_gen_bto_line(gen, "\t{{ {}, {}, {}, {}, {} }},\n", binding->number, kind, mode,
-			binding->index, sampling);
+			sampling, binding->flags);
 	}
 	skd_gen_bto_line(gen, "}};\n");
 	skd_gen_bto_line(gen,

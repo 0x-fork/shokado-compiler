@@ -2955,6 +2955,86 @@ SKDIRValue skd_ir_trace(const SKDIRFunction* fn, SKDIRValue value, const SKDIROp
 	return value;
 }
 
+static void skd_ir_invariant_mark(SKDBitset* marked, SKDVec(SKDIRValue)* work, SKDContext* ctx,
+                                  SKDIRValue value)
+{
+	if (value != SKD_IR_VALUE_NONE && !skd_bitset_test(marked, value)) {
+		skd_bitset_mark(marked, value);
+		skd_vec_push(ctx, *work, value);
+	}
+}
+
+// DXIL has no invariant signature qualifier and Metal AIR only allows the use of air.invariant on
+// air.position, so invariance on other outputs (and on any output when fast-math is enabled via
+// [[math(...)]] or --math-flags) relies on keeping the arithmetic that feeds those outputs strict.
+// Walk backward from the invariant fields of each return value, including local allocas written
+// before mem2reg/sroa, so algebraic rewrites and backends can drop fast-math on just that slice
+// while leaving non-invariant outputs fast.
+SKDBitset skd_ir_invariant_values(const SKDIRFunction* fn, SKDContext* ctx) {
+	SKDBitset marked = { SKD_NULLPTR, SKD_NULLPTR, 0 };
+	SKDBool any = false;
+	if (fn->stage == SKD_IR_STAGE_VERTEX) {
+		for skd_slice_each(const SKDIRBinding, elem, fn->outputs) {
+			any = any || skd_ir_bind_invariant(*elem);
+		}
+	}
+	if (!any) {
+		return marked;
+	}
+	marked = skd_acquire_scratch_bitset(ctx, skd_slice_length(fn->values));
+	SKDVec(SKDIRValue) work = skd_acquire_scratch_vec(ctx, SKDIRValue, 16);
+	for skd_slice_each(SKDIRBlock* const, block, fn->blocks) {
+		for skd_slice_each(const SKDIRSlot, elem, (*block)->insts) {
+			const SKDIRInst* const inst = elem->inst;
+			if (skd_ir_opcode(inst) != SKD_IR_RETURN || skd_slice_length(skd_ir_operands(inst)) == 0
+			 || skd_ir_is_literal_at(inst, 0))
+			{
+				continue;
+			}
+			const SKDIRValue ret = skd_ir_index(inst, 0);
+			const SKDIRInst* const def = skd_ir_value_def(fn, ret);
+			if (def && skd_ir_opcode(def) == SKD_IR_CONSTRUCT) {
+				for skd_slice_enumerate(i, fn->outputs) {
+					if (skd_ir_bind_invariant(skd_slice_load(fn->outputs, i))
+					 && !skd_ir_is_literal_at(def, i))
+					{
+						skd_ir_invariant_mark(&marked, &work, ctx, skd_ir_index(def, i));
+					}
+				}
+			} else {
+				skd_ir_invariant_mark(&marked, &work, ctx, ret);
+			}
+		}
+	}
+	while (skd_vec_length(work) != 0) {
+		const SKDIRValue value = skd_vec_pop(work);
+		const SKDIRInst* const def = skd_ir_value_def(fn, value);
+		if (!def) {
+			continue;
+		}
+		const SKDIRValues operands = skd_ir_operands(def);
+		for skd_slice_enumerate(i, operands) {
+			if (!skd_ir_is_literal_at(def, i)) {
+				skd_ir_invariant_mark(&marked, &work, ctx, skd_slice_load(operands, i));
+			}
+		}
+		if (skd_ir_opcode(def) == SKD_IR_ALLOCA) {
+			for skd_slice_each(SKDIRBlock* const, block, fn->blocks) {
+				for skd_slice_each(const SKDIRSlot, elem, (*block)->insts) {
+					const SKDIRInst* const inst = elem->inst;
+					if (skd_ir_opcode(inst) == SKD_IR_STORE && !skd_ir_is_literal_at(inst, 1)
+					 && skd_ir_handle_root(fn, skd_ir_index(inst, 0)) == value)
+					{
+						skd_ir_invariant_mark(&marked, &work, ctx, skd_ir_index(inst, 1));
+					}
+				}
+			}
+		}
+	}
+	skd_release_scratch_vec(ctx, work);
+	return marked;
+}
+
 SKDIRValue skd_ir_handle_root(const SKDIRFunction* fn, SKDIRValue pointer) {
 	static const SKDIROpcode STEPS[] = { SKD_IR_ACCESS };
 	return skd_ir_trace(fn, pointer, STEPS, SKD_COUNTOF(STEPS));
@@ -3264,14 +3344,17 @@ static void skd_ir_print_binding(SKDStream* stream, SKDIRBinding binding) {
 	} else if (binding.kind != SKD_IR_BIND_NONE) {
 		skd_fmt(stream, "{} {}", kind, binding.number);
 	}
-	if (binding.index != 0) {
-		skd_fmt(stream, " index {}", binding.index);
+	if (skd_ir_bind_index(binding) != 0) {
+		skd_fmt(stream, " index {}", skd_ir_bind_index(binding));
 	}
 	if (binding.kind == SKD_IR_BIND_LOCATION && binding.interpolate != SKD_IR_INTERPOLATE_SMOOTH) {
 		skd_fmt(stream, " {}", SKD_IR_INTERPOLATES[binding.interpolate]);
 	}
 	if (binding.kind == SKD_IR_BIND_LOCATION && binding.sampling != SKD_IR_SAMPLING_CENTER) {
 		skd_fmt(stream, " {}", SKD_IR_SAMPLINGS[binding.sampling]);
+	}
+	if (skd_ir_bind_invariant(binding)) {
+		skd_stream_print(stream, SKD_STRING(" invariant"));
 	}
 }
 

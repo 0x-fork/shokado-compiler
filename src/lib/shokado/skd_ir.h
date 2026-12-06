@@ -461,12 +461,17 @@ struct SKDIROperand {
 
 SKD_API extern const SKDIROperand SKD_IR_NONE;
 
+enum {
+	SKD_IR_BIND_INDEX     = 1u << 0,
+	SKD_IR_BIND_INVARIANT = 1u << 1
+};
+
 struct SKDIRBinding {
 	SKDUint32 number;
 	SKDUint8  kind;
 	SKDUint8  interpolate;
-	SKDUint8  index;
 	SKDUint8  sampling;
+	SKDUint8  flags; // SKD_IR_BIND_INDEX, SKD_IR_BIND_INVARIANT
 };
 
 struct SKDIRBindCounts {
@@ -834,6 +839,14 @@ SKD_INLINE SKDIRInst* skd_ir_value_def(const SKDIRFunction* fn, SKDIRValue value
 }
 
 // Where each kind is numbered apart, as registers in Direct3D 12 and bindings in OpenGL.
+SKD_INLINE SKDUint8 skd_ir_bind_index(SKDIRBinding binding) {
+	return (SKDUint8)(binding.flags & SKD_IR_BIND_INDEX);
+}
+
+SKD_INLINE SKDBool skd_ir_bind_invariant(SKDIRBinding binding) {
+	return (binding.flags & SKD_IR_BIND_INVARIANT) != 0;
+}
+
 SKD_INLINE SKDUint64 skd_ir_bind_register(SKDIRBindCounts counts, SKDIRBinding binding) {
 	const SKDBool constant = binding.kind == SKD_IR_BIND_CONSTANT || binding.kind == SKD_IR_BIND_HEAP;
 	return binding.number + (constant ? counts.immediates : 0);
@@ -927,6 +940,9 @@ SKD_API void skd_ir_handles(const SKDIRModule* module, const SKDIRFunction* fn, 
                             SKDContext* ctx);
 SKD_API SKDIRValue skd_ir_trace(const SKDIRFunction* function, SKDIRValue value,
                                 const SKDIROpcode* through, SKDLength count);
+// Return a scratch bitset marking every value in 'fn' that contributes to an invariant vertex
+// output, or an empty bitset when 'fn' has none. Release with skd_release_scratch_bitset.
+SKD_API SKDBitset skd_ir_invariant_values(const SKDIRFunction* fn, SKDContext* ctx);
 SKD_API SKDIRValue skd_ir_handle_root(const SKDIRFunction* fn, SKDIRValue pointer);
 SKD_API const SKDIRInst* skd_ir_image_source(const SKDIRFunction* fn, SKDIRValue image);
 SKD_API void skd_ir_mark_sample(const SKDIRFunction* fn, const SKDIRInst* inst, SKDUint8* marks);

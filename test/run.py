@@ -1936,6 +1936,59 @@ def es_reals():
 	es.has(r'precise ')
 
 
+@test
+def invariant():
+	for opt in RAW_AND_OPT:
+		sbc = compile('invariant', *opt, name='opt' if opt else 'raw')
+		ir = expect(skd_dis(sbc, '-o', '-'))
+		ir.has(r'builtin position invariant')
+		ir.has(r'builtin clip_distance invariant')
+		ir.has(r'location 0 invariant')
+		ir.has(r'location 1 Flat invariant')
+		ir.lacks(r'location 2 .*invariant')
+
+		glsl = expect(skd_llc('--target=glsl', '--entry=project', sbc, '-o', '-'))
+		glsl.has(r'^invariant gl_Position;$')
+		glsl.has(r'^invariant out float gl_ClipDistance\[2\];$')
+		glsl.has(r'^layout\(location = 0\) invariant out vec2 out_0;$')
+		glsl.has(r'^layout\(location = 1\) invariant flat out int out_1;$')
+		glsl.has(r'^layout\(location = 2\) out vec2 out_2;$')
+		glsl.has(r'\bprecise ')
+		path = work('invariant.vert')
+		skd_llc('--target=glsl', '--entry=project', sbc, '-o', path)
+		glslang([path])
+
+		for env in ('vulkan1.0', 'vulkan1.3', 'opengl4.5'):
+			spv = spirv(work('invariant.%s.spv' % env), env, '--entry=project', sbc)
+			if found('spirv-dis'):
+				dis = expect(run(['spirv-dis', spv]))
+				dis.has(r'OpMemberDecorate %\S+ 0 Invariant')
+				dis.has(r'OpMemberDecorate %\S+ 1 Invariant')
+				dis.count(r'OpDecorate %\S+ Invariant', 2)
+
+		if found('llvm-dis'):
+			air = expect(air_module(work('invariant.metallib'), 'project', sbc))
+			air.has(r'!"air\.position", !"air\.invariant"')
+			air.lacks(r'!"air\.vertex_output", [^}]*!"air\.invariant"')
+			air.has(r'fmul <4 x float>')
+			air.has(r'fmul <2 x float>')
+			if opt:
+				air.has(r'call <2 x float> @air\.fma\.v2f32')
+			else:
+				air.has(r'fmul reassoc arcp contract <2 x float>')
+
+		dx = dxil(work('invariant.dxil'), '--entry=project', sbc)
+		dumped = dxc_dump(dx)
+		if dumped:
+			dx_ir = expect(dumped)
+			dx_ir.has(r'fmul <4 x float>')
+			dx_ir.has(r'fmul <2 x float>')
+			if opt:
+				dx_ir.has(r'dx\.op\.tertiary\.f32\(i32 46,')
+			else:
+				dx_ir.has(r'fmul arcp <2 x float>')
+
+
 # Check every nesting limit in the compiler and the language server. Release builds run on the 2 MiB
 # of stack SECURITY.md asks for.
 @test

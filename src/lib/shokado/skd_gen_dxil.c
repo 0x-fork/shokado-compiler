@@ -2381,7 +2381,7 @@ static void skd_dxil_run(void* udata, SKDLLVMBCGen* gen, const SKDIRFunction* en
 			each = skd_type_elem(field);
 			lanes = (SKDUint32)skd_type_length(field);
 		}
-		const SKDUint32 index = builtin ? 0 : binding.number + binding.index;
+		const SKDUint32 index = builtin ? 0 : binding.number + skd_ir_bind_index(binding);
 		const SKDBool distance = semantic.kind == SKD_DXIL_CLIP_DISTANCE
 		                      || semantic.kind == SKD_DXIL_CULL_DISTANCE;
 		const SKDBool viewport = semantic.kind == SKD_DXIL_VIEWPORT_ARRAY_INDEX

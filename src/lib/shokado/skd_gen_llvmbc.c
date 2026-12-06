@@ -299,6 +299,7 @@ struct SKDLLVMBCGen {
 	SKDLLVMBCLoop             last_loop;   // the last loop, for the PHIs after it
 	SKDUint64                 fast;
 	SKDUint32                 math;        // fast-math flags of the IR block being translated
+	SKDBitset                 invariant;
 	SKDVec(SKDUint32)         edges;
 	SKDVec(SKDUint32)         results;
 	SKDVec(SKDUint64)         values;
@@ -2128,8 +2129,12 @@ static void skd_llvmbc_translate_block(SKDLLVMBCGen* gen, const SKDIRBlock* bloc
 		for (SKDLength n = skd_slice_length(block->insts), i = from; i < n; i++) {
 			const SKDIRInst* const inst = skd_slice_addr(block->insts, i)->inst;
 			const SKDIROpcode opcode = skd_ir_opcode(inst);
-			gen->fast = flags;
-			gen->math = fast;
+			const SKDIRValue result = skd_ir_result(inst);
+			const SKDBool strict = skd_bitset_length(&gen->invariant) != 0
+			                    && result != SKD_IR_VALUE_NONE
+			                    && skd_bitset_test(&gen->invariant, result);
+			gen->fast = strict ? 0 : flags;
+			gen->math = strict ? 0 : fast;
 			skd_llvmbc_translate_inst(gen, inst, after);
 			after = opcode == SKD_IR_IF || opcode == SKD_IR_LOOP
 				? opcode
@@ -2190,6 +2195,7 @@ static void skd_llvmbc_translate_function(SKDLLVMBCGen* gen, SKDUint32 index, SK
 	const SKDTypes params = skd_type_params(fn->symbol.type);
 	const SKDLength values = skd_slice_length(fn->values);
 	gen->base.function = fn;
+	gen->invariant = skd_ir_invariant_values(fn, ctx);
 	gen->body.blocks = 0;
 	SKD_LLVMBC_RANGES(SKD_LLVMBC_OPEN)
 	skd_vec_resize(ctx, gen->values, values);
@@ -2212,6 +2218,7 @@ static void skd_llvmbc_translate_function(SKDLLVMBCGen* gen, SKDUint32 index, SK
 	}
 	skd_llvmbc_emit_block(gen, label);
 	skd_llvmbc_translate_block(gen, skd_ir_body(fn), 0);
+	skd_release_scratch_bitset(ctx, &gen->invariant);
 	SKD_LLVMBC_RANGES(SKD_LLVMBC_CLOSE)
 	skd_vec_push(ctx, gen->bodies, gen->body);
 	if (main) {

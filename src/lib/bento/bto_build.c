@@ -2006,10 +2006,13 @@ static SKDIRBinding bto_build_binding(const BTOASTNode* node) {
 		binding.number = decl->bind == SKD_IR_BIND_BUILTIN
 			? (SKDUint32)(decl->binding - BTO_ATTR_BUILTINS)
 			: bto_build_attribute_number(attr, 0);
-		binding.index = (SKDUint8)bto_build_attribute_number(attr, 1);
+		binding.flags = (SKDUint8)(bto_build_attribute_number(attr, 1) ? SKD_IR_BIND_INDEX : 0);
 	}
 	if (binding.kind == SKD_IR_BIND_CONSTANT && bto_ast_attr(node, BTO_ATTR_HEAP)) {
 		binding.kind = SKD_IR_BIND_HEAP;
+	}
+	if (bto_ast_attr(node, BTO_ATTR_INVARIANT)) {
+		binding.flags |= SKD_IR_BIND_INVARIANT;
 	}
 	// Non-float inputs and outputs are flat unless an interpolate attribute is given.
 	if (skd_type_is_lane(type) && !skd_type_is_float(type)) {
@@ -2050,6 +2053,7 @@ static SKDUint32 bto_build_bound(BTOBuild* build, const BTOASTNode* field, SKDIR
 		return found;
 	}
 	binding.interpolate = 0;
+	binding.flags = 0;
 	SKDIRGlobal* const global = skd_ir_global_bind(&build->builder, name, field->resolved, binding);
 	global->symbol.file = bto_build_file(field);
 	skd_table_insert(build->ctx, &build->bound, key, id);

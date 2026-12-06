@@ -82,6 +82,7 @@ enum SKDSPIRVDecoration {
 	SKD_SPV_NON_READABLE    = 25,
 	SKD_SPV_NO_PERSPECTIVE  = 13,
 	SKD_SPV_FLAT            = 14,
+	SKD_SPV_INVARIANT       = 18,
 	SKD_SPV_LOCATION        = 30,
 	SKD_SPV_INDEX           = 32,
 	SKD_SPV_BINDING         = 33,
@@ -272,6 +273,7 @@ struct SKDSPIRV {
 	SKDVec(SKDSPIRVValue)             values;                            // one per value of the function being written, backed by a scratch arena of the context
 	SKDVec(SKDBool)                   constants;                         // one per value, true for a constant of the module, backed by a scratch arena of the context
 	SKDBitset                         nonuniform;
+	SKDBitset                         invariant;
 	SKDVec(SKDSPIRVIndex)             indexes;                           // backed by a scratch arena of the context
 	SKDVec(SKDUint32)                 functions;                         // ID of each function once called, backed by a scratch arena of the context
 	SKDVec(SKDUint32)                 callees;                           // functions in the order they are written, backed by a scratch arena of the context
@@ -2310,9 +2312,18 @@ static void skd_spirv_block(SKDSPIRV* spirv, const SKDIRBlock* block, SKDLength 
 		for (SKDLength n = skd_slice_length(block->insts), i = from; i < n; i++) {
 			const SKDIRInst* const inst = skd_slice_addr(block->insts, i)->inst;
 			const SKDIROpcode opcode = skd_ir_opcode(inst);
+			const SKDIRValue result = skd_ir_result(inst);
+			const SKDBool strict = skd_bitset_length(&spirv->invariant) != 0
+			                    && result != SKD_IR_VALUE_NONE
+			                    && skd_bitset_test(&spirv->invariant, result);
+			const SKDUint32 inst_fast = strict ? 0 : fast;
+			const SKDUint32 inst_mode = strict ? skd_spirv_fast_math(spirv, 0) : mode;
 			const SKDBool math = SKD_IR_OPCODES[opcode].kinds == SKD_KINDS_FLOAT;
-			spirv->fast_math = math ? mode : spirv->fast_math_default;
-			spirv->fast = fast;
+			if (strict) {
+				spirv->preserve = true;
+			}
+			spirv->fast_math = math ? inst_mode : spirv->fast_math_default;
+			spirv->fast = inst_fast;
 			skd_spirv_inst(spirv, inst, after);
 			after = opcode == SKD_IR_IF || opcode == SKD_IR_LOOP
 				? opcode
@@ -2383,6 +2394,7 @@ static void skd_spirv_begin(SKDSPIRV* spirv, const SKDIRFunction* function) {
 	spirv->base.function = function;
 	skd_bitset_resize(spirv->base.ctx, &spirv->nonuniform, skd_slice_length(function->values));
 	skd_ir_find_nonuniform(spirv->base.module, function, &spirv->nonuniform, spirv->base.ctx);
+	spirv->invariant = skd_ir_invariant_values(function, spirv->base.ctx);
 	skd_vec_clear(spirv->values);
 	skd_vec_clear(spirv->constants);
 	skd_vec_clear(spirv->sections[SKD_SPIRV_HEAD]);
@@ -2400,6 +2412,7 @@ static void skd_spirv_begin(SKDSPIRV* spirv, const SKDIRFunction* function) {
 // Write the variables between the first label and the body.
 static void skd_spirv_finish(SKDSPIRV* spirv) {
 	skd_spirv_block(spirv, skd_ir_body(spirv->base.function), 0);
+	skd_release_scratch_bitset(spirv->base.ctx, &spirv->invariant);
 	skd_spirv_end(spirv, SKD_SPV_OP_FUNCTION_END, 0, 0);
 	for (SKDLength i = SKD_SPIRV_HEAD; i < SKD_SPIRV_SECTION_COUNT; i++) {
 		const SKDVec(SKDUint32) words = spirv->sections[i];
@@ -2600,6 +2613,9 @@ static SKDUint32 skd_spirv_interface(SKDSPIRV* spirv, SKDUint32 space, const SKD
 		return skd_spirv_first(spirv, space, id);
 	}
 	const SKDUint32 id = skd_spirv_interface_variable(spirv, space, type);
+	if (skd_ir_bind_invariant(binding)) {
+		skd_spirv_decorate(spirv, id, SKD_SPV_INVARIANT, 0, 0);
+	}
 	if (binding.kind == SKD_IR_BIND_BUILTIN) {
 		skd_spirv_decorate_builtin(spirv, id, binding.number);
 		return id;
@@ -2609,8 +2625,8 @@ static SKDUint32 skd_spirv_interface(SKDSPIRV* spirv, SKDUint32 space, const SKD
 		skd_spirv_decorate_interpolation(spirv, id, SKD_SPIRV_INTERPOLATIONS[binding.interpolate]);
 		skd_spirv_decorate_interpolation(spirv, id, SKD_SPIRV_SAMPLINGS[binding.sampling]);
 	}
-	if (binding.index != 0) {
-		skd_spirv_decorate(spirv, id, SKD_SPV_INDEX, binding.index, 1);
+	if (skd_ir_bind_index(binding) != 0) {
+		skd_spirv_decorate(spirv, id, SKD_SPV_INDEX, skd_ir_bind_index(binding), 1);
 	}
 	return id;
 }
@@ -2636,6 +2652,9 @@ static void skd_spirv_vertex_block(SKDSPIRV* spirv, const SKDType* result) {
 		const SKDUint32 number = SKD_SPIRV_BUILTINS[binding.number].numbers[spirv->environment->vulkan];
 		skd_spirv_require(spirv, SKD_SPIRV_BUILTINS[binding.number].extension);
 		skd_spirv_member_decorate(spirv, members[0], at, SKD_SPV_BUILT_IN, number, 1);
+		if (skd_ir_bind_invariant(binding)) {
+			skd_spirv_member_decorate(spirv, members[0], at, SKD_SPV_INVARIANT, 0, 0);
+		}
 		members[at + 1] = skd_spirv_type(spirv, skd_type_member(result, i), SKD_SPV_NO_LAYOUT);
 		skd_array_push(fields, i);
 	}

@@ -601,6 +601,9 @@ SKD_INLINE SKDUint64 skd_brev(SKDUint64 x, SKDUint32 bits) {
 	return (x >> 32 | x << 32) >> (64 - bits);
 }
 
+SKD_INLINE SKDLength skd_bitset_length(const SKDBitset* bitset) {
+	return bitset->size;
+}
 SKD_INLINE SKDBitsetWord skd_bitset_bit(SKDLength idx) {
 	return (SKDBitsetWord)1 << (idx & (SKD_BITSET_BITS - 1));
 }

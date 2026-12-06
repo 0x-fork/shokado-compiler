@@ -2783,6 +2783,11 @@ static const SKDType* bto_sema_struct(BTOSema* sema, BTOASTNode* node) {
 		types[i] = field->resolved;
 		names[i] = bto_ast_ref(field)->name;
 		bto_sema_check_feature_field(sema, field, feature);
+		const BTOASTNode* const invariant = bto_ast_attr(field, BTO_ATTR_INVARIANT);
+		if (!bound && invariant) {
+			bto_sema_error(sema, invariant,
+				"'invariant' is only allowed on outputs of a '.Vertex' entry point");
+		}
 		if (!bound && i + 1 != n && skd_type_is_runtime_sized(field->resolved)) {
 			bto_sema_error(sema, written,
 				"'{}' ends in an unsized array and can only be the last field", field->resolved);
@@ -8236,6 +8241,7 @@ static void bto_sema_check_binding(BTOSema* sema, SKDTable* slots, BTOASTNodes f
 	const SKDType* const have = field->resolved;
 	const BTOASTNode* const written = bto_ast_expr(field)->type;
 	const BTOASTNode* const interpolate = bto_ast_attr(field, BTO_ATTR_INTERPOLATE);
+	const BTOASTNode* const invariant = bto_ast_attr(field, BTO_ATTR_INVARIANT);
 	const BTOASTNode* const heap = bto_ast_attr(field, BTO_ATTR_HEAP);
 	const BTOASTDecl* const decl = bto_ast_decl(field);
 	const SKDIRBind kind = (SKDIRBind)decl->bind;
@@ -8291,6 +8297,10 @@ static void bto_sema_check_binding(BTOSema* sema, SKDTable* slots, BTOASTNodes f
 	} else if (!system && args[0] != 0 && args[1] != 0) {
 		bto_sema_error(sema, from, "dual source blending only applies to color 0");
 		return;
+	}
+	if (invariant && (!output || stage != SKD_IR_STAGE_VERTEX)) {
+		bto_sema_error(sema, invariant,
+			"'invariant' is only allowed on outputs of a '.Vertex' entry point");
 	}
 	const SKDBool position = system && builtin == SKD_IR_BUILTIN_POSITION;
 	if (interpolate && kind != SKD_IR_BIND_LOCATION && !position) {

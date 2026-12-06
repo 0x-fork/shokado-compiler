@@ -15,6 +15,7 @@ struct SKDOptAlgebra {
 	SKDIRPass  pass;
 	SKDIRSite* sites;
 	SKDBitset  scope;
+	SKDBitset  invariant;
 	SKDUint32* starts; // start of the rules for each opcode, in order, backed by SKDIRPass::arena
 	SKDUint16* order;  // rules sorted by first opcode, backed by the same arena as starts
 	SKDUint8*  turns;  // count of commutative ops in each rule, backed by the same arena as starts
@@ -120,6 +121,12 @@ static SKDBool skd_opt_algebra_allows(const SKDOptAlgebra* algebra, SKDUint32 fa
 	const SKDIRBlock* const block = skd_opt_algebra_is_counted(algebra, other)
 		? algebra->sites[other.operand.word].block
 		: SKD_NULLPTR;
+	if (wanted != 0 && skd_bitset_length(&algebra->invariant) != 0
+	 && skd_opt_algebra_is_counted(algebra, other)
+	 && skd_bitset_test(&algebra->invariant, other.operand.word))
+	{
+		return false;
+	}
 	return (fast & wanted) == wanted && (!block || (skd_ir_block_fast(block) & wanted) == wanted);
 }
 
@@ -1042,7 +1049,13 @@ static void skd_opt_algebra_insts(SKDIRPass* pass, SKDIRBlock* block) {
 		 && !skd_ir_pass_generic(pass, inst))
 		{
 			const SKDType* const type = skd_ir_value_type(fn, result);
-			const SKDOptAlgebraSite site = { block, insertion, slot, inst, result, type, fast, owner };
+			const SKDUint32 inst_fast = skd_bitset_length(&algebra->invariant) != 0
+			                         && skd_bitset_test(&algebra->invariant, result)
+				? 0
+				: fast;
+			const SKDOptAlgebraSite site = {
+				block, insertion, slot, inst, result, type, inst_fast, owner
+			};
 			skd_opt_algebra_simplify(algebra, &site);
 		}
 		for (SKDUint32 m = skd_ir_opcode_blocks(skd_ir_opcode(inst)), j = 0; j < m; j++) {
@@ -1072,11 +1085,13 @@ static void skd_opt_algebra_function(SKDIRPass* pass) {
 	SKDIRBlock* const body = skd_ir_body(fn);
 	const SKDAllocator* const allocator = &pass->scratch->allocator;
 	algebra->sites = skd_ir_pass_sites(pass);
+	algebra->invariant = skd_ir_invariant_values(fn, ctx);
 	skd_bitset_init(ctx, &algebra->scope, allocator, pass->values);
 	for skd_slice_each(const SKDIRValue, arg, fn->args) {
 		skd_bitset_mark(&algebra->scope, *arg);
 	}
 	skd_opt_algebra_block(algebra, body);
+	skd_release_scratch_bitset(ctx, &algebra->invariant);
 }
 
 void skd_opt_algebra(SKDIRModule* module, SKDLength* changed, SKDContext* ctx) {

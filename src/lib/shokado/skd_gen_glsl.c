@@ -56,6 +56,7 @@ struct SKDGLSL {
 	SKDUint32*                   stamps;     // one per value of the function being written, backed by a scratch arena of the context
 	SKDLength*                   places;     // one per value of the function being written, backed by a scratch arena of the context
 	SKDBool*                     constants;  // constant constructs among the values of the function being written, same arena
+	SKDBitset                    invariant;
 	SKDUint32                    stamp;
 	SKDTable                     keyed;      // backed by a scratch arena of the context
 	SKDMap(SKDString, SKDUint64) prefixes;   // first suffix not yet known to be used, backed by a scratch arena of the context
@@ -1259,7 +1260,8 @@ static void skd_glsl_return(SKDGLSL* glsl, SKDStream* stream, const SKDGLSLFrame
 		                  && binding.number == SKD_IR_BUILTIN_SAMPLEMASK;
 		skd_stream_print_repeat(stream, '\t', frame->depth);
 		if (binding.kind != SKD_IR_BIND_BUILTIN) {
-			skd_fmt(stream, "out_{}{} = ", binding.number, SKD_GLSL_INDICES[binding.index][1]);
+			skd_fmt(stream, "out_{}{} = ", binding.number,
+				SKD_GLSL_INDICES[skd_ir_bind_index(binding)][1]);
 		} else {
 			const SKDString cast = mask ? SKD_STRING("int(") : SKD_STRING("");
 			skd_fmt(stream, "{} = {}", SKD_GLSL_BUILTINS[binding.number].name, cast);
@@ -1455,7 +1457,10 @@ static void skd_glsl_define(SKDGLSL* glsl, SKDStream* stream, const SKDGLSLFrame
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
 	const SKDIRValue result = skd_ir_result(inst);
 	const SKDType* const type = skd_glsl_type_of(glsl, result);
-	const SKDUint32 fast = skd_gen_math(glsl->base.options, block->fast);
+	const SKDUint32 fast =
+		skd_bitset_length(&glsl->invariant) != 0 && skd_bitset_test(&glsl->invariant, result)
+		? 0
+		: skd_gen_math(glsl->base.options, block->fast);
 	if (!result) {
 		skd_glsl_fail(glsl, "the GLSL target does not have '{}'", SKD_IR_OPCODES[opcode].name);
 	}
@@ -1727,7 +1732,9 @@ static void skd_glsl_body(SKDGLSL* glsl, SKDStream* stream, const SKDGLSLFrame* 
 	glsl->stamps = SKD_ALLOC_ARRAY(ctx, &scratch->allocator, SKDUint32, count, true);
 	glsl->places = SKD_ALLOC_ARRAY(ctx, &scratch->allocator, SKDLength, count, true);
 	glsl->constants = SKD_ALLOC_ARRAY(ctx, &scratch->allocator, SKDBool, count, true);
+	glsl->invariant = skd_ir_invariant_values(frame->function, ctx);
 	skd_glsl_block(glsl, stream, frame, skd_ir_body(frame->function));
+	skd_release_scratch_bitset(ctx, &glsl->invariant);
 	skd_release_scratch(ctx, scratch);
 }
 
@@ -1746,14 +1753,18 @@ static void skd_glsl_varying(SKDGLSL* glsl, SKDIRBinding binding, const SKDType*
 		? (SKDIRInterpolate)binding.interpolate
 		: SKD_IR_INTERPOLATE_SMOOTH;
 	const SKDIRSampling sampling = located ? (SKDIRSampling)binding.sampling : SKD_IR_SAMPLING_CENTER;
-	const SKDString index = SKD_GLSL_INDICES[binding.index][0];
+	const SKDUint8 blend = skd_ir_bind_index(binding);
+	const SKDString index = SKD_GLSL_INDICES[blend][0];
+	const SKDString invariant = skd_ir_bind_invariant(binding)
+		? SKD_STRING("invariant ")
+		: SKD_STRING("");
 	skd_glsl_require(glsl, SKD_GLSL_INTERPOLATIONS[mode].extension, true);
 	skd_glsl_require(glsl, SKD_GLSL_SAMPLINGS[sampling].extension, true);
-	skd_glsl_require(glsl, SKD_GEN_EXT_DUAL_SOURCE, binding.index != 0);
-	skd_fmt(stream, "layout(location = {}{}) {}{}{} ", binding.number, index,
+	skd_glsl_require(glsl, SKD_GEN_EXT_DUAL_SOURCE, blend != 0);
+	skd_fmt(stream, "layout(location = {}{}) {}{}{}{} ", binding.number, index, invariant,
 		SKD_GLSL_INTERPOLATIONS[mode].qualifier, SKD_GLSL_SAMPLINGS[sampling].qualifier, direction);
 	skd_glsl_type(glsl, stream, type);
-	skd_fmt(stream, " {}_{}{};\n", direction, binding.number, SKD_GLSL_INDICES[binding.index][1]);
+	skd_fmt(stream, " {}_{}{};\n", direction, binding.number, SKD_GLSL_INDICES[blend][1]);
 }
 
 static void skd_glsl_main(SKDGLSL* glsl) {
@@ -1781,9 +1792,14 @@ static void skd_glsl_main(SKDGLSL* glsl) {
 		skd_glsl_require(glsl, SKD_GLSL_BUILTINS[binding.number].extension, true);
 		if (field->kind == SKD_TYPE_KIND_ARRAY) {
 			const SKDUint64 length = skd_type_length(field);
+			if (skd_ir_bind_invariant(binding)) {
+				skd_stream_print(globals, SKD_STRING("invariant "));
+			}
 			skd_stream_print(globals, SKD_STRING("out "));
 			skd_glsl_type(glsl, globals, skd_type_elem(field));
 			skd_fmt(globals, " {}[{}];\n", SKD_GLSL_BUILTINS[binding.number].name, length);
+		} else if (skd_ir_bind_invariant(binding)) {
+			skd_fmt(globals, "invariant {};\n", SKD_GLSL_BUILTINS[binding.number].name);
 		} else if (binding.number == SKD_IR_BUILTIN_DEPTH && depth != SKD_IR_DEPTH_ANY) {
 			skd_glsl_require(glsl, SKD_GEN_EXT_CONSERVATIVE_DEPTH, true);
 			skd_fmt(globals, "layout({}) out float gl_FragDepth;\n", SKD_GLSL_DEPTHS[depth]);

@@ -838,7 +838,9 @@ static SKDBool skd_ir_verify_binding(SKDIRBinding binding, const SKDType* type, 
 	const SKDIRBuiltin builtin = (SKDIRBuiltin)binding.number;
 	if (kind >= SKD_IR_BIND_COUNT || binding.interpolate >= SKD_IR_INTERPOLATE_COUNT
 	 || binding.sampling >= SKD_IR_SAMPLING_COUNT
-	 || binding.index > (kind == SKD_IR_BIND_COLOR && binding.number == 0))
+	 || (binding.flags & ~(SKD_IR_BIND_INDEX | SKD_IR_BIND_INVARIANT)) != 0
+	 || skd_ir_bind_index(binding) > (output && kind == SKD_IR_BIND_COLOR && binding.number == 0)
+	 || (skd_ir_bind_invariant(binding) && (!output || stage != SKD_IR_STAGE_VERTEX)))
 	{
 		return false;
 	} else if (binding.sampling != SKD_IR_SAMPLING_CENTER
@@ -879,7 +881,7 @@ static SKDBool skd_ir_verify_bindings(SKDIRVerifier* verifier, const SKDIRFuncti
 		if (!fits || distances > SKD_IR_DISTANCE_LIMIT) {
 			skd_ir_verify_fail(verifier, SKD_NULLPTR, "don't fit the function's stage and type");
 		}
-		const SKDUint32 slot = binding.number + binding.index;
+		const SKDUint32 slot = binding.number + skd_ir_bind_index(binding);
 		if (!skd_ir_bind_occupy(verifier->ctx, &verifier->slots, kind, slot, type, i, &other)) {
 			apart = false;
 		}
@@ -1707,7 +1709,7 @@ static SKDBool skd_ir_verify_bound(const SKDIRGlobal* global) {
 	const SKDIRBind kind = (SKDIRBind)binding.kind;
 	const SKDType* const type = global->symbol.type;
 	if (kind >= SKD_IR_BIND_COUNT || skd_slice_length(global->data) != 0 || binding.interpolate != 0
-	 || binding.sampling != 0 || binding.index != 0)
+	 || binding.sampling != 0 || binding.flags != 0)
 	{
 		return false;
 	} else if (skd_ir_bind_is_handle(kind)) {
@@ -1726,7 +1728,7 @@ static SKDBool skd_ir_verify_bound(const SKDIRGlobal* global) {
 
 static SKDBool skd_ir_verify_unbound(SKDIRBinding binding) {
 	return binding.number == 0 && binding.kind == SKD_IR_BIND_NONE && binding.interpolate == 0
-	    && binding.sampling == 0 && binding.index == 0;
+	    && binding.sampling == 0 && binding.flags == 0;
 }
 
 static SKDBool skd_ir_verify_data(const SKDIRGlobal* global) {
