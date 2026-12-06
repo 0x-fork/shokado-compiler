@@ -13,11 +13,14 @@ int main(int argc, char** argv) {
 	}
 	for (int n = argc, i = 1; i < n; i++) {
 		const SKDString arg = host_string(argv[i]);
-		// Stdin can only be read once.
-		if ((skd_string_at(arg, 0) == '-' && skd_string_length(arg) > 1)
-		 || (host_is_stdio(arg) && standard))
-		{
+		if (skd_string_equal(arg, SKD_STRING("-h")) || skd_string_equal(arg, SKD_STRING("--help"))) {
 			return usage();
+		} else if (skd_string_at(arg, 0) == '-' && skd_string_length(arg) > 1) {
+			skd_fmt(host_stderr(), "{}: unknown option\n", arg);
+			return 2;
+		} else if (host_is_stdio(arg) && standard) {
+			skd_stream_print(host_stderr(), SKD_STRING("-: stdin can only be read once\n"));
+			return 2;
 		}
 		standard = standard || host_is_stdio(arg);
 	}

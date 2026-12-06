@@ -30,69 +30,30 @@ static const Target TARGETS[] = {
 	{ SKD_STRING_INIT("null"),  SKD_STRING_INIT(""),          false }
 };
 
-static void option_print(SKDString name) {
-	skd_stream_print(host_stderr(), SKD_STRING("--"));
-	for (SKDLength n = skd_string_length(name), i = 0; i < n; i++) {
-		const SKDUint8 c = skd_string_at(name, i);
-		skd_stream_print_char(host_stderr(), c == '_' ? '-' : c);
-	}
-}
+static const HostChoice TARGET_CHOICES[] = {
+	{ SKD_STRING_INIT("glsl"),  0 },
+	{ SKD_STRING_INIT("bto"),   1 },
+	{ SKD_STRING_INIT("spirv"), 2 },
+	{ SKD_STRING_INIT("air"),   3 },
+	{ SKD_STRING_INIT("dxil"),  4 },
+	{ SKD_STRING_INIT("vm"),    5 },
+	{ SKD_STRING_INIT("null"),  6 }
+};
 
-static int usage(void) {
-	skd_stream_print(host_stderr(), SKD_STRING("usage: skd-llc [options] file.sbc\n"
-		"  -o PATH\n"
-		"  --target=NAME\n"
-		"  --entry=NAME\n"
-		"  --feature=NAME.FIELD=VALUE\n"
-		"  --opt\n"
-		"  --env=NAME\n"
-		"  --spirv=1.N\n"
-		"  --es\n"
-		"  --math-flags=FLAGS\n"
-		"  --profile=PATH\n"));
-#define OPTION_PRINT(name) \
-	skd_stream_print(host_stderr(), SKD_STRING("  ")); \
-	option_print(SKD_STRING(#name)); \
-	skd_stream_print_char(host_stderr(), '\n');
-#define SKD(name, ...) OPTION_PRINT(name)
-#include "tab/gen_option.inl"
-#define SKD(name, ...) OPTION_PRINT(name)
-#include "tab/gen_quirk.inl"
-#undef OPTION_PRINT
-	return 2;
-}
+SKD_STATIC_ASSERT(SKD_COUNTOF(TARGET_CHOICES) == SKD_COUNTOF(TARGETS), target_choices_match);
 
-static SKDBool option_equal(SKDString arg, SKDString name) {
-	const SKDLength n = skd_string_length(name);
-	if (skd_string_length(arg) != n + 2 || !skd_string_begins(arg, SKD_STRING("--"))) {
-		return false;
-	}
-	for (SKDLength i = 0; i < n; i++) {
-		const SKDUint8 c = skd_string_at(name, i);
-		const SKDUint8 spelled = c == '_' ? '-' : c;
-		if (skd_string_at(arg, i + 2) != spelled) {
-			return false;
-		}
-	}
-	return true;
-}
-
-static SKDBool option_parse(SKDGenOptions* options, SKDString arg) {
-#define OPTION_PARSE(name) \
-	if (option_equal(arg, SKD_STRING(#name))) { \
-		options->name = true; \
-		return true; \
-	}
-#define SKD(name, ...) OPTION_PARSE(name)
-#include "tab/gen_option.inl"
-#define SKD(name, ...) OPTION_PARSE(name)
-#include "tab/gen_quirk.inl"
-#undef OPTION_PARSE
-	return false;
-}
+static const HostChoice SPIRV_VERSIONS[] = {
+	{ SKD_STRING_INIT("1.0"), 100 },
+	{ SKD_STRING_INIT("1.1"), 110 },
+	{ SKD_STRING_INIT("1.2"), 120 },
+	{ SKD_STRING_INIT("1.3"), 130 },
+	{ SKD_STRING_INIT("1.4"), 140 },
+	{ SKD_STRING_INIT("1.5"), 150 },
+	{ SKD_STRING_INIT("1.6"), 160 }
+};
 
 static SKDBool option_misplaced(SKDString name, SKDBool vulkan) {
-	option_print(name);
+	host_print_option(name);
 	const SKDString tail = vulkan
 		? SKD_STRING(" is only for the spirv target\n")
 		: SKD_STRING(" is only for the glsl and spirv targets\n");
@@ -103,7 +64,7 @@ static SKDBool option_misplaced(SKDString name, SKDBool vulkan) {
 static SKDBool option_check(const SKDGenOptions* options, SKDBool glsl, SKDBool spirv) {
 #define OPTION_CHECK(name, vk) \
 	if (options->name && !spirv && (vk || !glsl)) { \
-		return option_misplaced(SKD_STRING(#name), vk); \
+		return option_misplaced(SKD_STRING("--" #name), vk); \
 	}
 #define SKD(name, vk, ...) OPTION_CHECK(name, vk)
 #include "tab/gen_option.inl"
@@ -265,68 +226,62 @@ cleanup:
 	return status;
 }
 
-static const Target* target_find(SKDString name) {
-	for (SKDLength n = SKD_COUNTOF(TARGETS), i = 0; i < n; i++) {
-		if (skd_string_fold_equal(TARGETS[i].name, name)) {
-			return &TARGETS[i];
-		}
+static SKDBool feature_option(SKDString name, SKDString value, void* target) {
+	FeatureFields* const fields = (FeatureFields*)target;
+	FeatureField field;
+	if (skd_array_length(*fields) == HOST_LIMIT) {
+		skd_fmt(host_stderr(), "{}: too many values\n", name);
+		return false;
+	} else if (!field_parse(value, &field)) {
+		skd_fmt(host_stderr(), "{}: expected NAME.FIELD=VALUE, not '{}'\n", name, value);
+		return false;
 	}
-	return SKD_NULLPTR;
+	skd_array_push(*fields, field);
+	return true;
 }
 
 int main(int argc, char** argv) {
 	Host host;
 	SKDString derived = skd_string_make(SKD_NULLPTR, 0);
 	SKDGenOptions options = skd_gen_default_options();
-	const Target* target = &TARGETS[0];
+	SKDUint32 target_index = 0;
+	SKDBool optimize = false;
 	FeatureFields fields;
 	skd_array_init(fields);
 	host_init(&host);
-	for (int i = 1; i < argc; i++) {
-		const SKDString arg = host_string(argv[i]);
-		const SKDString value = skd_string_drop(arg, skd_string_index(arg, '=') + 1);
-		const SKDUint8 minor = skd_string_at(arg, 10);
-		if (skd_string_begins(arg, SKD_STRING("--target="))) {
-			if (!(target = target_find(value))) {
-				skd_fmt(host_stderr(), "{}: no such target\n", value);
-				return 2;
-			}
-		} else if (skd_string_begins(arg, SKD_STRING("--entry="))) {
-			options.entry = value;
-		} else if (skd_string_begins(arg, SKD_STRING("--feature="))) {
-			FeatureField field;
-			if (skd_array_length(fields) == HOST_LIMIT || !field_parse(value, &field)) {
-				return usage();
-			}
-			skd_array_push(fields, field);
-		} else if (skd_string_equal(arg, SKD_STRING("--opt"))) {
-			options.opt = SKD_OPT_ALL;
-		} else if (skd_string_equal(arg, SKD_STRING("--es"))) {
-			options.es = true;
-		} else if (skd_string_begins(arg, SKD_STRING("--math-flags="))) {
-			if (!host_parse_math(value, &options.math_flags)) {
-				return usage();
-			}
-			options.math_override = true;
-		} else if (option_parse(&options, arg)) {
-			continue;
-		} else if (skd_string_begins(arg, SKD_STRING("--env="))) {
-			options.environment = value;
-		} else if (skd_string_begins(arg, SKD_STRING("--spirv=1.")) && skd_string_length(arg) == 11
-		        && minor >= '0' && minor <= '6')
-		{
-			options.version = 100 + (SKDUint32)(minor - '0') * 10;
-		} else if (!host_parse_argument(&host, argc, argv, &i, 1)) {
-			return usage();
-		}
+	const HostOption opts[] = {
+		HOST_OPTION_OUTPUT(&host),
+		HOST_OPTION_CHOICE("--target", "NAME", &target_index, SKD_NULLPTR, TARGET_CHOICES),
+		HOST_OPTION_STRING("--entry", "NAME", false, &options.entry),
+		HOST_OPTION_CUSTOM("--feature", "NAME.FIELD=VALUE", &fields, feature_option),
+		HOST_OPTION_BOOL("--opt", &optimize),
+		HOST_OPTION_STRING("--env", "NAME", false, &options.environment),
+		HOST_OPTION_CHOICE("--spirv", "1.N", &options.version, SKD_NULLPTR, SPIRV_VERSIONS),
+		HOST_OPTION_BOOL("--es", &options.es),
+		HOST_OPTION_MATH(&options.math_flags, &options.math_override),
+		HOST_OPTION_PROFILE(&host),
+#define SKD(name, ...) HOST_OPTION_BOOL("--" #name, &options.name),
+#include "tab/gen_option.inl"
+#define SKD(name, ...) HOST_OPTION_BOOL("--" #name, &options.name),
+#include "tab/gen_quirk.inl"
+	};
+	const HostCLI cli = {
+		SKD_STRING("skd-llc"), SKD_STRING("file.sbc"), opts, SKD_COUNTOF(opts), 1, 1,
+		host.paths, &host.n_paths
+	};
+	if (!host_parse_options(&cli, argc, argv)) {
+		host_fini(&host);
+		return 2;
 	}
+	if (optimize) {
+		options.opt = SKD_OPT_ALL;
+	}
+	const Target* const target = &TARGETS[target_index];
 	const SKDString path = host.paths[0];
 	SKDString output = host.output;
 	const SKDBool spirv = skd_string_equal(target->name, SKD_STRING("spirv"));
 	const SKDBool glsl = skd_string_equal(target->name, SKD_STRING("glsl"));
-	if (!skd_slice_data(path)) {
-		return usage();
-	} else if (!spirv && options.version != 0) {
+	if (!spirv && options.version != 0) {
 		skd_stream_print(host_stderr(), SKD_STRING("--spirv is only for the spirv target\n"));
 		return 2;
 	} else if (!target->environment && skd_string_length(options.environment) != 0) {

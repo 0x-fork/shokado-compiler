@@ -1870,6 +1870,35 @@ def refused_targets():
 	skd_llc('--es', '--entry=gather', sbc, '-o', NULL, fails=True)
 	skd_llc('--spirv=1.3', '--entry=tint', sbc, '-o', NULL, fails=True)
 	skd_llc('--es', '--target=spirv', '--entry=tint', sbc, '-o', NULL, fails=True)
+	for result, pattern in (
+		(skd_llc('--math-flags=nosignedzeros', sbc, '-o', NULL, fails=True),
+			r"^--math-flags: unknown flag 'nosignedzeros' \(.*nosignedzero.*\)$"),
+		(bto_c('--math-flags=nonans,nosignedzeros', '-o', NULL, source('test'), fails=True),
+			r"^--math-flags: unknown flag 'nosignedzeros' \(.*nosignedzero.*\)$"),
+		(skd_llc('--target=bogus', sbc, '-o', NULL, fails=True),
+			r"^--target: unknown value 'bogus' \(glsl, bto, spirv, air, dxil, vm, null\)$"),
+		(bto_c('--gen=bogus', '-o', NULL, source('test'), fails=True),
+			r"^--gen: unknown value 'bogus' \(glsl, bto, spirv, air, dxil, vm, null\)$"),
+		(skd_llc('--spirv=1.9', '--target=spirv', sbc, '-o', NULL, fails=True),
+			r"^--spirv: unknown value '1\.9' \(1\.0, 1\.1, 1\.2, 1\.3, 1\.4, 1\.5, 1\.6\)$"),
+		(skd_llc('--feature=bad', sbc, '-o', NULL, fails=True),
+			r"^--feature: expected NAME\.FIELD=VALUE, not 'bad'$"),
+		(bto_c('--steps=0', '-o', NULL, source('test'), fails=True),
+			r"^--steps: invalid value '0'$"),
+		(bto_c('--memory=abc', '-o', NULL, source('test'), fails=True),
+			r"^--memory: invalid value 'abc'$"),
+		(skd_llc('--bogus', sbc, '-o', NULL, fails=True),
+			r"^--bogus: unknown option$"),
+		(skd_llc('--opt=1', sbc, '-o', NULL, fails=True),
+			r"^--opt: does not take a value$"),
+		(skd_llc('--target', sbc, '-o', NULL, fails=True),
+			r"^--target: missing value$"),
+		(skd_llc('--profile=', sbc, '-o', NULL, fails=True),
+			r"^--profile: empty value$"),
+	):
+		bad = expect(result)
+		bad.has(pattern)
+		bad.lacks(r'^usage:')
 
 
 # Builtins written as functions in std are generated for every target with std linked in.

@@ -23,6 +23,7 @@
 #endif
 
 #include "skd_host.h"
+#include "skd_const.h"
 #include "skd_ir_image.h"
 #include "skd_ir_verify.h"
 
@@ -153,8 +154,41 @@ SKDBool host_flush(void) {
 	return fflush(stdout) == 0;
 }
 
+void host_print_option(SKDString name) {
+	SKDStream* const err = host_stderr();
+	for (SKDLength n = skd_string_length(name), i = 0; i < n; i++) {
+		const SKDUint8 c = skd_string_at(name, i);
+		skd_stream_print_char(err, c == '_' ? '-' : c);
+	}
+}
+
 int host_print_usage(SKDString text) {
 	skd_stream_print(host_stderr(), text);
+	return 2;
+}
+
+int host_cli_usage(const HostCLI* cli) {
+	SKDStream* const err = host_stderr();
+	skd_fmt(err, "usage: {}", cli->program);
+	if (cli->n_options != 0) {
+		skd_stream_print(err, SKD_STRING(" [options]"));
+	}
+	if (skd_string_length(cli->position) != 0) {
+		skd_fmt(err, " {}", cli->position);
+	}
+	skd_stream_print_char(err, '\n');
+	for (SKDLength i = 0; i < cli->n_options; i++) {
+		const HostOption* const opt = &cli->options[i];
+		skd_stream_print(err, SKD_STRING("  "));
+		host_print_option(opt->name);
+		if (skd_string_length(opt->meta) != 0) {
+			const SKDString sep = skd_string_begins(opt->name, SKD_STRING("--"))
+				? SKD_STRING("=")
+				: SKD_STRING(" ");
+			skd_fmt(err, "{}{}", sep, opt->meta);
+		}
+		skd_stream_print_char(err, '\n');
+	}
 	return 2;
 }
 
@@ -187,18 +221,23 @@ SKDString host_display_name(SKDString path) {
 	return host_is_stdio(path) ? SKD_STRING("<stdin>") : path;
 }
 
-SKDBool host_parse_profile(Host* host, SKDString arg) {
-	if (!skd_string_begins(arg, SKD_STRING("--profile=")) || skd_string_length(arg) == 10) {
+SKDBool host_option_profile(SKDString name, SKDString value, void* target) {
+	Host* const host = (Host*)target;
+	if (skd_string_length(value) == 0) {
+		skd_fmt(host_stderr(), "{}: empty value\n", name);
 		return false;
 	}
-	host->profile = skd_string_drop(arg, 10);
+	host->profile = value;
 	host->system.clock = &host->clock;
 	return true;
 }
 
 SKDBool host_parse_math(SKDString list, SKDUint32* flags) {
 	*flags = 0;
-	while (skd_string_length(list) != 0) {
+	if (skd_string_length(list) == 0) {
+		return true;
+	}
+	for (;;) {
 		const SKDLength length = skd_string_index(list, ',');
 		const SKDString name = skd_string_slice(list, 0, length);
 		SKDUint32 i = 0;
@@ -206,36 +245,177 @@ SKDBool host_parse_math(SKDString list, SKDUint32* flags) {
 			i++;
 		}
 		if (i == SKD_IR_FAST_COUNT && !skd_string_equal(name, SKD_STRING("all"))) {
+			SKDStream* const err = host_stderr();
+			skd_fmt(err, "--math-flags: unknown flag '{}' (", name);
+			for (SKDUint32 bit = 0; bit < SKD_IR_FAST_COUNT; bit++) {
+				skd_fmt(err, "{}, ", skd_ir_fast_name((SKDIRFastBit)bit));
+			}
+			skd_stream_print(err, SKD_STRING("all)\n"));
 			return false;
 		}
 		*flags |= i == SKD_IR_FAST_COUNT ? (1u << i) - 1 : 1u << i;
+		if (length == skd_string_length(list)) {
+			return true;
+		}
 		list = skd_string_drop(list, length + 1);
 	}
-	return true;
 }
 
-// Read argument i as -o PATH, --profile=PATH, or one of up to 'limit' paths and move i past the
-// path after -o. Return false for any other argument.
-SKDBool host_parse_argument(Host* host, int argc, char** argv, int* i, SKDLength limit) {
-	const SKDString arg = host_string(argv[*i]);
-	const SKDBool option = skd_string_at(arg, 0) == '-' && skd_string_length(arg) > 1;
-	if (skd_string_equal(arg, SKD_STRING("-o")) && *i + 1 < argc && !skd_slice_data(host->output)) {
-		host->output = host_string(argv[++*i]);
-		return true;
-	} else if (option || host->n_paths == limit) {
-		return host_parse_profile(host, arg);
+static SKDBool host_option_equal(SKDString arg, SKDString name) {
+	const SKDLength n = skd_string_length(name);
+	if (skd_string_length(arg) != n) {
+		return false;
 	}
-	host->paths[host->n_paths++] = arg;
-	return true;
-}
-
-SKDBool host_parse_arguments(Host* host, int argc, char** argv, SKDLength limit) {
-	for (int i = 1; i < argc; i++) {
-		if (!host_parse_argument(host, argc, argv, &i, limit)) {
+	for (SKDLength i = 0; i < n; i++) {
+		const SKDUint8 c = skd_string_at(name, i);
+		const SKDUint8 spelled = c == '_' ? '-' : c;
+		if (skd_string_at(arg, i) != spelled) {
 			return false;
 		}
 	}
-	return host->n_paths != 0;
+	return true;
+}
+
+static const HostOption* host_option_find(const HostCLI* cli, SKDString flag, SKDLength* index) {
+	for (SKDLength i = 0; i < cli->n_options; i++) {
+		if (host_option_equal(flag, cli->options[i].name)) {
+			*index = i;
+			return &cli->options[i];
+		}
+	}
+	return SKD_NULLPTR;
+}
+
+static SKDBool host_option_apply(const HostOption* opt, SKDString flag, SKDString value) {
+	SKDStream* const err = host_stderr();
+	SKDUint64 n = 0;
+	switch (opt->kind) {
+	case HOST_OPT_BOOL:
+		*(SKDBool*)opt->target = true;
+		break;
+	case HOST_OPT_STRING:
+		if (skd_string_length(value) == 0) {
+			skd_fmt(err, "{}: empty value\n", flag);
+			return false;
+		}
+		*(SKDString*)opt->target = value;
+		break;
+	case HOST_OPT_CHOICE: {
+		SKDLength i = 0;
+		while (i < opt->n_choices && !skd_string_fold_equal(opt->choices[i].name, value)) {
+			i++;
+		}
+		if (i == opt->n_choices) {
+			skd_fmt(err, "{}: unknown value '{}' (", flag, value);
+			for (SKDLength j = 0; j < opt->n_choices; j++) {
+				skd_fmt(err, "{}{}", j != 0 ? SKD_STRING(", ") : SKD_STRING(""), opt->choices[j].name);
+			}
+			skd_stream_print(err, SKD_STRING(")\n"));
+			return false;
+		}
+		*(SKDUint32*)opt->target = opt->choices[i].value;
+		break;
+	}
+	case HOST_OPT_MATH:
+		if (!host_parse_math(value, (SKDUint32*)opt->target)) {
+			return false;
+		}
+		break;
+	case HOST_OPT_U64:
+		if (!skd_const_parse_integer(value, SKD_CONST_RADIX_ANY, &n)
+		 || n < opt->min || n > opt->max)
+		{
+			skd_fmt(err, "{}: invalid value '{}'\n", flag, value);
+			return false;
+		}
+		*(SKDUint64*)opt->target = n;
+		break;
+	case HOST_OPT_CUSTOM:
+		if (!opt->parse(flag, value, opt->target)) {
+			return false;
+		}
+		break;
+	}
+	if (opt->seen) {
+		*opt->seen = true;
+	}
+	return true;
+}
+
+SKDBool host_parse_options(const HostCLI* cli, int argc, char** argv) {
+	SKD_ASSERT(cli->n_options <= 128);
+	SKDStream* const err = host_stderr();
+	SKDUint64 seen[2] = { 0, 0 };
+	if (argc == 1 && cli->min_paths != 0) {
+		host_cli_usage(cli);
+		return false;
+	}
+	for (int i = 1; i < argc; i++) {
+		const SKDString arg = host_string(argv[i]);
+		SKDLength index = 0;
+		if (skd_string_equal(arg, SKD_STRING("-h")) || skd_string_equal(arg, SKD_STRING("--help"))) {
+			host_cli_usage(cli);
+			return false;
+		} else if (skd_string_begins(arg, SKD_STRING("--"))) {
+			const SKDLength eq = skd_string_index(arg, '=');
+			const SKDBool has_eq = eq < skd_string_length(arg);
+			const SKDString flag = skd_string_slice(arg, 0, eq);
+			const SKDString value = has_eq
+				? skd_string_drop(arg, eq + 1)
+				: skd_string_make(SKD_NULLPTR, 0);
+			const HostOption* const opt = host_option_find(cli, flag, &index);
+			if (!opt) {
+				skd_fmt(err, "{}: unknown option\n", flag);
+				return false;
+			} else if (opt->kind == HOST_OPT_BOOL && has_eq) {
+				skd_fmt(err, "{}: does not take a value\n", flag);
+				return false;
+			} else if (opt->kind != HOST_OPT_BOOL && !has_eq) {
+				skd_fmt(err, "{}: missing value\n", flag);
+				return false;
+			} else if (opt->unique && (seen[index >> 6] >> (index & 63) & 1)) {
+				skd_fmt(err, "{}: given more than once\n", flag);
+				return false;
+			} else if (!host_option_apply(opt, flag, value)) {
+				return false;
+			}
+			seen[index >> 6] |= (SKDUint64)1 << (index & 63);
+		} else if (skd_string_at(arg, 0) == '-' && skd_string_length(arg) > 1) {
+			const HostOption* const opt = host_option_find(cli, arg, &index);
+			SKDString value = skd_string_make(SKD_NULLPTR, 0);
+			if (!opt) {
+				skd_fmt(err, "{}: unknown option\n", arg);
+				return false;
+			} else if (opt->kind != HOST_OPT_BOOL) {
+				if (i + 1 == argc) {
+					skd_fmt(err, "{}: missing value\n", arg);
+					return false;
+				}
+				value = host_string(argv[++i]);
+			}
+			if (opt->unique && (seen[index >> 6] >> (index & 63) & 1)) {
+				skd_fmt(err, "{}: given more than once\n", arg);
+				return false;
+			} else if (!host_option_apply(opt, arg, value)) {
+				return false;
+			}
+			seen[index >> 6] |= (SKDUint64)1 << (index & 63);
+		} else if (cli->max_paths == 0) {
+			skd_fmt(err, "{}: unexpected argument\n", arg);
+			return false;
+		} else if (*cli->n_paths == cli->max_paths) {
+			skd_fmt(err, "{}: too many input files\n", arg);
+			return false;
+		} else {
+			cli->paths[(*cli->n_paths)++] = arg;
+		}
+	}
+	const SKDLength count = cli->n_paths ? *cli->n_paths : 0;
+	if (count < cli->min_paths) {
+		skd_stream_print(err, SKD_STRING("missing input file\n"));
+		return false;
+	}
+	return true;
 }
 
 // dir/file.sbc -> dir/file.sll for an input ending in 'from'. Otherwise 'to' is appended to the
@@ -594,9 +774,15 @@ int host_main(int argc, char** argv, SKDString name, HostAction action) {
 	Host host;
 	SKDIRModule module;
 	host_init(&host);
-	if (!host_parse_arguments(&host, argc, argv, 1)) {
+	const HostOption opts[] = {
+		HOST_OPTION_OUTPUT(&host),
+		HOST_OPTION_PROFILE(&host)
+	};
+	const HostCLI cli = {
+		name, SKD_STRING("file.sbc"), opts, SKD_COUNTOF(opts), 1, 1, host.paths, &host.n_paths
+	};
+	if (!host_parse_options(&cli, argc, argv)) {
 		host_fini(&host);
-		skd_fmt(host_stderr(), "usage: {} [options] file.sbc\n  -o PATH\n  --profile=PATH\n", name);
 		return 2;
 	}
 	SKDStatus status = bytecode_read(&host, host.paths[0], &module);

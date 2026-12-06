@@ -2,19 +2,22 @@
 #include "skd_ir_verify.h"
 #include "skd_link.h"
 
-static int usage(void) {
-	return host_print_usage(SKD_STRING("usage: skd-link [options] file.sbc...\n"
-		"  -o PATH\n"
-		"  --profile=PATH\n"));
-}
-
 int main(int argc, char** argv) {
 	Host host;
 	SKDIRModule modules[HOST_LIMIT];
 	const SKDIRModule* given[HOST_LIMIT];
 	host_init(&host);
-	if (!host_parse_arguments(&host, argc, argv, HOST_LIMIT)) {
-		return usage();
+	const HostOption opts[] = {
+		HOST_OPTION_OUTPUT(&host),
+		HOST_OPTION_PROFILE(&host)
+	};
+	const HostCLI cli = {
+		SKD_STRING("skd-link"), SKD_STRING("file.sbc..."), opts, SKD_COUNTOF(opts), 1, HOST_LIMIT,
+		host.paths, &host.n_paths
+	};
+	if (!host_parse_options(&cli, argc, argv)) {
+		host_fini(&host);
+		return 2;
 	}
 	const SKDLength count = host.n_paths;
 	const SKDString output = skd_slice_data(host.output) ? host.output : host.paths[0];

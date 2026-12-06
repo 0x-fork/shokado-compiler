@@ -3,7 +3,6 @@
 #include "skd_ir.h"
 #include "skd_opt.h"
 #include "skd_gen.h"
-#include "skd_const.h"
 
 static void override_math_flags(SKDIRModule* module, SKDUint32 flags) {
 	for skd_slice_each(SKDIRFunction* const, elem, module->functions) {
@@ -33,20 +32,25 @@ static SKDStatus generate(Host* host, SKDIRModule* module, SKDString target,
 	return status;
 }
 
-static int usage(void) {
-	return host_print_usage(SKD_STRING("usage: bto-c [options] file.bento\n"
-		"  -o PATH\n"
-		"  -i DIR\n"
-		"  --ast\n"
-		"  --ir\n"
-		"  --gen=TARGET\n"
-		"  --entry=NAME\n"
-		"  --opt\n"
-		"  --math-flags=FLAGS\n"
-		"  --image\n"
-		"  --steps=N\n"
-		"  --memory=MIB\n"
-		"  --profile=PATH\n"));
+static const HostChoice GEN_TARGETS[] = {
+	{ SKD_STRING_INIT("glsl"),  0 },
+	{ SKD_STRING_INIT("bto"),   1 },
+	{ SKD_STRING_INIT("spirv"), 2 },
+	{ SKD_STRING_INIT("air"),   3 },
+	{ SKD_STRING_INIT("dxil"),  4 },
+	{ SKD_STRING_INIT("vm"),    5 },
+	{ SKD_STRING_INIT("null"),  6 }
+};
+
+static SKDBool import_option(SKDString name, SKDString value, void* target) {
+	if (skd_string_length(value) == 0) {
+		skd_fmt(host_stderr(), "{}: empty value\n", name);
+		return false;
+	} else if (!host_add_search_path((HostImports*)target, value)) {
+		skd_fmt(host_stderr(), "{}: too many search paths\n", name);
+		return false;
+	}
+	return true;
 }
 
 int main(int argc, char** argv) {
@@ -58,65 +62,49 @@ int main(int argc, char** argv) {
 
 	const SKDString none = skd_string_make(SKD_NULLPTR, 0);
 	SKDBool ast = false, ir = false, image = false, optimize = false, math = false;
+	SKDBool has_gen = false, has_memory = false;
 	BTOSemaOptions limits = bto_sema_default_options();
-	SKDUint32 flags = 0;
-	SKDString target = none, entry = none, path = none, output = none, derived = none;
-	for (int i = 1; i < argc; i++) {
-		const SKDString arg = host_string(argv[i]);
-		const SKDString value = skd_string_drop(arg, skd_string_index(arg, '=') + 1);
-		SKDUint64 n = 0;
-		if (skd_string_equal(arg, SKD_STRING("-o"))) {
-			if (i + 1 == argc || skd_slice_data(output)) {
-				return usage();
-			}
-			output = host_string(argv[++i]);
-		} else if (skd_string_equal(arg, SKD_STRING("-i"))) {
-			if (i + 1 == argc || !host_add_search_path(&imports, host_string(argv[++i]))) {
-				return usage();
-			}
-		} else if (skd_string_equal(arg, SKD_STRING("--ast"))) {
-			ast = true;
-		} else if (skd_string_equal(arg, SKD_STRING("--ir"))) {
-			ir = true;
-		} else if (skd_string_equal(arg, SKD_STRING("--image"))) {
-			image = true;
-		} else if (skd_string_equal(arg, SKD_STRING("--opt"))) {
-			optimize = true;
-		} else if (skd_string_begins(arg, SKD_STRING("--gen="))) {
-			target = value;
-		} else if (skd_string_begins(arg, SKD_STRING("--entry="))) {
-			entry = value;
-		} else if (skd_string_begins(arg, SKD_STRING("--math-flags="))) {
-			if (!host_parse_math(value, &flags)) {
-				return usage();
-			}
-			math = true;
-		} else if (skd_string_begins(arg, SKD_STRING("--steps="))) {
-			if (!skd_const_parse_integer(value, SKD_CONST_RADIX_ANY, &n) || n == 0) {
-				return usage();
-			}
-			limits.eval.steps = n;
-		} else if (skd_string_begins(arg, SKD_STRING("--memory="))) {
-			if (!skd_const_parse_integer(value, SKD_CONST_RADIX_ANY, &n) || n == 0 || n > 0xffffffffull) {
-				return usage();
-			}
-			limits.eval.memory = n << 20;
-		} else if (host_parse_profile(&host, arg)) {
-			continue;
-		} else if (skd_string_begins(arg, SKD_STRING("--")) || skd_slice_data(path)) {
-			return usage();
-		} else {
-			path = arg;
-		}
+	SKDUint32 flags = 0, gen_index = 0;
+	SKDUint64 memory_mib = 0;
+	SKDString entry = none, derived = none;
+	const HostOption opts[] = {
+		HOST_OPTION_OUTPUT(&host),
+		HOST_OPTION_CUSTOM("-i", "DIR", &imports, import_option),
+		HOST_OPTION_BOOL("--ast", &ast),
+		HOST_OPTION_BOOL("--ir", &ir),
+		HOST_OPTION_CHOICE("--gen", "TARGET", &gen_index, &has_gen, GEN_TARGETS),
+		HOST_OPTION_STRING("--entry", "NAME", false, &entry),
+		HOST_OPTION_BOOL("--opt", &optimize),
+		HOST_OPTION_MATH(&flags, &math),
+		HOST_OPTION_BOOL("--image", &image),
+		HOST_OPTION_U64("--steps", "N", &limits.eval.steps, SKD_NULLPTR, 1, ~(SKDUint64)0),
+		HOST_OPTION_U64("--memory", "MIB", &memory_mib, &has_memory, 1, 0xffffffffull),
+		HOST_OPTION_PROFILE(&host)
+	};
+	const HostCLI cli = {
+		SKD_STRING("bto-c"), SKD_STRING("file.bento"), opts, SKD_COUNTOF(opts), 1, 1,
+		host.paths, &host.n_paths
+	};
+	if (!host_parse_options(&cli, argc, argv)) {
+		host_imports_fini(&imports);
+		host_fini(&host);
+		return 2;
 	}
-	if (!skd_slice_data(path)) {
-		return usage();
+	if (has_memory) {
+		limits.eval.memory = memory_mib << 20;
 	}
+	const SKDString target = has_gen ? GEN_TARGETS[gen_index].name : none;
+	const SKDString path = host.paths[0];
+	const SKDString output = host.output;
 	host.file = host_display_name(path);
 	// When bytecode is written to stdout, the AST, IR, and generated code cannot be printed there as
 	// well.
 	if (skd_slice_data(output) && host_is_stdio(output) && (ast || ir || skd_slice_data(target))) {
-		return usage();
+		skd_stream_print(host_stderr(),
+			SKD_STRING("-o - cannot be combined with --ast, --ir, or --gen\n"));
+		host_imports_fini(&imports);
+		host_fini(&host);
+		return 2;
 	} else if (!skd_slice_data(output)
 	        && !host_alloc_output_name(path, SKD_STRING(".bento"), SKD_STRING(".sbc"), &derived))
 	{

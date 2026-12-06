@@ -647,19 +647,34 @@ static void lsp_reply(const Server* server, SKDString id, SKDString result, SKDS
 	lsp_send(&reply);
 }
 
+static SKDBool lsp_search_path(SKDString name, SKDString value, void* target) {
+	Server* const server = (Server*)target;
+	if (skd_string_length(value) == 0) {
+		skd_fmt(host_stderr(), "{}: empty value\n", name);
+		return false;
+	} else if (server->n_paths == HOST_LIMIT - 1) {
+		skd_fmt(host_stderr(), "{}: too many search paths\n", name);
+		return false;
+	}
+	server->paths[server->n_paths++] = value;
+	return true;
+}
+
 int main(int argc, char** argv) {
 	const SKDString none = skd_string_make(SKD_NULLPTR, 0);
 	Server server;
 	SKDArena arena;
 	skd_memory_fill(&server, 0, sizeof server);
 	server.heap = host_heap();
-	for (int i = 1; i < argc; i++) {
-		const SKDBool search = skd_string_equal(host_string(argv[i]), SKD_STRING("-i"));
-		if (!search || i + 1 == argc || server.n_paths == HOST_LIMIT - 1) {
-			return host_print_usage(SKD_STRING("usage: bto-lsp [options]\n"
-				"  -i DIR\n"));
-		}
-		server.paths[server.n_paths++] = host_string(argv[++i]);
+	const HostOption opts[] = {
+		HOST_OPTION_CUSTOM("-i", "DIR", &server, lsp_search_path)
+	};
+	const HostCLI cli = {
+		SKD_STRING("bto-lsp"), SKD_STRING(""), opts, SKD_COUNTOF(opts), 0, 0,
+		SKD_NULLPTR, SKD_NULLPTR
+	};
+	if (!host_parse_options(&cli, argc, argv)) {
+		return 2;
 	}
 	if (!skd_vec_new(SKD_NULLPTR, server.documents, &server.heap, 4)) {
 		skd_stream_print(host_stderr(), SKD_STRING("out of memory\n"));
