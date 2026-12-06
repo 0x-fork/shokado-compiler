@@ -388,7 +388,7 @@ static void skd_glsl_type(SKDGLSL* glsl, SKDStream* stream, const SKDType* type)
 	const SKDType* const base = skd_type_unarray(type);
 	SKDLength count = 0;
 	if (base->kind == SKD_TYPE_KIND_SCALAR) {
-		skd_glsl_scalar_name(glsl, stream, skd_type_as_scalar(base)->scalar, false);
+		skd_glsl_scalar_name(glsl, stream, skd_type_scalar_of(base), false);
 	} else if (base->kind == SKD_TYPE_KIND_VECTOR) {
 		skd_glsl_scalar_name(glsl, stream, skd_type_scalar_of(base), true);
 		skd_fmt(stream, "vec{}", skd_type_lanes(base));

@@ -211,7 +211,7 @@ static void skd_gen_bto_add_type(SKDGenBTO* gen, const SKDType* type) {
 	index = (SKDUint32)skd_vec_length(gen->types.keys);
 	skd_set_insert(gen->base.ctx, skd_pointer, &gen->types, type);
 	if (type->kind == SKD_TYPE_KIND_SCALAR) {
-		const SKDScalarType scalar = skd_type_as_scalar(type)->scalar;
+		const SKDScalarType scalar = skd_type_scalar_of(type);
 		skd_gen_bto_line(gen, "T[{}] = skd_type_scalar({}, {});\n", index,
 			SKD_GEN_BTO_SCALARS[scalar.kind], scalar.bits);
 		return;
@@ -502,7 +502,7 @@ static SKDBool skd_gen_bto_print_number(const SKDGenBTO* gen, const SKDIRInst* i
 	if (type->kind != SKD_TYPE_KIND_SCALAR) {
 		return false;
 	}
-	const SKDScalarType scalar = skd_type_as_scalar(type)->scalar;
+	const SKDScalarType scalar = skd_type_scalar_of(type);
 	const SKDUint32 bits = scalar.bits;
 	const SKDBool real = scalar.kind == SKD_SCALAR_KIND_FLOAT;
 	if (real && (bits > 32 || !skd_f32_is_finite((SKDUint32)imm))) {

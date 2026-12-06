@@ -787,7 +787,7 @@ static SKDUint32 skd_spirv_tuple(SKDSPIRV* spirv, SKDTypes elems) {
 static SKDUint32 skd_spirv_type(SKDSPIRV* spirv, const SKDType* type, SKDSPIRVLayout layout) {
 	type = skd_type_underlying(type);
 	if (type->kind == SKD_TYPE_KIND_SCALAR) {
-		return skd_spirv_scalar(spirv, skd_type_as_scalar(type)->scalar, layout);
+		return skd_spirv_scalar(spirv, skd_type_scalar_of(type), layout);
 	} else if (type->kind == SKD_TYPE_KIND_VECTOR) {
 		const SKDUint32 scalar = skd_spirv_scalar(spirv, skd_type_scalar_of(type), layout);
 		return skd_spirv_vector(spirv, scalar, skd_type_lanes(type));
@@ -1447,7 +1447,7 @@ static SKDUint32 skd_spirv_initializer(SKDSPIRV* spirv, const SKDType* type, SKD
 {
 	type = skd_type_underlying(type);
 	if (type->kind == SKD_TYPE_KIND_SCALAR) {
-		const SKDScalarType scalar = skd_type_as_scalar(type)->scalar;
+		const SKDScalarType scalar = skd_type_scalar_of(type);
 		return skd_spirv_imm(spirv, scalar, skd_slice_load(data, (*cursor)++));
 	}
 	const SKDLength count = skd_type_length(type);

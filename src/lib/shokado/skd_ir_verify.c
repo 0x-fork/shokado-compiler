@@ -1088,7 +1088,7 @@ static SKDBool skd_ir_verify_kind(const SKDType* type) {
 			  && skd_ir_verify_count(a1, 0, SKD_IR_SAMPLE_LIMIT) && power
 			: skd_arg_has_value(a1) && skd_ir_verify_count(a1, 0, 0);
 		const SKDBool texel = first->kind != SKD_TYPE_KIND_SCALAR
-		                   || skd_type_as_scalar(first)->scalar.bits == 32;
+		                   || skd_type_scalar_of(first).bits == 32;
 		return texel && layering && sampling;
 	}
 	default: return true;

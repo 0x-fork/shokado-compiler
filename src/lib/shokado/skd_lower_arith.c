@@ -328,7 +328,7 @@ static void skd_lower_arith_classify(SKDLower* arith) {
 	if (skd_lower_arith_opcode(arith) == SKD_IR_ISNORMAL) {
 		const SKDIROperand x = skd_lower_arith_arg(arith, 1);
 		const SKDIROperand size = skd_lower_apply(arith, SKD_IR_FABS, real, x, SKD_IR_NONE);
-		const SKDUint32 bits = skd_type_as_scalar(lane)->scalar.bits;
+		const SKDUint32 bits = skd_type_scalar_of(lane).bits;
 		const SKDIROperand least = skd_lower_arith_scalar(lane, skd_float_least(bits));
 		first = skd_lower_compare(arith, SKD_IR_FGEQ, arith->type, real, size, least);
 	} else {

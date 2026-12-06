@@ -23,17 +23,10 @@
 #define SKD_LOWER_MASK 32
 
 typedef struct SKDLowerRanges SKDLowerRanges;
-typedef struct SKDLowerSpan   SKDLowerSpan;
 typedef struct SKDLowerDomain SKDLowerDomain;
 
-struct SKDLowerSpan {
-	SKDUint64 low;
-	SKDUint64 high;
-	SKDUint64 position;
-};
-
 struct SKDLowerDomain {
-	SKDLowerSpan* spans;      // sorted by low, backed by SKDLowerRanges::arena
+	SKDTypeRange* spans;      // sorted by low, backed by SKDLowerRanges::arena
 	SKDLength     n_spans;
 	SKDBool       monotonic;  // positions rise with the lows
 	SKDBool       singles;    // every range is one value
@@ -61,7 +54,7 @@ static SKDIROperand skd_lower_ranges_word(const SKDLowerRanges* ranges, SKDUint6
 	return skd_ir_literal_of(ranges->word, value & ranges->mask);
 }
 
-static SKDIROperand skd_lower_ranges_test(SKDLowerRanges* ranges, SKDLowerSpan span) {
+static SKDIROperand skd_lower_ranges_test(SKDLowerRanges* ranges, SKDTypeRange span) {
 	SKDLower* const lower = &ranges->lower;
 	const SKDType* const boolean = &SKD_TYPE_B32;
 	const SKDIROperand low = skd_lower_ranges_word(ranges, span.low);
@@ -74,7 +67,7 @@ static SKDIROperand skd_lower_ranges_test(SKDLowerRanges* ranges, SKDLowerSpan s
 }
 
 static SKDIROperand skd_lower_ranges_narrow(SKDLowerRanges* ranges, SKDIROperand value) {
-	return skd_type_as_scalar(ranges->word)->scalar.bits == 64
+	return skd_type_scalar_of(ranges->word).bits == 64
 		? skd_lower_cast(&ranges->lower, SKD_IR_CONVERT, &SKD_TYPE_U32, value, ranges->word)
 		: value;
 }
@@ -84,11 +77,11 @@ static void skd_lower_ranges_mask(SKDLowerRanges* ranges) {
 	const SKDType* const boolean = &SKD_TYPE_B32;
 	const SKDType* const word = ranges->word;
 	const SKDLowerDomain* const current = ranges->current;
-	const SKDLowerSpan first = current->spans[0];
+	const SKDTypeRange first = current->spans[0];
 	const SKDUint64 span = current->spans[current->n_spans - 1].high - first.low;
 	SKDUint64 mask = 0;
 	for (SKDLength n = current->n_spans, i = 0; i < n; i++) {
-		const SKDLowerSpan range = current->spans[i];
+		const SKDTypeRange range = current->spans[i];
 		const SKDUint64 end = (range.high - first.low) & ranges->mask;
 		for (SKDUint64 bit = (range.low - first.low) & ranges->mask; bit <= end; bit++) {
 			mask |= 1ull << bit;
@@ -112,7 +105,7 @@ static void skd_lower_ranges_mask(SKDLowerRanges* ranges) {
 static void skd_lower_ranges_member(SKDLowerRanges* ranges) {
 	SKDLower* const lower = &ranges->lower;
 	const SKDLength n_spans = ranges->current->n_spans;
-	const SKDLowerSpan* const spans = ranges->current->spans;
+	const SKDTypeRange* const spans = ranges->current->spans;
 	SKDIROperand tested[2] = { skd_lower_ranges_test(ranges, spans[0]), SKD_IR_NONE };
 	for (SKDLength i = 1; i < n_spans; i++) {
 		tested[1] = skd_lower_ranges_test(ranges, spans[i]);
@@ -132,7 +125,7 @@ static void skd_lower_ranges_rank(SKDLowerRanges* ranges) {
 	const SKDType* const word = ranges->word;
 	SKDIROperand position = SKD_IR_NONE;
 	for (SKDLength n = ranges->current->n_spans, i = 0; i < n; i++) {
-		const SKDLowerSpan span = ranges->current->spans[i];
+		const SKDTypeRange span = ranges->current->spans[i];
 		SKDIROperand index = skd_ir_literal(span.position);
 		if (span.low != span.high) {
 			const SKDIROperand base = skd_lower_ranges_word(ranges, span.low - span.position);
@@ -173,7 +166,7 @@ static SKDIROperand skd_lower_ranges_read(SKDLowerRanges* ranges, SKDUint32 whic
 		SKDUint64* const data = SKD_ALLOC_ARRAY(ctx, &ranges->arena->allocator, SKDUint64, size, false);
 		SKDIRGlobal global;
 		for (SKDUint32 i = 0; i < size; i++) {
-			const SKDLowerSpan span = cached->spans[i < n_spans ? i : n_spans - 1];
+			const SKDTypeRange span = cached->spans[i < n_spans ? i : n_spans - 1];
 			data[i] = which == 0
 				? (span.low ^ ranges->flip) & ranges->mask
 				: (which == 1 ? (span.high - span.low) & ranges->mask : span.position);
@@ -240,7 +233,7 @@ static void skd_lower_ranges_search(SKDLowerRanges* ranges) {
 
 static SKDSint32 skd_lower_ranges_compare(const void* udata, const void* a, const void* b) {
 	(void)udata;
-	return SKD_COMPARE(((const SKDLowerSpan*)a)->low, ((const SKDLowerSpan*)b)->low);
+	return SKD_COMPARE(((const SKDTypeRange*)a)->low, ((const SKDTypeRange*)b)->low);
 }
 
 static void skd_lower_ranges_cache(SKDLowerRanges* ranges, SKDScalarType scalar) {
@@ -252,8 +245,8 @@ static void skd_lower_ranges_cache(SKDLowerRanges* ranges, SKDScalarType scalar)
 		: skd_type_as_enum(key)->n_enums;
 	const SKDBool real = scalar.kind == SKD_SCALAR_KIND_FLOAT;
 	SKDLowerDomain* const cached = ranges->current;
-	SKDLowerSpan* const spans = SKD_ALLOC_ARRAY(ctx, allocator, SKDLowerSpan, most, false);
-	SKDLowerSpan* const spare = SKD_ALLOC_ARRAY(ctx, allocator, SKDLowerSpan, most, false);
+	SKDTypeRange* const spans = SKD_ALLOC_ARRAY(ctx, allocator, SKDTypeRange, most, false);
+	SKDTypeRange* const spare = SKD_ALLOC_ARRAY(ctx, allocator, SKDTypeRange, most, false);
 	cached->spans = spans;
 	cached->monotonic = true;
 	cached->singles = true;
@@ -263,7 +256,7 @@ static void skd_lower_ranges_cache(SKDLowerRanges* ranges, SKDScalarType scalar)
 	SKDUint64 next_pos = 0;
 	SKDRange range;
 	for (SKDUint64 at = 0; skd_type_next_run(key, &cursor, &next_pos, &range); at = next_pos) {
-		SKDLowerSpan* const span = &spans[n_spans];
+		SKDTypeRange* const span = &spans[n_spans];
 		span->position = at & ranges->mask;
 		if (real) {
 			span->low = skd_const_encode(scalar, range.low) & ranges->mask;
@@ -330,7 +323,7 @@ static void skd_lower_ranges_visit(SKDIRPass* pass, SKDIRBlock* block, SKDLength
 			: skd_lower_cast(lower, SKD_IR_CONVERT, ranges->word, pattern, bits);
 	}
 	const SKDLength n_spans = ranges->current->n_spans;
-	const SKDLowerSpan* const spans = ranges->current->spans;
+	const SKDTypeRange* const spans = ranges->current->spans;
 	const SKDUint64 span = (spans[n_spans - 1].high - spans[0].low) & ranges->mask;
 	if (n_spans > SKD_LOWER_SEARCH) {
 		skd_lower_ranges_search(ranges);

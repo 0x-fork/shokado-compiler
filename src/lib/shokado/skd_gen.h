@@ -284,7 +284,7 @@ SKD_INLINE const SKDType* skd_gen_type_of(const SKDGenerator* generator, SKDIRVa
 }
 
 SKD_INLINE SKDBool skd_gen_is_word(const SKDType* type) {
-	return type->kind == SKD_TYPE_KIND_SCALAR && skd_type_as_scalar(type)->scalar.bits == 32;
+	return type->kind == SKD_TYPE_KIND_SCALAR && skd_type_scalar_of(type).bits == 32;
 }
 
 SKD_INLINE const SKDType* skd_gen_operand_type(const SKDGenerator* generator, const SKDIRInst* inst,

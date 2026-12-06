@@ -644,7 +644,7 @@ static SKDBool skd_llvmbc_in_buffer(const SKDType* reference) {
 
 static SKDUint32 skd_llvmbc_lower_kind(SKDLLVMBCGen* gen, const SKDType* type) {
 	if (type->kind == SKD_TYPE_KIND_SCALAR) {
-		return skd_llvmbc_scalar(gen, skd_type_as_scalar(type)->scalar);
+		return skd_llvmbc_scalar(gen, skd_type_scalar_of(type));
 	} else if (skd_type_is_key(type)) {
 		return skd_llvmbc_lower(gen, skd_type_underlying(type));
 	} else if (type->kind == SKD_TYPE_KIND_VECTOR) {
@@ -1675,7 +1675,7 @@ static SKDUint64 skd_llvmbc_initializer(SKDLLVMBCGen* gen, const SKDType* type,
 	const SKDType* const underlying = skd_type_underlying(type);
 	const SKDLength mark = skd_llvmbc_mark(gen);
 	if (underlying->kind == SKD_TYPE_KIND_SCALAR) {
-		return skd_llvmbc_number(gen, true, skd_type_as_scalar(underlying)->scalar, data[(*at)++]);
+		return skd_llvmbc_number(gen, true, skd_type_scalar_of(underlying), data[(*at)++]);
 	}
 	for (SKDLength n = skd_type_length(underlying), i = 0; i < n; i++) {
 		skd_llvmbc_add(gen, skd_llvmbc_initializer(gen, skd_type_member(underlying, i), data, at));

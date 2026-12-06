@@ -2288,7 +2288,7 @@ static SKDUint64 skd_dxil_translate(void* udata, const SKDIRInst* inst) {
 		} else if (from_handle && skd_dxil_is_bound(&dxil->values[skd_ir_index(inst, 1)])) {
 			return skd_dxil_fail(dxil, "'{}' is bound to the entry point and has no handle to store",
 				type);
-		} else if (slot->kind != SKD_TYPE_KIND_SCALAR || skd_type_as_scalar(slot)->scalar.bits != 32) {
+		} else if (slot->kind != SKD_TYPE_KIND_SCALAR || skd_type_scalar_of(slot).bits != 32) {
 			return 0;
 		} else if (slot == type) {
 			const SKDUint64 value = skd_llvmbc_value(gen, inst, 1);

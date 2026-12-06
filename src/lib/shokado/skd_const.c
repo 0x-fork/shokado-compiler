@@ -275,7 +275,7 @@ SKDUint64 skd_const_encode(SKDScalarType scalar, SKDUint64 value) {
 void skd_const_store(const SKDType* type, SKDUint8* at, const SKDUint64* lanes, SKDLength* i) {
 	const SKDType* const under = skd_type_underlying(type);
 	if (under->kind == SKD_TYPE_KIND_SCALAR) {
-		const SKDScalarType scalar = skd_type_as_scalar(under)->scalar;
+		const SKDScalarType scalar = skd_type_scalar_of(under);
 		const SKDUint64 bits = skd_const_encode(scalar, lanes[(*i)++]);
 		skd_const_store_bits(at, scalar.bits / 8, bits);
 		return;
@@ -288,7 +288,7 @@ void skd_const_store(const SKDType* type, SKDUint8* at, const SKDUint64* lanes, 
 void skd_const_load(const SKDType* type, const SKDUint8* at, SKDUint64* lanes, SKDLength* i) {
 	const SKDType* const under = skd_type_underlying(type);
 	if (under->kind == SKD_TYPE_KIND_SCALAR) {
-		const SKDScalarType scalar = skd_type_as_scalar(under)->scalar;
+		const SKDScalarType scalar = skd_type_scalar_of(under);
 		const SKDUint64 bits = skd_const_load_bits(at, scalar.bits / 8);
 		lanes[(*i)++] = skd_const_decode(scalar, bits);
 		return;

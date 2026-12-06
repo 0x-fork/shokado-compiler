@@ -1519,7 +1519,7 @@ static SKDUint64 skd_air_bitcast(SKDAIR* air, const SKDIRInst* inst) {
 	}
 	if (!from && !skd_type_is_handle(result)) {
 		return 0;
-	} else if (bits->kind == SKD_TYPE_KIND_SCALAR && skd_type_as_scalar(bits)->scalar.bits == 32) {
+	} else if (bits->kind == SKD_TYPE_KIND_SCALAR && skd_type_scalar_of(bits).bits == 32) {
 		return skd_air_fail(air, "Metal has no heap for the slot of '{}' to index yet", handle);
 	}
 	const SKDUint32 n_parts = skd_type_is_sampled(handle) ? 2 : 1;

@@ -243,15 +243,15 @@ struct BTOSemaWalk {
 typedef struct BTOSemaBody BTOSemaBody;
 
 enum BTOSemaFlag {
-	BTO_SEMA_UNSIZED   = 1u << 0,
-	BTO_SEMA_PLACE     = 1u << 1,
-	BTO_SEMA_PRIMITIVE = 1u << 3,
-	BTO_SEMA_SAMPLE    = 1u << 4,
-	BTO_SEMA_BODIED    = 1u << 5,
-	BTO_SEMA_BINDING   = 1u << 6,
-	BTO_SEMA_SIGNATURE   = 1u << 7,
-	BTO_SEMA_DIVERGENT_EXIT    = 1u << 8,
-	BTO_SEMA_DIVERGENT_BREAK   = 1u << 9
+	BTO_SEMA_UNSIZED         = 1u << 0,
+	BTO_SEMA_PLACE           = 1u << 1,
+	BTO_SEMA_PRIMITIVE       = 1u << 3,
+	BTO_SEMA_SAMPLE          = 1u << 4,
+	BTO_SEMA_BODIED          = 1u << 5,
+	BTO_SEMA_BINDING         = 1u << 6,
+	BTO_SEMA_SIGNATURE       = 1u << 7,
+	BTO_SEMA_DIVERGENT_EXIT  = 1u << 8,
+	BTO_SEMA_DIVERGENT_BREAK = 1u << 9
 };
 
 struct BTOSemaBody {

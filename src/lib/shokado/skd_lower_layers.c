@@ -90,7 +90,7 @@ static SKDIROperand skd_lower_layers_coordinate(SKDLowerLayers* layers, SKDLower
 	}
 	if (!texel || !skd_type_is_cube(image)) {
 		const SKDType* const vector =
-			skd_lower_intern_vector(pass, skd_type_as_scalar(lane)->scalar, lanes + 1);
+			skd_lower_intern_vector(pass, skd_type_scalar_of(lane), lanes + 1);
 		return skd_lower_insert(pass, at, SKD_IR_CONSTRUCT, vector, operands, 2);
 	}
 	const SKDIROperand pick[2] = { operands[0], skd_ir_literal(2) };

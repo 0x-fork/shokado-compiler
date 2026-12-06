@@ -1116,7 +1116,7 @@ static SKDBool skd_ir_has_bits(const SKDType* type, SKDUint32 kinds, SKDUint32 l
 static SKDBool skd_ir_is_lane_of(const SKDType* type, const SKDType* of) {
 	SKDScalarType scalar;
 	return type->kind == SKD_TYPE_KIND_SCALAR && skd_type_component(of, &scalar)
-	    && skd_type_scalar_equal(skd_type_as_scalar(type)->scalar, scalar);
+	    && skd_type_scalar_equal(skd_type_scalar_of(type), scalar);
 }
 
 static SKDBool skd_ir_is_splat_of(const SKDType* operand, const SKDType* result) {
@@ -3413,7 +3413,7 @@ static SKDBool skd_ir_print_imm(SKDStream* stream, const SKDType* type, SKDUint6
 	} else if (type->kind == SKD_TYPE_KIND_DOMAIN) {
 		return skd_ir_print_imm(stream, skd_type_underlying(type), imm);
 	}
-	switch (skd_type_as_scalar(type)->scalar.kind) {
+	switch (skd_type_scalar_of(type).kind) {
 	case SKD_SCALAR_KIND_BOOL:  return skd_fmt(stream, "{}", (SKDBool)(imm != 0));
 	case SKD_SCALAR_KIND_SINT:  return skd_fmt(stream, "{}", (SKDSint64)imm);
 	case SKD_SCALAR_KIND_UINT:  return skd_fmt(stream, "{}", imm);
@@ -3764,7 +3764,7 @@ static void skd_ir_print_alias(SKDStream* stream, const SKDIRAlias* alias) {
 			const SKDTypeRange range = ranges[i];
 			skd_stream_print(stream, i ? SKD_STRING(", ") : SKD_STRING(" "));
 			skd_ir_print_imm(stream, underlying, range.low);
-			const SKDScalarType scalar = skd_type_as_scalar(underlying)->scalar;
+			const SKDScalarType scalar = skd_type_scalar_of(underlying);
 			if (skd_type_domain_compare(scalar, range.low, range.high) < 0) {
 				skd_stream_print(stream, SKD_STRING("..="));
 				skd_ir_print_imm(stream, underlying, range.high);
