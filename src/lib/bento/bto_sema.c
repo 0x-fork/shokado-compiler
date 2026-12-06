@@ -443,10 +443,6 @@ static SKDIROpcode bto_sema_folding_opcode(const BTOASTNode* call) {
 	return skd_ir_evaluates(opcode) ? (SKDIROpcode)opcode : SKD_IR_NOP;
 }
 
-static SKDBool bto_sema_calls_constant(const BTOASTNode* call) {
-	return bto_sema_is_const_fn(bto_ast_child(call, 0)->resolved) || bto_sema_folding_opcode(call);
-}
-
 // Return poison when either result is poison, or the second when both are good.
 static const SKDType* bto_sema_join(const SKDType* a, const SKDType* b) {
 	return bto_sema_ok(a) ? b : a;
@@ -1017,19 +1013,16 @@ static const SKDType* bto_sema_element(const SKDType* type) {
 	return part ? part : type;
 }
 
-static SKDBool bto_sema_var_failed(const BTOSema* sema, const BTOSemaVar* var) {
-	for (SKDUint32 k = var->nodes[0]; k != BTO_SEMA_NO_LINK; k = sema->links[k].next) {
-		if (!bto_sema_ok(sema->links[k].node->resolved)) {
-			return true;
-		}
-	}
-	return false;
-}
-
 static void bto_sema_default_since(BTOSema* sema, SKDLength n_vars, SKDLength n_links) {
 	for (SKDLength i = n_vars; i < sema->n_vars; i++) {
 		BTOSemaVar* const var = bto_sema_var(sema, &sema->vars[i]->type);
-		if (var && !var->fallback && bto_sema_var_failed(sema, var)) {
+		SKDBool failed = false;
+		for (SKDUint32 k = var && !var->fallback ? var->nodes[0] : BTO_SEMA_NO_LINK;
+		     k != BTO_SEMA_NO_LINK && !failed; k = sema->links[k].next)
+		{
+			failed = !bto_sema_ok(sema->links[k].node->resolved);
+		}
+		if (failed) {
 			bto_sema_bind(sema, var, &SKD_TYPE_POISON);
 		} else if (var) {
 			bto_sema_default_var(sema, &var->type);
@@ -1123,16 +1116,10 @@ static SKDBool bto_sema_next_in(const BTOSema* sema, SKDLength scope, SKDString 
 	return more;
 }
 
-static SKDBool bto_sema_find_in(const BTOSema* sema, SKDLength scope, SKDString name,
-                                SKDLength* idx)
-{
-	SKDLength cursor = SKD_TABLE_START;
-	return bto_sema_next_in(sema, scope, name, &cursor, idx);
-}
-
 static SKDBool bto_sema_find(const BTOSema* sema, SKDString name, BTOSemaRef* ref) {
 	for (SKDLength n = skd_vec_length(sema->scopes), i = n - 1; i < n; i--) {
-		if (bto_sema_find_in(sema, i, name, &ref->index)) {
+		SKDLength cursor = SKD_TABLE_START;
+		if (bto_sema_next_in(sema, i, name, &cursor, &ref->index)) {
 			ref->scope = i;
 			return true;
 		}
@@ -1684,11 +1671,6 @@ static const SKDType* bto_sema_prove_set(BTOSema* sema, SKDLocation at, SKDStrin
 	return result;
 }
 
-static SKDBool bto_sema_integral(const SKDType* type) {
-	const SKDUint32 kinds = SKD_KINDS_INT | SKD_KINDS_BOOL;
-	return bto_sema_scalar_like(skd_type_underlying(type), kinds);
-}
-
 static SKDBool bto_sema_names_constant(const BTOASTNode* target, BTOSemaConst rule) {
 	if (!target) {
 		return false;
@@ -1740,10 +1722,10 @@ SKD_NOINLINE static SKDUint8 bto_sema_derive_constancy(const BTOASTNode* node) {
 		     | (compiled ? BTO_SEMA_CONST_COMPILE_TIME : 0) | (per_instance ? BTO_SEMA_INSTANCED : 0);
 	}
 	case BTO_AST_CALL: {
-		const SKDBool folds = bto_sema_calls_constant(node);
+		const SKDType* const callee = bto_ast_child(node, 0)->resolved;
+		const SKDBool folds = bto_sema_is_const_fn(callee) || bto_sema_folding_opcode(node);
 		const SKDBool later = folds && !node->constant;
 		const SKDBool through = !target || target->kind != BTO_AST_FN;
-		const SKDType* const callee = bto_ast_child(node, 0)->resolved;
 		constant &= folds ? every : (SKDUint8)BTO_SEMA_CONST_SYNTAX;
 		if (later && through) {
 			instanced = known ? BTO_SEMA_INSTANCED : 0;
@@ -1842,9 +1824,9 @@ static SKDBool bto_sema_compute_form(BTOSema* sema, const BTOASTNode* node, BTOA
 	const SKDBool literal = bto_ast_written_as(node, BTO_TOKEN_LIT_INT) && skd_type_is_generic(type);
 	BTOAffine a;
 	BTOAffine b;
-	if (!bto_sema_is_constant(node, BTO_SEMA_CONST_COMPILE_TIME)
-	 || (!bto_sema_integral(type) && !literal))
-	{
+	const SKDBool integral =
+		bto_sema_scalar_like(skd_type_underlying(type), SKD_KINDS_INT | SKD_KINDS_BOOL);
+	if (!bto_sema_is_constant(node, BTO_SEMA_CONST_COMPILE_TIME) || (!integral && !literal)) {
 		return false;
 	} else if (constant && skd_slice_length(constant->values) == 1) {
 		*form = bto_affine_exact(bto_affine_value(type, *skd_slice_data(constant->values)));
@@ -2119,6 +2101,9 @@ static const SKDType* bto_sema_signature(BTOSema* sema, BTOASTNode* node, SKDLen
 			types[i + 1] = param->resolved;
 		}
 		bto_sema_mark(sema, BTO_SEMA_BINDING, binding);
+		if (!decl) {
+			result = bto_sema_join(bto_sema_place(sema, spelled, types[i + 1], true, false), result);
+		}
 		if (param->op == BTO_TOKEN_CONST && i >= 64) {
 			result = bto_sema_error(sema, param, "only the first 64 parameters can be 'const'");
 		} else if (param->op == BTO_TOKEN_CONST) {
@@ -2134,6 +2119,7 @@ static const SKDType* bto_sema_signature(BTOSema* sema, BTOASTNode* node, SKDLen
 	if (type->kind == SKD_TYPE_KIND_REF && !builtin) {
 		types[0] = bto_sema_error(sema, written, "functions cannot return references");
 	}
+	spec->result = types[0];
 	return result;
 }
 
@@ -2236,17 +2222,11 @@ SKD_NOINLINE static const SKDType* bto_sema_signature_type(BTOSema* sema, BTOAST
 		skd_agg(SKDArgs){ SKD_NULLPTR, 0 }, 0, 0, (SKDUint8)listed, node->op == BTO_TOKEN_CONST
 	};
 	const SKDType* result = bto_sema_signature(sema, node, count, types, &spec, false);
-	spec.result = types[0];
-	for (SKDLength i = 0; i < count; i++) {
-		BTOASTNode* const written = bto_ast_expr(bto_ast_child(node, i))->type;
-		result = bto_sema_join(bto_sema_place(sema, written, types[i + 1], true, false), result);
-	}
 	if (bto_sema_contexts(sema, (BTOASTNode*)with, SKD_IR_STAGE_NONE, spec.constant,
 	                      types + count + 1) != listed)
 	{
 		result = &SKD_TYPE_POISON;
 	}
-	result = bto_sema_join(types[0], result);
 	const SKDType* const type = bto_sema_ok(result) ? bto_sema_intern_signature(sema, &spec) : result;
 	bto_sema_release(sema, scratch);
 	return type;
@@ -3277,14 +3257,6 @@ static const SKDType* bto_sema_report_count(BTOSema* sema, const BTOSemaCall* c,
 	return bto_sema_prove_set(sema, at, name, &have, &want, problem, BTO_SEMA_LISTED);
 }
 
-static SKDBool bto_sema_in_signature(const BTOSema* sema, const SKDType* bound) {
-	if (!bto_sema_has(sema, BTO_SEMA_SIGNATURE) || bound->kind != SKD_TYPE_KIND_PARAM) {
-		return false;
-	}
-	const BTOASTNode* const node = bto_sema_find_generic(sema, skd_type_as_param(bound)->name);
-	return node && node->resolved == bound;
-}
-
 static SKDBool bto_sema_pending_equal(const void* udata, SKDUint32 index, const void* key) {
 	const BTOSema* const sema = (const BTOSema*)udata;
 	const BTOSemaPending* const want = (const BTOSemaPending*)key;
@@ -3320,9 +3292,13 @@ static const SKDType* bto_sema_admit(BTOSema* sema, const BTOSemaCall* c, const 
 		const SKDArg bound = deduced[i];
 		const SKDBool open = bound.type && !skd_arg_has_value(bound);
 		const SKDBool counts = skd_type_is_count_param(generic);
+		const BTOASTNode* const in_sig = bto_sema_has(sema, BTO_SEMA_SIGNATURE) && open
+		                              && bound.type->kind == SKD_TYPE_KIND_PARAM
+			? bto_sema_find_generic(sema, skd_type_as_param(bound.type)->name)
+			: SKD_NULLPTR;
 		if (bound.type && bto_sema_admits(sema, fn, (SKDUint32)i, bound)) {
 			continue;
-		} else if (complain && open && counts && bto_sema_in_signature(sema, bound.type)) {
+		} else if (complain && counts && in_sig && in_sig->resolved == bound.type) {
 			bto_sema_pend(sema, c, fn, deduced, count);
 			continue;
 		} else if (!complain) {
@@ -3713,10 +3689,6 @@ static const SKDString BTO_SEMA_STAGE_LISTS[] = {
 	SKD_STRING_INIT("all")
 };
 
-static SKDString bto_sema_stage_list(SKDUint8 stages) {
-	return BTO_SEMA_STAGE_LISTS[(stages >> 1) & 7u];
-}
-
 static SKDBool bto_sema_is_entry(SKDIRStage stage) {
 	return stage != SKD_IR_STAGE_NONE && stage != SKD_IR_STAGE_COUNT;
 }
@@ -4012,8 +3984,8 @@ static void bto_sema_check_caller(BTOSemaSamplers* samplers, const BTOASTNode* f
 			} else if (callee && BTO_AST_SCOPE(callee) == SKD_IR_SCOPE_SIMDGROUP) {
 				bto_sema_note(sema, at, "'{}' needs derivatives, which only fragment shaders have", name);
 			} else {
-				const SKDString list = bto_sema_stage_list(stages);
-				bto_sema_note(sema, at, "'{}' is only allowed in {} shaders", name, list);
+				bto_sema_note(sema, at, "'{}' is only allowed in {} shaders", name,
+					BTO_SEMA_STAGE_LISTS[(stages >> 1) & 7u]);
 			}
 		}
 		if (call->kind != BTO_AST_CALL) {
@@ -4398,12 +4370,6 @@ SKD_NOINLINE static const SKDType* bto_sema_check_contexts(BTOSema* sema, const 
 	return &SKD_TYPE_VOID;
 }
 
-static SKDBool bto_sema_is_const_arg(const BTOASTNode* arg) {
-	const BTOASTNode* const target = bto_ast_named(arg);
-	return arg->constant
-	    || (target && (target->kind == BTO_AST_GENERIC || bto_ast_is_const_param(target)));
-}
-
 SKD_NOINLINE static const SKDType* bto_sema_check_const_args(BTOSema* sema, const BTOSemaCall* c,
                                                              const SKDType* fn)
 {
@@ -4412,8 +4378,12 @@ SKD_NOINLINE static const SKDType* bto_sema_check_const_args(BTOSema* sema, cons
 	const SKDType* result = &SKD_TYPE_VOID;
 	for (SKDLength n = c->count, i = 0; i < n; i++) {
 		BTOASTNode* const arg = c->args[i].item;
+		const BTOASTNode* const target = bto_ast_named(arg);
 		const SKDBool constant = skd_type_is_const_param_at(fn, i);
-		if (constant && binds && !bto_sema_is_const_arg(arg) && bto_sema_instanced(arg)) {
+		const SKDBool known = arg->constant
+		                   || (target && (target->kind == BTO_AST_GENERIC
+		                               || bto_ast_is_const_param(target)));
+		if (constant && binds && !known && bto_sema_instanced(arg)) {
 			result = bto_sema_error(sema, arg, "a 'const' argument computed from value parameters "
 				"is not supported yet");
 			continue;
@@ -4669,12 +4639,6 @@ static const SKDType* bto_sema_check_items(BTOSema* sema, BTOASTNode* list, SKDL
 		items->count++;
 	}
 	return result;
-}
-
-static SKDArg bto_sema_spread_arg(BTOSema* sema, const BTOASTPart* part, const SKDType* want) {
-	SKDArg arg = bto_ast_part_arg(part);
-	arg.type = bto_sema_check_part(sema, part, want);
-	return arg;
 }
 
 static SKDArg bto_sema_instance_arg(BTOSema* sema, BTOASTNode* node, const SKDType* want) {
@@ -4973,9 +4937,13 @@ SKD_NOINLINE static const SKDType* bto_sema_instance_args(BTOSema* sema, BTOASTN
 		}
 		const SKDType* const param = wants ? wants[it.slot] : SKD_NULLPTR;
 		const SKDType* const want = param && !skd_type_is_generic(param) ? param : SKD_NULLPTR;
-		const SKDArg arg = it.item->kind == BTO_AST_SPREAD
-			? bto_sema_spread_arg(sema, &it, want)
-			: bto_sema_instance_arg(sema, it.item, want);
+		SKDArg arg;
+		if (it.item->kind == BTO_AST_SPREAD) {
+			arg = bto_ast_part_arg(&it);
+			arg.type = bto_sema_check_part(sema, &it, want);
+		} else {
+			arg = bto_sema_instance_arg(sema, it.item, want);
+		}
 		args[n_args++] = arg;
 		result = arg.type;
 		bto_sema_propagate(result);
@@ -7122,11 +7090,6 @@ static const SKDType* bto_sema_written_type(const BTOASTNode* item) {
 	return item->kind != BTO_AST_PATTERN && bto_ast_expr(item)->type ? item->resolved : SKD_NULLPTR;
 }
 
-static SKDBool bto_sema_has_elements(const SKDType* type) {
-	return type->kind == SKD_TYPE_KIND_ARRAY || type->kind == SKD_TYPE_KIND_VECTOR
-	    || type->kind == SKD_TYPE_KIND_MATRIX || type->kind == SKD_TYPE_KIND_TABLE;
-}
-
 static SKDBool bto_sema_is_bit_container(const SKDType* type) {
 	if (!skd_type_is_lane(type)) {
 		return false;
@@ -7290,7 +7253,10 @@ SKD_NOINLINE static const SKDType* bto_sema_destructure(BTOSema* sema, BTOASTNod
 		checked = bto_sema_check_bit_fields(sema, binding, have);
 	} else if (binding->op == BTO_TOKEN_LBRACE && type->kind != SKD_TYPE_KIND_STRUCT) {
 		checked = bto_sema_error(sema, binding, "expected a struct but found '{}'", have);
-	} else if (binding->op == BTO_TOKEN_LBRACKET && !bto_sema_has_elements(type)) {
+	} else if (binding->op == BTO_TOKEN_LBRACKET
+	        && !(type->kind == SKD_TYPE_KIND_ARRAY || type->kind == SKD_TYPE_KIND_VECTOR
+	          || type->kind == SKD_TYPE_KIND_MATRIX || type->kind == SKD_TYPE_KIND_TABLE))
+	{
 		checked = bto_sema_error(sema, binding,
 			"expected an array, vector, matrix, or table but found '{}'", have);
 	} else if (bto_sema_uncounted(type)) {
@@ -7814,14 +7780,6 @@ SKD_NOINLINE static const SKDType* bto_sema_unroll_variable(BTOSema* sema, BTOAS
 			decl->resolved);
 }
 
-static SKDBool bto_sema_is_upper_bound(const BTOASTNode* cond, const BTOASTNode* var) {
-	const BTOASTNode* const lhs = cond->kind == BTO_AST_BINARY ? bto_ast_child(cond, 0) : SKD_NULLPTR;
-	if (!lhs || lhs->kind != BTO_AST_IDENT || bto_ast_expr(lhs)->target != var) {
-		return false;
-	}
-	return cond->op == BTO_TOKEN_LT || cond->op == BTO_TOKEN_LEQ;
-}
-
 SKD_NOINLINE static BTOAffineSpan bto_sema_type_span(const SKDType* type) {
 	const BTOAffineSet range = bto_affine_type_set(type);
 	const BTOAffineSpan span = { bto_affine_least(&range), bto_affine_most(&range) };
@@ -7864,7 +7822,11 @@ static void bto_sema_bound_variable(BTOSema* sema, const BTOASTNode* node, const
 	BTOAffine least = bto_affine_exact(span.low);
 	BTOAffine most = bto_affine_exact(span.high);
 	BTOAffine form;
-	if (bto_sema_is_upper_bound(cond, var) && bto_sema_form(sema, bto_ast_child(cond, 1), &form)) {
+	const BTOASTNode* const lhs = cond->kind == BTO_AST_BINARY ? bto_ast_child(cond, 0) : SKD_NULLPTR;
+	if (lhs && lhs->kind == BTO_AST_IDENT && bto_ast_expr(lhs)->target == var
+	 && (cond->op == BTO_TOKEN_LT || cond->op == BTO_TOKEN_LEQ)
+	 && bto_sema_form(sema, bto_ast_child(cond, 1), &form))
+	{
 		most = bto_sema_last_value(sema, &form, cond->op == BTO_TOKEN_LT);
 	}
 	if (stride > 0 && bto_affine_hull(&sema->affine, &most).high <= span.high - stride
@@ -8151,13 +8113,6 @@ static void bto_sema_statements(BTOSema* sema, BTOASTNodes nodes) {
 	bto_sema_check_reachable(sema, nodes);
 }
 
-static SKDBool bto_sema_layout_signature(const SKDType* type) {
-	const SKDArgs generics = skd_type_generics(type);
-	return skd_slice_length(bto_sema_params(type)) == 0
-	    && skd_type_result(type) == &SKD_TYPE_U32 && skd_slice_length(generics) == 1
-	    && skd_type_as_param(skd_slice_addr(generics, 0)->type)->bound == SKD_BOUND_ANY;
-}
-
 static const SKDString BTO_SEMA_HANDLE_NAMES[] = {
 	SKD_STRING_INIT("an image"), SKD_STRING_INIT("a texture or a sampled texture"),
 	SKD_STRING_INIT("a sampler")
@@ -8417,15 +8372,6 @@ static const SKDType* bto_sema_declare_generics(BTOSema* sema, const BTOASTNode*
 	return result;
 }
 
-static SKDBool bto_sema_is_const_param_type(const SKDType* type) {
-	const SKDUint32 kinds = 1u << SKD_TYPE_KIND_SCALAR | 1u << SKD_TYPE_KIND_VECTOR
-	                      | 1u << SKD_TYPE_KIND_MATRIX | 1u << SKD_TYPE_KIND_ARRAY
-	                      | 1u << SKD_TYPE_KIND_STRUCT | 1u << SKD_TYPE_KIND_ENUM
-	                      | 1u << SKD_TYPE_KIND_DOMAIN;
-	return (kinds >> type->kind & 1u) != 0 && !skd_type_is_generic(type) && skd_const_bounded(type)
-	    && !skd_type_is_unsized(type);
-}
-
 static const SKDType* bto_sema_param(BTOSema* sema, BTOASTNode* param, SKDUint32 index,
                                      const SKDType** type)
 {
@@ -8474,9 +8420,15 @@ SKD_NOINLINE static const SKDType* bto_sema_const_param(BTOSema* sema, BTOASTNod
 	const SKDBool bound = param->kind == BTO_AST_GENERIC;
 	BTOASTNode* const spelled = bound ? param : bto_ast_expr(param)->type;
 	const SKDType* param_type = bound ? &SKD_TYPE_U32 : bto_sema_type(sema, spelled);
+	const SKDUint32 kinds = 1u << SKD_TYPE_KIND_SCALAR | 1u << SKD_TYPE_KIND_VECTOR
+	                      | 1u << SKD_TYPE_KIND_MATRIX | 1u << SKD_TYPE_KIND_ARRAY
+	                      | 1u << SKD_TYPE_KIND_STRUCT | 1u << SKD_TYPE_KIND_ENUM
+	                      | 1u << SKD_TYPE_KIND_DOMAIN;
 	if (!bto_sema_intact(param_type)) {
 		return *type = bto_sema_annotate(sema, param, &SKD_TYPE_POISON);
-	} else if (!bto_sema_is_const_param_type(param_type)) {
+	} else if ((kinds >> param_type->kind & 1u) == 0 || skd_type_is_generic(param_type)
+	        || !skd_const_bounded(param_type) || skd_type_is_unsized(param_type))
+	{
 		const SKDType* const error =
 			bto_sema_error(sema, spelled, "a 'const' parameter can't hold a '{}'", param_type);
 		return *type = bto_sema_annotate(sema, param, error);
@@ -8656,7 +8608,6 @@ SKD_NOINLINE static const SKDType* bto_sema_function_type(BTOSema* sema, BTOASTN
 	const SKDIRStage stage = (SKDIRStage)bto_ast_stage(fn);
 	const SKDLength contexts =
 		bto_sema_contexts(sema, bto_ast_with(fn), stage, spec.constant, types + count + 1);
-	spec.result = types[0];
 	spec.params = skd_agg(SKDTypes){ types + 1, count + contexts };
 	spec.contexts = (SKDUint8)contexts;
 	bto_sema_mark(sema, BTO_SEMA_SIGNATURE, false);
@@ -8775,7 +8726,11 @@ SKD_NOINLINE static void bto_sema_check_function_attributes(BTOSema* sema, SKDLe
 	} else if (found && !bto_ast_child(found, 0)->constant) {
 		symbol->type = bto_sema_annotate(sema, fn, &SKD_TYPE_POISON);
 	} else if (intrinsic && bto_sema_ok(fn->resolved)
-	        && !bto_sema_layout_signature(fn->resolved))
+	        && (skd_slice_length(bto_sema_params(fn->resolved)) != 0
+	         || skd_type_result(fn->resolved) != &SKD_TYPE_U32
+	         || skd_slice_length(skd_type_generics(fn->resolved)) != 1
+	         || skd_type_as_param(skd_slice_data(skd_type_generics(fn->resolved))->type)->bound
+	            != SKD_BOUND_ANY))
 	{
 		const SKDUint64 which = *skd_slice_data(bto_ast_child(intrinsic, 0)->constant->values);
 		const SKDString name = skd_ir_intrinsic_name((SKDIRIntrinsic)which);
