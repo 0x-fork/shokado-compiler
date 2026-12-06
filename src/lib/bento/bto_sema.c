@@ -5525,68 +5525,18 @@ SKD_NOINLINE static const SKDType* bto_sema_range(BTOSema* sema, BTOASTNode* nod
 static SKDString bto_sema_print_key(BTOSemaBuffer* buffer, const SKDType* aggregate,
                                     SKDUint64 position)
 {
-	const SKDString bytes = skd_string_make(buffer->bytes, sizeof buffer->bytes);
-	SKDStream* const stream = skd_memory_stream_init(&buffer->memory, bytes);
+	SKDStream* const stream = bto_sema_stream(buffer);
 	const SKDType* const keys = aggregate->kind == SKD_TYPE_KIND_TABLE
 		? skd_type_key(aggregate)
 		: aggregate;
 	if (keys->kind == SKD_TYPE_KIND_STRUCT || keys->kind == SKD_TYPE_KIND_ENUM) {
 		skd_fmt(stream, ".{}", skd_type_name(keys, (SKDLength)position));
 	} else if (keys->kind == SKD_TYPE_KIND_DOMAIN) {
-		const SKDTypeDomain* const d = skd_type_as_domain(keys);
-		const SKDTypeRange* const ranges = skd_type_domain_ranges(d);
-		SKDLength low = 0, high = d->n_ranges;
-		while (low < high) {
-			const SKDLength middle = low + (high - low) / 2;
-			if (position < ranges[middle].position) {
-				high = middle;
-			} else {
-				low = middle + 1;
-			}
-		}
-		const SKDTypeRange found = ranges[low - 1];
-		const SKDUint64 value = found.low + (position - found.position);
-		bto_sema_print_value(stream, skd_type_scalar_of(keys).kind, value);
+		bto_sema_print_value(stream, skd_type_scalar_of(keys).kind, skd_type_domain_at(keys, position));
 	} else {
 		skd_fmt(stream, "{}", position);
 	}
-	return skd_memory_stream_text(&buffer->memory);
-}
-
-static SKDBool bto_sema_find_domain_positions(const SKDType* domain, SKDUint64 low, SKDUint64 high,
-                                              SKDUint64* first, SKDUint64* last)
-{
-	const SKDTypeDomain* const d = skd_type_as_domain(domain);
-	const SKDScalarType scalar = skd_type_scalar_of(domain);
-	const SKDTypeRange* const ranges = skd_type_domain_ranges(d);
-	const SKDLength n_ranges = d->n_ranges;
-	SKDLength at = 0;
-	SKDBool found = false;
-	for (SKDLength end = n_ranges; at < end;) {
-		const SKDLength middle = at + (end - at) / 2;
-		if (skd_type_domain_compare(scalar, ranges[middle].high, low) < 0) {
-			at = middle + 1;
-		} else {
-			end = middle;
-		}
-	}
-	for (SKDLength i = at; i < n_ranges; i++) {
-		const SKDTypeRange range = ranges[i];
-		if (skd_type_domain_compare(scalar, range.low, high) > 0) {
-			break;
-		}
-		const SKDUint64 from = skd_type_domain_compare(scalar, range.low, low) < 0 ? low : range.low;
-		const SKDUint64 to = skd_type_domain_compare(scalar, range.high, high) > 0 ? high : range.high;
-		if (skd_type_domain_compare(scalar, from, to) > 0) {
-			continue;
-		}
-		if (!found) {
-			*first = range.position + (from - range.low);
-		}
-		*last = range.position + (to - range.low);
-		found = true;
-	}
-	return found;
+	return bto_sema_text(buffer);
 }
 
 SKD_NOINLINE static const SKDType* bto_sema_find_field_position(BTOSema* sema,
@@ -5653,7 +5603,7 @@ SKD_NOINLINE static const SKDType* bto_sema_find_positions(BTOSema* sema, const 
 	} else if (keys && keys->kind == SKD_TYPE_KIND_ENUM) {
 		skd_type_enum_find(keys, (SKDSint64)from, first);
 		*last = *first;
-	} else if (keys && !bto_sema_find_domain_positions(keys, from, *last, first, last)) {
+	} else if (keys && !skd_type_domain_find_range(keys, from, *last, first, last)) {
 		return bto_sema_error(sema, key, "'{}' has no key in this range", aggregate);
 	} else if (!keys && scalar.kind == SKD_SCALAR_KIND_SINT && (SKDSint64)from < 0) {
 		return bto_sema_error(sema, low, "'{}' has no key '{}'", aggregate, (SKDSint64)from);

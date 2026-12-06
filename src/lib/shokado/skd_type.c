@@ -629,39 +629,68 @@ SKDUint64 skd_type_domain_count(const SKDType* domain) {
 	return skd_type_as_domain(domain)->count;
 }
 
-static SKDBool skd_type_is_in_range(SKDScalarType scalar, SKDRange range, SKDUint64 value) {
-	if (scalar.kind != SKD_SCALAR_KIND_FLOAT) {
-		return skd_type_domain_compare(scalar, range.high, value) >= 0;
-	}
-	const SKDFloat32 x = skd_f32_from_bits((SKDUint32)value);
-	const SKDFloat32 low = skd_f32_from_bits((SKDUint32)range.low);
-	return x >= low && x <= skd_f32_from_bits((SKDUint32)range.high);
-}
-
-SKDBool skd_type_domain_find(const SKDType* domain, SKDUint64 value, SKDUint64* position) {
+SKDUint64 skd_type_domain_at(const SKDType* domain, SKDUint64 position) {
 	const SKDTypeDomain* const d = skd_type_as_domain(domain);
-	const SKDScalarType scalar = skd_type_scalar_of(domain);
 	const SKDTypeRange* const ranges = skd_type_domain_ranges_(d);
 	SKDLength low = 0, high = d->n_ranges;
 	while (low < high) {
 		const SKDLength middle = low + (high - low) / 2;
-		if (skd_type_domain_compare(scalar, value, ranges[middle].low) < 0) {
+		if (position < ranges[middle].position) {
 			high = middle;
 		} else {
 			low = middle + 1;
 		}
 	}
-	if (low == 0) {
-		return false;
-	}
 	const SKDTypeRange found = ranges[low - 1];
-	const SKDRange span = { found.low, found.high };
-	if (!skd_type_is_in_range(scalar, span, value)) {
+	return found.low + (position - found.position);
+}
+
+static SKDLength skd_type_domain_bisect(const SKDTypeRange* ranges, SKDLength lo, SKDLength hi,
+                                        SKDScalarType scalar, SKDUint64 value, SKDBool upper)
+{
+	while (lo < hi) {
+		const SKDLength mid = lo + (hi - lo) / 2;
+		const SKDUint64 bound = upper ? ranges[mid].low : ranges[mid].high;
+		if (skd_type_domain_compare(scalar, bound, value) < (SKDSint32)upper) {
+			lo = mid + 1;
+		} else {
+			hi = mid;
+		}
+	}
+	return lo;
+}
+
+SKDBool skd_type_domain_find_range(const SKDType* domain, SKDUint64 low, SKDUint64 high,
+                                   SKDUint64* first, SKDUint64* last)
+{
+	const SKDTypeDomain* const d = skd_type_as_domain(domain);
+	const SKDScalarType scalar = skd_type_scalar_of(domain);
+	const SKDBool real = scalar.kind == SKD_SCALAR_KIND_FLOAT;
+	const SKDTypeRange* const ranges = skd_type_domain_ranges_(d);
+	if ((real && (skd_f32_is_nan((SKDUint32)low) || skd_f32_is_nan((SKDUint32)high)))
+	 || skd_type_domain_compare(scalar, low, high) > 0)
+	{
 		return false;
 	}
-	const SKDUint64 offset = scalar.kind == SKD_SCALAR_KIND_FLOAT ? 0 : value - found.low;
-	*position = found.position + offset;
+	const SKDLength at = skd_type_domain_bisect(ranges, 0, d->n_ranges, scalar, low, false);
+	if (at == d->n_ranges || skd_type_domain_compare(scalar, ranges[at].low, high) > 0) {
+		return false;
+	}
+	const SKDLength end = low == high
+		? at
+		: skd_type_domain_bisect(ranges, at, d->n_ranges, scalar, high, true) - 1;
+	const SKDTypeRange a = ranges[at];
+	const SKDTypeRange b = ranges[end];
+	const SKDUint64 from = skd_type_domain_compare(scalar, a.low, low) < 0 ? low : a.low;
+	const SKDUint64 to = skd_type_domain_compare(scalar, b.high, high) > 0 ? high : b.high;
+	*first = a.position + (real ? 0 : from - a.low);
+	*last = b.position + (real ? 0 : to - b.low);
 	return true;
+}
+
+SKDBool skd_type_domain_find(const SKDType* domain, SKDUint64 value, SKDUint64* position) {
+	SKDUint64 last = 0;
+	return skd_type_domain_find_range(domain, value, value, position, &last);
 }
 
 SKDUint64 skd_type_key_count(const SKDType* keys) {

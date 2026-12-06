@@ -999,7 +999,10 @@ SKD_INLINE SKDUint64 skd_type_domain_advance(SKDUint64 position, SKDUint64 span)
 }
 
 SKD_API SKDUint64 skd_type_domain_count(const SKDType* domain);
+SKD_API SKDUint64 skd_type_domain_at(const SKDType* domain, SKDUint64 position);
 SKD_API SKDBool skd_type_domain_find(const SKDType* domain, SKDUint64 value, SKDUint64* position);
+SKD_API SKDBool skd_type_domain_find_range(const SKDType* domain, SKDUint64 low, SKDUint64 high,
+                                           SKDUint64* first, SKDUint64* last);
 SKD_API SKDBool skd_type_key_find(const SKDType* keys, SKDUint64 value, SKDUint64* position);
 SKD_API SKDUint64 skd_type_key_count(const SKDType* keys);
 SKD_API SKDBool skd_type_enum_find(const SKDType* enumeration, SKDSint64 value,
