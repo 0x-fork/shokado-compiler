@@ -1560,9 +1560,8 @@ static void bto_sema_suggest(BTOSema* sema, SKDLocation at, SKDString name,
 	{
 		return;
 	}
-	SKDBufferStream buffer;
-	SKDStream* const stream = skd_acquire_scratch_stream(sema->ctx, &buffer);
-	SKDString condition;
+	BTOSemaBuffer buffer;
+	SKDStream* const stream = bto_sema_stream(&buffer);
 	SKDString joint = SKD_STRING("");
 	if (lower) {
 		skd_fmt(stream, "{} >= {}", name, bto_affine_least(want));
@@ -1580,7 +1579,7 @@ static void bto_sema_suggest(BTOSema* sema, SKDLocation at, SKDString name,
 		}
 		joint = SKD_STRING(" && ");
 	}
-	skd_buffer_stream_result(&buffer, &condition);
+	const SKDString condition = bto_sema_text(&buffer);
 	if (requirable && clause) {
 		bto_sema_help(sema, at, "add '{}' to the 'requires' clause", condition);
 	} else if (requirable) {
@@ -1591,7 +1590,6 @@ static void bto_sema_suggest(BTOSema* sema, SKDLocation at, SKDString name,
 	} else if (bodied) {
 		bto_sema_help(sema, at, "wrap it in 'const if {}'", condition);
 	}
-	skd_release_scratch_stream(sema->ctx, &buffer);
 }
 
 static const BTOASTNode* bto_sema_find_generic(const BTOSema* sema, SKDString name) {
@@ -1797,29 +1795,35 @@ SKD_NOINLINE static SKDBool bto_sema_exact_form(const BTOSema* sema, const BTOAS
 	return true;
 }
 
+static SKDBool bto_sema_const_form(const SKDConst* constant, BTOAffine* form) {
+	if (!constant || skd_slice_length(constant->values) != 1) {
+		return false;
+	}
+	*form = bto_affine_exact(bto_affine_value(constant->type, *skd_slice_data(constant->values)));
+	return true;
+}
+
 SKD_NOINLINE static SKDBool bto_sema_name_form(BTOSema* sema, const BTOASTNode* target,
                                                BTOAffine* form)
 {
-	const SKDConst* const constant = target->constant;
 	SKDUint32 index = 0;
 	if (target->kind == BTO_AST_GENERIC || bto_ast_is_const_param(target)) {
 		*form = bto_affine_unknown(skd_type_as_param(target->resolved)->index);
 		return skd_type_is_const_param(target->resolved);
 	} else if (target->kind != BTO_AST_CONST) {
 		return false;
-	} else if (constant && skd_slice_length(constant->values) == 1) {
-		*form = bto_affine_exact(bto_affine_value(constant->type, *skd_slice_data(constant->values)));
+	} else if (bto_sema_const_form(target->constant, form)) {
 		return true;
 	} else if (skd_map_find(skd_pointer, &sema->forms, target, &index)) {
 		*form = sema->forms.values[index];
 		return true;
 	}
-	return target->count != 0 && !constant && bto_sema_form(sema, bto_ast_child(target, 0), form);
+	return target->count != 0 && !target->constant
+	    && bto_sema_form(sema, bto_ast_child(target, 0), form);
 }
 
 static SKDBool bto_sema_compute_form(BTOSema* sema, const BTOASTNode* node, BTOAffine* form) {
 	const SKDType* const type = node->resolved;
-	const SKDConst* const constant = node->constant;
 	const BTOASTNode* const first = node->count != 0 ? bto_ast_child(node, 0) : SKD_NULLPTR;
 	const SKDBool literal = bto_ast_written_as(node, BTO_TOKEN_LIT_INT) && skd_type_is_generic(type);
 	BTOAffine a;
@@ -1828,8 +1832,7 @@ static SKDBool bto_sema_compute_form(BTOSema* sema, const BTOASTNode* node, BTOA
 		bto_sema_scalar_like(skd_type_underlying(type), SKD_KINDS_INT | SKD_KINDS_BOOL);
 	if (!bto_sema_is_constant(node, BTO_SEMA_CONST_COMPILE_TIME) || (!integral && !literal)) {
 		return false;
-	} else if (constant && skd_slice_length(constant->values) == 1) {
-		*form = bto_affine_exact(bto_affine_value(type, *skd_slice_data(constant->values)));
+	} else if (bto_sema_const_form(node->constant, form)) {
 		return true;
 	}
 	switch (node->kind) {
@@ -1879,9 +1882,9 @@ static SKDBool bto_sema_compute_form(BTOSema* sema, const BTOASTNode* node, BTOA
 		return true;
 	default:
 		if (!skd_type_is_generic(type) && !bto_sema_instanced(node)
-		 && bto_sema_ok(bto_sema_fold(sema, (BTOASTNode*)node)) && node->constant)
+		 && bto_sema_ok(bto_sema_fold(sema, (BTOASTNode*)node))
+		 && bto_sema_const_form(node->constant, form))
 		{
-			*form = bto_affine_exact(bto_affine_value(type, *skd_slice_data(node->constant->values)));
 			return true;
 		}
 		*form = bto_affine_type_interval(type);
@@ -5960,98 +5963,16 @@ static SKDLength bto_sema_lane_forms(BTOSema* sema, BTOASTNode* operand, BTOAffi
 	return n_values;
 }
 
-static BTOAffineSet bto_sema_not_signed_min(const SKDType* part) {
-	const SKDBool param = part->kind == SKD_TYPE_KIND_PARAM;
-	const SKDUint32 width = param ? 0 : skd_type_scalar_of(part).bits;
-	BTOAffineSet set = bto_affine_set(1 - BTO_AFFINE_HUGE, BTO_AFFINE_HUGE);
-	for (SKDUint32 bits = 8; bits < 64; bits *= 2) {
-		const SKDSint64 least = -(1ll << (bits - 1));
-		if (param || bits == width) {
-			BTOAffineSet other = bto_affine_set(-BTO_AFFINE_HUGE, least - 1);
-			bto_affine_add_span(&other, least + 1, BTO_AFFINE_HUGE);
-			set = bto_affine_intersect(&set, &other);
-		}
-	}
+static BTOAffineSet bto_sema_excluding(SKDSint64 value) {
+	BTOAffineSet set = bto_affine_set(-BTO_AFFINE_HUGE, value - 1);
+	bto_affine_add_span(&set, value + 1, BTO_AFFINE_HUGE);
 	return set;
 }
 
-// Prove that no lane of 'operand' is a zero divisor or a shift amount out of range.
-SKD_NOINLINE static const SKDType* bto_sema_check_divisors(BTOSema* sema, const BTOASTNode* node,
-                                                           SKDBool shift, const SKDType* part,
-                                                           const BTOASTNode* operand,
-                                                           const SKDConst* folded,
-                                                           const BTOAffine* lanes,
-                                                           SKDLength n_lanes)
-{
-	const SKDBool negative = skd_type_is_signed(operand->resolved);
-	const SKDUint32 bits = part->kind == SKD_TYPE_KIND_PARAM
-		? BTO_SEMA_SCALARS[SKD_SCALAR_KIND_SINT].least
-		: skd_type_as_scalar(part)->scalar.bits;
-	BTOSemaBuffer spelled;
-	SKDStream* const stream = bto_sema_stream(&spelled);
-	BTOAffineSet allowed;
-	SKDLocation at;
-	SKDUint64 lane = 0;
-	if (shift) {
-		allowed = bto_affine_set(0, (SKDSint64)bits - 1);
-		at = operand->location[0];
-		skd_fmt(stream, "the shift amount must be in 0..<{}", bits);
-	} else {
-		allowed = bto_affine_relation(SKD_OPERATOR_NE, false);
-		at = node->location[0];
-		skd_stream_print(stream, SKD_STRING("this expression permits a division or remainder by zero"));
-	}
-	const SKDString reason = bto_sema_text(&spelled);
-	for (SKDLength i = 0; i < n_lanes; i++) {
-		const SKDBool known = bto_sema_folded_lane(folded, i, &lane);
-		if (known && shift && (!negative || (SKDSint64)lane >= 0) && lane < bits) {
-			continue;
-		} else if (known && !shift && lane != 0) {
-			continue;
-		}
-		const SKDType* const result =
-			bto_sema_prove(sema, at, &lanes[i], &allowed, reason, BTO_SEMA_WHEN);
-		bto_sema_propagate(result);
-	}
-	return &SKD_TYPE_VOID;
-}
-
-// Prove that no lane divides the smallest signed value by -1.
-SKD_NOINLINE static const SKDType* bto_sema_check_dividends(BTOSema* sema, const BTOASTNode* node,
-                                                            const SKDType* part,
-                                                            const SKDConst* folded,
-                                                            const BTOAffine* lanes,
-                                                            SKDLength n_lanes,
-                                                            const BTOAffine* dividends,
-                                                            SKDLength n_dividends)
-{
-	const BTOAffineSet unlike = bto_sema_not_signed_min(part);
-	BTOAffineSet other = bto_affine_set(-BTO_AFFINE_HUGE, -2);
-	SKDUint64 lane = 0;
-	bto_affine_add_span(&other, 0, BTO_AFFINE_HUGE);
-	for (SKDLength n = SKD_MAX(n_lanes, n_dividends), i = 0; i < n; i++) {
-		BTOAffineProof proof;
-		BTOSemaBuffer smallest;
-		bto_affine_prove(&sema->affine, &dividends[SKD_MIN(i, n_dividends - 1)], &unlike, &proof);
-		if (proof.result == BTO_AFFINE_ALWAYS) {
-			continue;
-		}
-		skd_fmt(bto_sema_stream(&smallest), "this can divide the smallest '{}' by -1", part);
-		const SKDString reason = bto_sema_text(&smallest);
-		const SKDLength at_lane = SKD_MIN(i, n_lanes - 1);
-		if (bto_sema_folded_lane(folded, at_lane, &lane) && (SKDSint64)lane != -1) {
-			continue;
-		}
-		const SKDType* const result = bto_sema_prove(sema, node->location[0], &lanes[at_lane],
-			&other, reason, BTO_SEMA_WHEN);
-		bto_sema_propagate(result);
-	}
-	return &SKD_TYPE_VOID;
-}
-
 // Check that a division, remainder, or shift is defined for every lane.
-static const SKDType* bto_sema_check_defined(BTOSema* sema, const BTOASTNode* node, BTOTokenKind op,
-                                             const SKDType* type, BTOASTNode* operand)
+SKD_NOINLINE static const SKDType* bto_sema_check_defined(BTOSema* sema, const BTOASTNode* node,
+                                                          BTOTokenKind op, const SKDType* type,
+                                                          BTOASTNode* operand)
 {
 	const SKDBool shift = op == BTO_TOKEN_LSHIFT || op == BTO_TOKEN_RSHIFT;
 	if ((!shift && op != BTO_TOKEN_DIV && op != BTO_TOKEN_MOD)
@@ -6066,15 +5987,65 @@ static const SKDType* bto_sema_check_defined(BTOSema* sema, const BTOASTNode* no
 	BTOAffine* const dividends = lanes + 4;
 	const SKDLength n_lanes = bto_sema_lane_forms(sema, operand, lanes);
 	const SKDConst* const folded = n_lanes != 0 ? bto_sema_folded(sema, operand) : SKD_NULLPTR;
-	const SKDType* result = n_lanes != 0
-		? bto_sema_check_divisors(sema, node, shift, part, operand, folded, lanes, n_lanes)
-		: type;
+	const SKDType* result = type;
+	if (n_lanes != 0) {
+		const SKDBool negative = skd_type_is_signed(operand->resolved);
+		const SKDUint32 bits = part->kind == SKD_TYPE_KIND_PARAM
+			? BTO_SEMA_SCALARS[SKD_SCALAR_KIND_SINT].least
+			: skd_type_scalar_of(part).bits;
+		const BTOAffineSet allowed = shift
+			? bto_affine_set(0, (SKDSint64)bits - 1)
+			: bto_sema_excluding(0);
+		const SKDLocation at = shift ? operand->location[0] : node->location[0];
+		BTOSemaBuffer spelled;
+		SKDStream* const stream = bto_sema_stream(&spelled);
+		if (shift) {
+			skd_fmt(stream, "the shift amount must be in 0..<{}", bits);
+		} else {
+			skd_stream_print(stream,
+				SKD_STRING("this expression permits a division or remainder by zero"));
+		}
+		const SKDString reason = bto_sema_text(&spelled);
+		SKDUint64 lane = 0;
+		for (SKDLength i = 0; i < n_lanes && bto_sema_ok(result); i++) {
+			const SKDBool known = bto_sema_folded_lane(folded, i, &lane);
+			const SKDBool safe = shift ? (!negative || (SKDSint64)lane >= 0) && lane < bits : lane != 0;
+			if (known && safe) {
+				continue;
+			}
+			result = bto_sema_prove(sema, at, &lanes[i], &allowed, reason, BTO_SEMA_WHEN);
+		}
+	}
 	const SKDLength n_dividends = sint && n_lanes != 0 && bto_sema_ok(result)
 		? bto_sema_lane_forms(sema, bto_ast_child(node, 0), dividends)
 		: 0;
 	if (n_dividends != 0) {
-		result = bto_sema_check_dividends(sema, node, part, folded, lanes, n_lanes, dividends,
-			n_dividends);
+		const SKDBool param = part->kind == SKD_TYPE_KIND_PARAM;
+		const SKDUint32 width = param ? 0 : skd_type_scalar_of(part).bits;
+		BTOAffineSet unlike = bto_affine_set(1 - BTO_AFFINE_HUGE, BTO_AFFINE_HUGE);
+		for (SKDUint32 bits = 8; bits < 64; bits *= 2) {
+			if (param || bits == width) {
+				const BTOAffineSet other = bto_sema_excluding(-(1ll << (bits - 1)));
+				unlike = bto_affine_intersect(&unlike, &other);
+			}
+		}
+		const BTOAffineSet non_neg1 = bto_sema_excluding(-1);
+		BTOSemaBuffer smallest;
+		skd_fmt(bto_sema_stream(&smallest), "this can divide the smallest '{}' by -1", part);
+		const SKDString reason = bto_sema_text(&smallest);
+		SKDUint64 lane = 0;
+		for (SKDLength n = SKD_MAX(n_lanes, n_dividends), i = 0; i < n && bto_sema_ok(result); i++) {
+			BTOAffineProof proof;
+			bto_affine_prove(&sema->affine, &dividends[SKD_MIN(i, n_dividends - 1)], &unlike, &proof);
+			const SKDLength at_lane = SKD_MIN(i, n_lanes - 1);
+			if (proof.result == BTO_AFFINE_ALWAYS
+			 || (bto_sema_folded_lane(folded, at_lane, &lane) && (SKDSint64)lane != -1))
+			{
+				continue;
+			}
+			result = bto_sema_prove(sema, node->location[0], &lanes[at_lane], &non_neg1, reason,
+				BTO_SEMA_WHEN);
+		}
 	}
 	bto_sema_release(sema, scratch);
 	return bto_sema_ok(result) ? type : result;
