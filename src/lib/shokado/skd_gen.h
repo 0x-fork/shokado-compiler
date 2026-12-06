@@ -306,6 +306,8 @@ SKDLayoutRule skd_gen_buffer_layout(const SKDType* contents);
 SKDString skd_gen_layout_name(SKDLayoutRule rule);
 SKDLayoutRule skd_gen_check_gl_buffer(SKDGenerator* generator, SKDIRBind bind, const SKDType* type);
 void skd_gen_check_gl_texels(SKDGenerator* generator, const SKDUint8* samples, SKDStatus status);
+void skd_gen_check_format(const SKDGenerator* generator, SKDIRFormat format, SKDUint8 api,
+                          SKDString api_name, SKDBool atomic, SKDStatus status);
 void skd_gen_walk(SKDGenerator* generator, SKDUint8* samples, SKDGenEnter enter, SKDGenVisit visit,
                   void* udata);
 SKD_API SKDStatus skd_gen(SKDString target, SKDIRModule* module, const SKDGenOptions* options,

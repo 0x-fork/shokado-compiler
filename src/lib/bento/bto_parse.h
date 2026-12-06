@@ -58,6 +58,39 @@ enum BTOBracket {
 };
 typedef enum BTOBracket BTOBracket;
 
+enum BTOChannels {
+	BTO_CHANNELS_NONE,
+	BTO_CHANNELS_R,
+	BTO_CHANNELS_RG,
+	BTO_CHANNELS_RGBA,
+	BTO_CHANNELS_R11G11B10,
+	BTO_CHANNELS_RGB10A2,
+	BTO_CHANNELS_COUNT
+};
+typedef enum BTOChannels BTOChannels;
+
+enum BTOEncoding {
+	BTO_ENCODING_F32,
+	BTO_ENCODING_F16,
+	BTO_ENCODING_I32,
+	BTO_ENCODING_I16,
+	BTO_ENCODING_I8,
+	BTO_ENCODING_U32,
+	BTO_ENCODING_U16,
+	BTO_ENCODING_U8,
+	BTO_ENCODING_UNORM16,
+	BTO_ENCODING_UNORM8,
+	BTO_ENCODING_SNORM16,
+	BTO_ENCODING_SNORM8,
+	BTO_ENCODING_COUNT
+};
+typedef enum BTOEncoding BTOEncoding;
+
+SKD_API extern const SKDString BTO_AST_CHANNELS[];
+SKD_API extern const SKDString BTO_AST_ENCODINGS[];
+SKD_API SKDIRFormat bto_ast_image_format(BTOChannels channels, BTOEncoding encoding,
+                                         SKDScalarKind texel);
+
 enum BTOASTClass {
 	BTO_AST_CLASS_NODE,
 	BTO_AST_CLASS_LITERAL,

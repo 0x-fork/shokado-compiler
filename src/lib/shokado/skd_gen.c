@@ -371,6 +371,20 @@ void skd_gen_check_gl_texels(SKDGenerator* generator, const SKDUint8* samples, S
 	}
 }
 
+void skd_gen_check_format(const SKDGenerator* generator, SKDIRFormat format, SKDUint8 api,
+                          SKDString api_name, SKDBool atomic, SKDStatus status)
+{
+	if (format == SKD_IR_FORMAT_NONE) {
+		return;
+	}
+	const SKDIRFormatRow* const row = skd_ir_format_row(format);
+	if (!(row->apis & api)) {
+		skd_fail(generator->ctx, status, "{} does not support image format '{}'", api_name, row->name);
+	} else if (atomic && !skd_ir_format_is_atomic(format)) {
+		skd_fail(generator->ctx, status, "image atomics cannot use format '{}'", row->name);
+	}
+}
+
 void skd_generator_find_entry(SKDGenerator* generator, SKDString target, SKDStatus status) {
 	SKDContext* const ctx = generator->ctx;
 	const SKDString wanted = generator->options->entry;

@@ -1708,12 +1708,15 @@ static SKDBool skd_ir_verify_bound(const SKDIRGlobal* global) {
 	const SKDIRBinding binding = global->binding;
 	const SKDIRBind kind = (SKDIRBind)binding.kind;
 	const SKDType* const type = global->symbol.type;
+	const SKDBool image_flags = kind == SKD_IR_BIND_IMAGE
+	                         && (binding.flags & (SKD_IR_BIND_INDEX | SKD_IR_BIND_INVARIANT)) == 0;
 	if (kind >= SKD_IR_BIND_COUNT || skd_slice_length(global->data) != 0 || binding.interpolate != 0
-	 || binding.sampling != 0 || binding.flags != 0)
+	 || binding.sampling != 0 || (!image_flags && binding.flags != 0))
 	{
 		return false;
 	} else if (skd_ir_bind_is_handle(kind)) {
-		return skd_ir_bind_takes(kind, type);
+		return skd_ir_bind_takes(kind, type)
+		    && (kind != SKD_IR_BIND_IMAGE || skd_ir_format_fits(skd_ir_bind_format(binding), type));
 	} else if (kind == SKD_IR_BIND_HEAP) {
 		return skd_type_heap(type) != 0 && skd_type_leaves(type) < 0xffffffffu;
 	}

@@ -356,12 +356,6 @@ static void skd_glsl_field(const SKDGLSL* glsl, SKDStream* stream, const SKDType
 	}
 }
 
-static const SKDString SKD_GLSL_FORMATS[] = {
-#define SKD(name, text, literal, least, spirv_format, glsl_format) \
-	SKD_STRING_INIT(", " glsl_format),
-#include "tab/scalar_kind.inl"
-};
-
 static const struct {
 	SKDString       names[2];
 	SKDGenExtension subgroup;
@@ -1841,10 +1835,16 @@ static void skd_glsl_images(SKDGLSL* glsl) {
 		const SKDUint8 access = glsl->uses[i] & 3;
 		const SKDBool sampled = binding.kind == SKD_IR_BIND_TEXTURE;
 		const SKDBool shadow = (glsl->samples[i] & SKD_IR_SAMPLE_COMPARED) != 0;
-		const SKDBool formatted = (glsl->uses[i] & 8) != 0;
-		const SKDBool unformatted = !sampled && !formatted && (access & 1) != 0;
+		const SKDBool atomic = (glsl->uses[i] & 8) != 0;
+		const SKDIRFormat chosen = skd_ir_bind_format(binding);
 		const SKDScalarKind texel = skd_type_texel(global->symbol.type).kind;
-		const SKDString format = formatted ? SKD_GLSL_FORMATS[texel] : SKD_STRING("");
+		const SKDUint8 api = es ? SKD_IR_FORMAT_ES : SKD_IR_FORMAT_GLSL;
+		const SKDString api_name = es ? SKD_STRING("GLSL ES") : SKD_STRING("GLSL");
+		skd_gen_check_format(&glsl->base, chosen, api, api_name, !sampled && atomic, SKD_STATUS_GEN);
+		const SKDIRFormat format = chosen != SKD_IR_FORMAT_NONE
+			? chosen
+			: (atomic ? skd_ir_format_atomic(texel) : SKD_IR_FORMAT_NONE);
+		const SKDBool unformatted = !sampled && format == SKD_IR_FORMAT_NONE && (access & 1) != 0;
 		const SKDTypeImage* const image = skd_type_as_image(global->symbol.type);
 		if (es) {
 			if (image->dimensions == 1) {
@@ -1857,6 +1857,9 @@ static void skd_glsl_images(SKDGLSL* glsl) {
 				skd_glsl_fail(glsl, "GLSL ES 3.10 has no layered multisampled textures");
 			} else if (unformatted) {
 				skd_glsl_fail(glsl, "GLSL ES cannot read an image that has no format");
+			} else if (!sampled && access == 3 && !skd_ir_format_is_atomic(format)) {
+				skd_glsl_fail(glsl, "GLSL ES cannot read and write an image of format '{}'",
+					skd_ir_format_row(format)->name);
 			}
 		}
 		skd_glsl_require(glsl, SKD_GEN_EXT_FORMATTED, unformatted);
@@ -1864,7 +1867,10 @@ static void skd_glsl_images(SKDGLSL* glsl) {
 			? SKD_STRING("")
 			: (access == 1 ? SKD_STRING("readonly ") : SKD_STRING("writeonly "));
 		const SKDString highp = es ? SKD_STRING("highp ") : SKD_STRING("");
-		skd_fmt(globals, "layout(binding = {}{}) uniform {}{}", number, format, qualifier, highp);
+		const SKDString comma = format != SKD_IR_FORMAT_NONE ? SKD_STRING(", ") : SKD_STRING("");
+		const SKDString name = skd_ir_format_row(format)->name;
+		skd_fmt(globals, "layout(binding = {}{}{}) uniform {}{}", number, comma, name, qualifier,
+			highp);
 		skd_glsl_opaque_type(globals, global->symbol.type, sampled, shadow);
 		skd_fmt(globals, " {}_{};\n", skd_ir_bind_row((SKDIRBind)binding.kind)->name, number);
 	}

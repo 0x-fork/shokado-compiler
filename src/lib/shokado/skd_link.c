@@ -69,6 +69,8 @@ static SKDBool skd_link_global_equal(const SKDIRGlobal* global, const SKDIRGloba
 		return false;
 	} else if (global->binding.number != want->binding.number) {
 		return false;
+	} else if (global->binding.flags != want->binding.flags) {
+		return false;
 	} else if (skd_slice_length(global->data) != skd_slice_length(data)) {
 		return false;
 	}

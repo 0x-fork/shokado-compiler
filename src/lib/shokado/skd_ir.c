@@ -2864,6 +2864,27 @@ SKDBool skd_ir_is_sampled(SKDIRInterpolate interpolate) {
 	return SKD_IR_INTERPOLATE_SAMPLED[interpolate];
 }
 
+SKD_STATIC_ASSERT(SKD_IR_FORMAT_COUNT <= (1u << (8 - SKD_IR_BIND_FORMAT_SHIFT)), SKDIRFormat);
+
+static const SKDIRFormatRow SKD_IR_FORMATS[] = {
+#define SKD(name, glsl, kind, extended, apis) \
+	{ SKD_STRING_INIT(glsl), SKD_SCALAR_KIND_##kind, extended, SKD_IR_FORMAT_##apis },
+#include "tab/ir_format.inl"
+};
+
+const SKDIRFormatRow* skd_ir_format_row(SKDIRFormat format) {
+	return &SKD_IR_FORMATS[format];
+}
+
+SKDBool skd_ir_format_fits(SKDIRFormat format, const SKDType* type) {
+	if (format == SKD_IR_FORMAT_NONE) {
+		return true;
+	} else if (format >= SKD_IR_FORMAT_COUNT || !skd_type_is_image(type)) {
+		return false;
+	}
+	return skd_type_texel(type).kind == SKD_IR_FORMATS[format].kind;
+}
+
 SKDString skd_ir_stage_name(SKDIRStage stage) {
 	return SKD_IR_STAGES[stage];
 }
@@ -3356,6 +3377,9 @@ static void skd_ir_print_binding(SKDStream* stream, SKDIRBinding binding) {
 	}
 	if (binding.kind == SKD_IR_BIND_LOCATION && binding.sampling != SKD_IR_SAMPLING_CENTER) {
 		skd_fmt(stream, " {}", SKD_IR_SAMPLINGS[binding.sampling]);
+	}
+	if (binding.kind == SKD_IR_BIND_IMAGE && skd_ir_bind_format(binding) != SKD_IR_FORMAT_NONE) {
+		skd_fmt(stream, " {}", SKD_IR_FORMATS[skd_ir_bind_format(binding)].name);
 	}
 	if (skd_ir_bind_invariant(binding)) {
 		skd_stream_print(stream, SKD_STRING(" invariant"));

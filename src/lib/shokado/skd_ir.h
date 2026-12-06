@@ -371,6 +371,33 @@ enum SKDIRStorage {
 };
 typedef enum SKDIRStorage SKDIRStorage;
 
+enum SKDIRFormat {
+#define SKD(name, ...) SKD_IR_FORMAT_##name,
+#include "tab/ir_format.inl"
+	SKD_IR_FORMAT_COUNT
+};
+typedef enum SKDIRFormat SKDIRFormat;
+
+enum SKDIRFormatAPI {
+	SKD_IR_FORMAT_GLSL  = 1u << 0,
+	SKD_IR_FORMAT_ES    = 1u << 1,
+	SKD_IR_FORMAT_SPIRV = 1u << 2,
+	SKD_IR_FORMAT_AIR   = 1u << 3,
+	SKD_IR_FORMAT_DXIL  = 1u << 4,
+	SKD_IR_FORMAT_NO_ES = SKD_IR_FORMAT_GLSL | SKD_IR_FORMAT_SPIRV | SKD_IR_FORMAT_AIR
+	                    | SKD_IR_FORMAT_DXIL,
+	SKD_IR_FORMAT_ALL   = SKD_IR_FORMAT_NO_ES | SKD_IR_FORMAT_ES
+};
+
+typedef struct SKDIRFormatRow SKDIRFormatRow;
+
+struct SKDIRFormatRow {
+	SKDString     name;
+	SKDScalarKind kind;
+	SKDBool       extended;
+	SKDUint8      apis;
+};
+
 typedef SKDUint32 SKDIRValue;
 typedef SKDSlice(SKDIRValue) SKDIRValues;
 typedef const SKDType* (*SKDIRTypeOf)(const void* udata, SKDIRValue value);
@@ -462,8 +489,9 @@ struct SKDIROperand {
 SKD_API extern const SKDIROperand SKD_IR_NONE;
 
 enum {
-	SKD_IR_BIND_INDEX     = 1u << 0,
-	SKD_IR_BIND_INVARIANT = 1u << 1
+	SKD_IR_BIND_INDEX        = 1u << 0,
+	SKD_IR_BIND_INVARIANT    = 1u << 1,
+	SKD_IR_BIND_FORMAT_SHIFT = 2
 };
 
 struct SKDIRBinding {
@@ -471,7 +499,7 @@ struct SKDIRBinding {
 	SKDUint8  kind;
 	SKDUint8  interpolate;
 	SKDUint8  sampling;
-	SKDUint8  flags; // SKD_IR_BIND_INDEX, SKD_IR_BIND_INVARIANT
+	SKDUint8  flags; // SKD_IR_BIND_INDEX, SKD_IR_BIND_INVARIANT, or SKDIRFormat << 2 on images
 };
 
 struct SKDIRBindCounts {
@@ -847,6 +875,22 @@ SKD_INLINE SKDBool skd_ir_bind_invariant(SKDIRBinding binding) {
 	return (binding.flags & SKD_IR_BIND_INVARIANT) != 0;
 }
 
+SKD_INLINE SKDIRFormat skd_ir_bind_format(SKDIRBinding binding) {
+	return (SKDIRFormat)(binding.flags >> SKD_IR_BIND_FORMAT_SHIFT);
+}
+
+SKD_INLINE SKDBool skd_ir_format_is_atomic(SKDIRFormat format) {
+	return format == SKD_IR_FORMAT_NONE || format == SKD_IR_FORMAT_R_F32
+	    || format == SKD_IR_FORMAT_R_I32 || format == SKD_IR_FORMAT_R_U32;
+}
+
+SKD_INLINE SKDIRFormat skd_ir_format_atomic(SKDScalarKind kind) {
+	static const SKDUint8 FORMATS[] = {
+		SKD_IR_FORMAT_NONE, SKD_IR_FORMAT_R_I32, SKD_IR_FORMAT_R_U32, SKD_IR_FORMAT_R_F32
+	};
+	return (SKDIRFormat)FORMATS[kind];
+}
+
 SKD_INLINE SKDUint64 skd_ir_bind_register(SKDIRBindCounts counts, SKDIRBinding binding) {
 	const SKDBool constant = binding.kind == SKD_IR_BIND_CONSTANT || binding.kind == SKD_IR_BIND_HEAP;
 	return binding.number + (constant ? counts.immediates : 0);
@@ -923,6 +967,8 @@ SKD_API SKDBool skd_ir_stage_find(SKDString name, SKDIRStage* stage);
 SKD_API const SKDIRContextRow* skd_ir_context_row(SKDIRContext context);
 SKD_API const SKDIRBuiltinRow* skd_ir_builtin_row(SKDIRBuiltin builtin);
 SKD_API const SKDIRBindRow* skd_ir_bind_row(SKDIRBind kind);
+SKD_API const SKDIRFormatRow* skd_ir_format_row(SKDIRFormat format);
+SKD_API SKDBool skd_ir_format_fits(SKDIRFormat format, const SKDType* type);
 SKD_API SKDBool skd_ir_context_fits(SKDIRContext context, const SKDType* type);
 SKD_API SKDBool skd_ir_builtin_fits(SKDIRBuiltin builtin, const SKDType* type);
 SKD_API SKDBool skd_ir_bind_is_buffer(SKDIRBind kind);

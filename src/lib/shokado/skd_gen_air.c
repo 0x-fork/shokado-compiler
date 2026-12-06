@@ -528,6 +528,10 @@ static SKDUint64 skd_air_bind(void* udata, SKDUint32 global, const SKDType* type
 	const SKDBool compared = (air->samples[global] & SKD_IR_SAMPLE_COMPARED) != 0;
 	const SKDBool sampled = binding.kind == SKD_IR_BIND_TEXTURE && skd_type_is_sampled(target);
 	(void)value;
+	if (binding.kind == SKD_IR_BIND_IMAGE) {
+		skd_gen_check_format(&air->base, skd_ir_bind_format(binding), SKD_IR_FORMAT_AIR,
+			SKD_STRING("Metal"), false, SKD_STATUS_GEN);
+	}
 	if (binding.kind == SKD_IR_BIND_IMMEDIATE) {
 		return skd_air_immediates(air);
 	} else if (!air->globals[global]) {
@@ -1724,6 +1728,13 @@ static SKDUint64 skd_air_texture_atomic(SKDAIR* air, SKDAIROp op, const SKDIRIns
 	SKDLLVMBCGen* const gen = air->llvm;
 	const SKDIROpcode opcode = skd_ir_opcode(inst);
 	const SKDIRInst* const def = skd_llvmbc_operand_def(gen, inst, 0);
+	const SKDIRInst* const source = skd_llvmbc_operand_def(gen, def, 0);
+	if (source && skd_ir_opcode(source) == SKD_IR_GLOBAL) {
+		const SKDIRGlobal* const global =
+			skd_slice_load(air->base.module->globals, skd_ir_index(source, 0));
+		skd_gen_check_format(&air->base, skd_ir_bind_format(global->binding), SKD_IR_FORMAT_AIR,
+			SKD_STRING("Metal"), true, SKD_STATUS_GEN);
+	}
 	const SKDType* const image = skd_llvmbc_operand_type(gen, def, 0);
 	const SKDScalarType texel = skd_type_texel(image);
 	const SKDUint32 lane = skd_llvmbc_scalar(gen, texel);

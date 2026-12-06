@@ -2013,6 +2013,86 @@ def invariant():
 				dx_ir.has(r'fmul arcp <2 x float>')
 
 
+@test
+def image_formats():
+	sbc = compile('image-formats', '--opt', name='image-formats')
+	ir = expect(skd_dis(sbc, '-o', '-'))
+	ir.has(r'bound image 0 rgba16f')
+	ir.has(r'bound image 3 r11f_g11f_b10f')
+	ir.has(r'bound image 4 rgb10_a2\b')
+	ir.has(r'bound image 5 rgb10_a2ui')
+
+	shaders = []
+	core_glsl = skd_llc('--target=glsl', '--entry=core', sbc, '-o', '-').text
+	expect(core_glsl).lacks(r'GL_EXT_shader_image_load_formatted')
+	expect(core_glsl).has(r'layout\(binding = 0, rgba16f\) uniform readonly image2D image_0;')
+	expect(core_glsl).has(r'layout\(binding = 1, rgba8\) uniform writeonly image2D image_1;')
+	expect(core_glsl).has(r'layout\(binding = 5, r32f\) uniform image2D image_5;')
+	expect(core_glsl).has(r'layout\(binding = 6, r32ui\) uniform uimage2D image_6;')
+	shaders.append(write('image-formats.core.comp', core_glsl))
+
+	core_es = skd_llc('--target=glsl', '--es', '--entry=core', sbc, '-o', '-').text
+	expect(core_es).has(r'layout\(binding = 0, rgba16f\) uniform readonly highp image2D image_0;')
+	expect(core_es).has(r'layout\(binding = 5, r32f\) uniform highp image2D image_5;')
+	shaders.append(write('image-formats.core.es.comp', core_es))
+
+	ext_glsl = skd_llc('--target=glsl', '--entry=extended', sbc, '-o', '-').text
+	expect(ext_glsl).lacks(r'GL_EXT_shader_image_load_formatted')
+	expect(ext_glsl).has(r'layout\(binding = 0, rg16f\)')
+	expect(ext_glsl).has(r'layout\(binding = 1, r16\)')
+	expect(ext_glsl).has(r'layout\(binding = 2, rgba16_snorm\)')
+	expect(ext_glsl).has(r'layout\(binding = 3, r11f_g11f_b10f\)')
+	expect(ext_glsl).has(r'layout\(binding = 4, rgb10_a2\)')
+	expect(ext_glsl).has(r'layout\(binding = 5, rgb10_a2ui\)')
+	expect(ext_glsl).has(r'layout\(binding = 6, rg16i\)')
+	expect(ext_glsl).has(r'layout\(binding = 7, r8ui\)')
+	shaders.append(write('image-formats.ext.comp', ext_glsl))
+
+	unfmt_glsl = skd_llc('--target=glsl', '--entry=unformatted', sbc, '-o', '-').text
+	expect(unfmt_glsl).has(r'#extension GL_EXT_shader_image_load_formatted : require')
+	expect(unfmt_glsl).has(r'layout\(binding = 0\) uniform readonly image2D image_0;')
+	expect(unfmt_glsl).has(r'layout\(binding = 1\) uniform writeonly image2D image_1;')
+	shaders.append(write('image-formats.unfmt.comp', unfmt_glsl))
+	glslang(shaders)
+
+	# GLSL ES refusals for extended formats, unformatted reads, and non-r32 read-write images.
+	expect(skd_llc('--target=glsl', '--es', '--entry=extended', sbc, fails=True).err).has(
+		r"GLSL ES does not support image format 'rg16f'")
+	expect(skd_llc('--target=glsl', '--es', '--entry=unformatted', sbc, fails=True).err).has(
+		r'GLSL ES cannot read an image that has no format')
+	expect(skd_llc('--target=glsl', '--es', '--entry=rw_rgba', sbc, fails=True).err).has(
+		r"GLSL ES cannot read and write an image of format 'rgba16f'")
+
+	# SPIR-V capabilities and image formats across Vulkan and OpenGL environments.
+	for env in ('vulkan1.0', 'vulkan1.3', 'opengl4.5'):
+		spv_core = spirv(work('fmt-core.%s.spv' % env), env, '--entry=core', sbc)
+		spv_ext = spirv(work('fmt-ext.%s.spv' % env), env, '--entry=extended', sbc)
+		spv_unfmt = spirv(work('fmt-unfmt.%s.spv' % env), env, '--entry=unformatted', sbc)
+		if found('spirv-dis'):
+			dis = expect(run(['spirv-dis', spv_core]))
+			dis.lacks(r'OpCapability StorageImage(ExtendedFormats|ReadWithoutFormat|WriteWithoutFormat)')
+			dis.has(r'OpTypeImage .* Rgba16f')
+			dis.has(r'OpTypeImage .* R32ui')
+			dis_ext = expect(run(['spirv-dis', spv_ext]))
+			dis_ext.has(r'OpCapability StorageImageExtendedFormats')
+			dis_ext.lacks(r'OpCapability StorageImage(Read|Write)WithoutFormat')
+			dis_ext.has(r'OpTypeImage .* R11fG11fB10f')
+			dis_ext.has(r'OpTypeImage .* Rgb10A2\b')
+			dis_ext.has(r'OpTypeImage .* Rgb10a2ui')
+			dis_unfmt = expect(run(['spirv-dis', spv_unfmt]))
+			dis_unfmt.has(r'OpCapability StorageImageReadWithoutFormat')
+			dis_unfmt.has(r'OpCapability StorageImageWriteWithoutFormat')
+			dis_unfmt.lacks(r'OpCapability StorageImageExtendedFormats')
+
+	# AIR and DXIL accept formatted and unformatted images, and all targets reject non-r32 atomics.
+	for entry in ('core', 'extended', 'unformatted'):
+		dxil(work('fmt-%s.dxil' % entry), '--entry=' + entry, sbc)
+		skd_llc('--target=air', '--entry=' + entry, sbc, '-o', work('fmt-%s.metallib' % entry))
+	for target in ('glsl', 'spirv', 'air', 'dxil'):
+		expect(skd_llc('--target=' + target, '--entry=bad_atomic', sbc, fails=True).err).has(
+			r"image atomics cannot use format 'rgba32ui'")
+
+
 # Check every nesting limit in the compiler and the language server. Release builds run on the 2 MiB
 # of stack SECURITY.md asks for.
 @test

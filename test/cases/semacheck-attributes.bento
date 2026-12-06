@@ -137,3 +137,21 @@ fn spread_wide() {}
 fn spread_real() {}
 
 struct SpreadOut { [[color(...PAIR)]] c: f32x4, } // error: 2 is not a value of 'ColorIndex'
+
+struct PlainFormat {
+	[[format(.RGBA, .F16)]] x: f32, // error: 'format' is only allowed on an 'image' binding
+}
+
+struct BadFormats {
+	[[texture(0), format(.RGBA, .F16)]]     t: [texture; 2]f32, // error: 'format' is only allowed on an 'image' binding
+	[[image(0), format(.RGBA)]]             a: [image; 2]f32,   // error: '.RGBA' requires a component format
+	[[image(1), format(.RGB10A2, .UNORM8)]] b: [image; 2]f32,   // error: '.RGB10A2' does not take a component format
+	[[image(2), format(.NONE, .F32)]]       c: [image; 2]f32,   // error: '.NONE' does not take a component format
+	[[image(3), format(.R11G11B10)]]        d: [image; 2]u32,   // error: this format does not fit '[image; 2]u32'
+	[[image(4), format(.RGB10A2)]]          e: [image; 2]i32,   // error: this format does not fit '[image; 2]i32'
+	[[image(5), format(.RGBA, .F16)]]       f: [image; 2]u32,   // error: this format does not fit '[image; 2]u32'
+	[[image(6), format(.RGBA, .U8)]]        g: [image; 2]f32,   // error: this format does not fit '[image; 2]f32'
+}
+
+[[stage(.Compute), workgroup_size(1)]]
+fn bad_formats(cs: BadFormats) {}

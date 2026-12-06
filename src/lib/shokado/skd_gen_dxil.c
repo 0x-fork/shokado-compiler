@@ -918,6 +918,10 @@ static SKDUint64 skd_dxil_bind(void* udata, SKDUint32 global, const SKDType* typ
 	} else if (binding.kind == SKD_IR_BIND_IMMEDIATE) {
 		return skd_dxil_immediate(dxil, global);
 	} else if (!skd_ir_bind_is_buffer((SKDIRBind)binding.kind)) {
+		if (binding.kind == SKD_IR_BIND_IMAGE) {
+			skd_gen_check_format(&dxil->base, skd_ir_bind_format(binding), SKD_IR_FORMAT_DXIL,
+				SKD_STRING("DXIL"), false, SKD_STATUS_GEN);
+		}
 		if (type->kind == SKD_TYPE_KIND_SAMPLER) {
 			dxil->values[value].sampler = global + 1;
 		} else {
@@ -2247,6 +2251,13 @@ static SKDUint64 skd_dxil_atomic(SKDDXIL* dxil, SKDDXILOp op, const SKDIRInst* i
 		SKDUint64 handle;
 		if (texel) {
 			const SKDType* const image = skd_llvmbc_operand_type(gen, def, 0);
+			const SKDDXILValue* const record = &dxil->values[skd_ir_index(def, 0)];
+			if (record->image) {
+				const SKDIRGlobal* const global =
+					skd_slice_load(dxil->base.module->globals, record->image - 1);
+				skd_gen_check_format(&dxil->base, skd_ir_bind_format(global->binding), SKD_IR_FORMAT_DXIL,
+					SKD_STRING("DXIL"), true, SKD_STATUS_GEN);
+			}
 			handle = skd_dxil_image_handle(dxil, def, image);
 			skd_dxil_coordinates(dxil, image, skd_llvmbc_value(gen, def, 1), undef, at);
 		} else {

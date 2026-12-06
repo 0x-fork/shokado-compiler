@@ -68,7 +68,8 @@ enum BTOSemaType {
 	BTO_SEMA_TYPE_NONE, BTO_SEMA_TYPE_U32, BTO_SEMA_TYPE_B32, BTO_SEMA_TYPE_STAGE,
 	BTO_SEMA_TYPE_INTERPOLATE, BTO_SEMA_TYPE_SAMPLING, BTO_SEMA_TYPE_MATH, BTO_SEMA_TYPE_SIZE,
 	BTO_SEMA_TYPE_OPCODE, BTO_SEMA_TYPE_INTRINSIC, BTO_SEMA_TYPE_INDEX, BTO_SEMA_TYPE_OPERAND,
-	BTO_SEMA_TYPE_LAYOUT, BTO_SEMA_TYPE_DEPTH, BTO_SEMA_TYPE_COUNT
+	BTO_SEMA_TYPE_LAYOUT, BTO_SEMA_TYPE_DEPTH, BTO_SEMA_TYPE_CHANNELS, BTO_SEMA_TYPE_ENCODING,
+	BTO_SEMA_TYPE_COUNT
 };
 typedef enum BTOSemaType BTOSemaType;
 
@@ -2731,6 +2732,10 @@ static const SKDType* bto_sema_struct(BTOSema* sema, BTOASTNode* node) {
 		if (!bound && invariant) {
 			bto_sema_error(sema, invariant,
 				"'invariant' is only allowed on outputs of a '.Vertex' entry point");
+		}
+		const BTOASTNode* const format = bto_ast_attr(field, BTO_ATTR_FORMAT);
+		if (!bound && format) {
+			bto_sema_error(sema, format, "'format' is only allowed on an 'image' binding");
 		}
 		if (!bound && i + 1 != n && skd_type_is_runtime_sized(field->resolved)) {
 			bto_sema_error(sema, written,
@@ -8032,6 +8037,7 @@ static void bto_sema_check_binding(BTOSema* sema, SKDTable* slots, BTOASTNodes f
 	const BTOASTNode* const written = bto_ast_expr(field)->type;
 	const BTOASTNode* const interpolate = bto_ast_attr(field, BTO_ATTR_INTERPOLATE);
 	const BTOASTNode* const invariant = bto_ast_attr(field, BTO_ATTR_INVARIANT);
+	const BTOASTNode* const format = bto_ast_attr(field, BTO_ATTR_FORMAT);
 	const BTOASTNode* const heap = bto_ast_attr(field, BTO_ATTR_HEAP);
 	const BTOASTDecl* const decl = bto_ast_decl(field);
 	const SKDIRBind kind = (SKDIRBind)decl->bind;
@@ -8091,6 +8097,27 @@ static void bto_sema_check_binding(BTOSema* sema, SKDTable* slots, BTOASTNodes f
 	if (invariant && (!output || stage != SKD_IR_STAGE_VERTEX)) {
 		bto_sema_error(sema, invariant,
 			"'invariant' is only allowed on outputs of a '.Vertex' entry point");
+	}
+	if (format && kind != SKD_IR_BIND_IMAGE) {
+		bto_sema_error(sema, format, "'format' is only allowed on an 'image' binding");
+	} else if (format) {
+		SKDUint64 ch = 0;
+		SKDUint64 enc = 0;
+		const SKDBool has_enc = bto_ast_count_items(format, 0) > 1;
+		if (bto_ast_find_arg_value(format, 0, 0, &from, &ch)) {
+			const SKDBool needs_enc = ch >= BTO_CHANNELS_R && ch <= BTO_CHANNELS_RGBA;
+			if (needs_enc && !has_enc) {
+				bto_sema_error(sema, format, "'.{}' requires a component format", BTO_AST_CHANNELS[ch]);
+			} else if (!needs_enc && has_enc) {
+				bto_ast_find_arg_value(format, 0, 1, &from, &enc);
+				bto_sema_error(sema, from, "'.{}' does not take a component format", BTO_AST_CHANNELS[ch]);
+			} else if ((!needs_enc || bto_ast_find_arg_value(format, 0, 1, &from, &enc))
+			        && bto_ast_image_format((BTOChannels)ch, (BTOEncoding)enc,
+			               skd_type_texel(have).kind) == SKD_IR_FORMAT_COUNT)
+			{
+				bto_sema_error(sema, format, "this format does not fit '{}'", have);
+			}
+		}
 	}
 	const SKDBool position = system && builtin == SKD_IR_BUILTIN_POSITION;
 	if (interpolate && kind != SKD_IR_BIND_LOCATION && !position) {
@@ -9161,7 +9188,9 @@ static const struct {
 	{ SKD_STRING_INIT("ColorIndex"), SKD_NULLPTR, 0, 0, 0, 1 },
 	{ SKD_STRING_INIT("Operand"), SKD_NULLPTR, 0, 0, 1, 0xffffu },
 	{ SKD_STRING_INIT("Layout"), BTO_SEMA_LAYOUTS, 1, SKD_COUNTOF(BTO_SEMA_LAYOUTS), 0, 0 },
-	{ SKD_STRING_INIT("Depth"), BTO_SEMA_DEPTHS, 0, SKD_COUNTOF(BTO_SEMA_DEPTHS), 0, 0 }
+	{ SKD_STRING_INIT("Depth"), BTO_SEMA_DEPTHS, 0, SKD_COUNTOF(BTO_SEMA_DEPTHS), 0, 0 },
+	{ SKD_STRING_INIT("Channels"), BTO_AST_CHANNELS, 0, BTO_CHANNELS_COUNT, 0, 0 },
+	{ SKD_STRING_INIT("Encoding"), BTO_AST_ENCODINGS, 0, BTO_ENCODING_COUNT, 0, 0 }
 };
 
 SKD_STATIC_ASSERT(SKD_COUNTOF(BTO_SEMA_ARG_TYPES) == BTO_SEMA_TYPE_COUNT - BTO_SEMA_TYPE_STAGE,

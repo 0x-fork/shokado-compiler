@@ -469,6 +469,9 @@ static void skd_gen_bto_write_globals(SKDGenBTO* gen) {
 		if (global->storage == SKD_IR_STORAGE_BOUND) {
 			skd_gen_bto_line(gen, "g->binding.kind = {};\n", SKD_GEN_BTO_BINDS[global->binding.kind]);
 			skd_gen_bto_line(gen, "g->binding.number = {};\n", global->binding.number);
+			if (global->binding.flags != 0) {
+				skd_gen_bto_line(gen, "g->binding.flags = {};\n", global->binding.flags);
+			}
 		}
 		if (n_data != 0) {
 			skd_gen_bto_line(gen, "static const SKDUint64 D[] = {{\n");

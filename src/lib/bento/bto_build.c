@@ -2195,6 +2195,7 @@ static void bto_build_statement(BTOBuild* build, BTOASTNode* node) {
 
 static SKDIRBinding bto_build_binding(const BTOASTNode* node) {
 	const BTOASTNode* const interpolate = bto_ast_attr(node, BTO_ATTR_INTERPOLATE);
+	const BTOASTNode* const format = bto_ast_attr(node, BTO_ATTR_FORMAT);
 	const SKDType* const type = node->resolved;
 	const BTOASTDecl* const decl = bto_ast_decl(node);
 	SKDIRBinding binding;
@@ -2212,6 +2213,12 @@ static SKDIRBinding bto_build_binding(const BTOASTNode* node) {
 	}
 	if (bto_ast_attr(node, BTO_ATTR_INVARIANT)) {
 		binding.flags |= SKD_IR_BIND_INVARIANT;
+	}
+	if (binding.kind == SKD_IR_BIND_IMAGE && format) {
+		const BTOChannels ch = (BTOChannels)bto_build_attribute_number(format, 0);
+		const BTOEncoding enc = (BTOEncoding)bto_build_attribute_number(format, 1);
+		const SKDIRFormat resolved = bto_ast_image_format(ch, enc, skd_type_texel(type).kind);
+		binding.flags |= (SKDUint8)(resolved << SKD_IR_BIND_FORMAT_SHIFT);
 	}
 	// Non-float inputs and outputs are flat unless an interpolate attribute is given.
 	if (skd_type_is_lane(type) && !skd_type_is_float(type)) {
@@ -2233,6 +2240,7 @@ static SKDBool bto_build_bound_equal(const void* udata, SKDUint32 id, const void
 	const SKDIRGlobal* const want = (const SKDIRGlobal*)key;
 	return global->symbol.type == want->symbol.type && global->binding.kind == want->binding.kind
 	    && global->binding.number == want->binding.number
+	    && global->binding.flags == want->binding.flags
 	    && skd_string_equal(global->symbol.name, want->symbol.name);
 }
 
@@ -2241,18 +2249,18 @@ static SKDUint32 bto_build_bound(BTOBuild* build, const BTOASTNode* field, SKDIR
 	const SKDUint32 id = (SKDUint32)skd_vec_length(build->builder.globals);
 	SKDIRGlobal want;
 	SKDUint32 found = 0;
+	binding.interpolate = 0;
+	binding.flags &= (SKDUint8)~(SKD_IR_BIND_INDEX | SKD_IR_BIND_INVARIANT);
 	skd_memory_fill(&want, 0, sizeof want);
 	want.symbol.name = name;
 	want.symbol.type = field->resolved;
 	want.binding = binding;
 	const SKDUint64 hash = skd_hash_string(SKD_HASH_SEED, name);
 	SKDUint64 key = skd_hash_u64(hash, skd_hash_key(want.symbol.type));
-	key = skd_hash_u32(skd_hash_u32(key, binding.kind), binding.number);
+	key = skd_hash_u32(skd_hash_u32(skd_hash_u32(key, binding.kind), binding.number), binding.flags);
 	if (skd_table_find(&build->bound, key, bto_build_bound_equal, build, &want, &found)) {
 		return found;
 	}
-	binding.interpolate = 0;
-	binding.flags = 0;
 	SKDIRGlobal* const global = skd_ir_global_bind(&build->builder, name, field->resolved, binding);
 	global->symbol.file = bto_build_file(field);
 	skd_table_insert(build->ctx, &build->bound, key, id);
