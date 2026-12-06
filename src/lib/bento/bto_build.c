@@ -45,8 +45,9 @@ struct BTOBuildInterface {
 
 struct BTOBuildFill {
 	const SKDType* type;
-	SKDIROperand   value;
+	SKDIROperand   target;
 	SKDLength      position;
+	SKDBool        memory;
 };
 
 typedef SKDSet(const BTOASTNode*) BTOBuildNodes;
@@ -295,6 +296,52 @@ SKDBool bto_build_find_function(const BTOBuild* build, const BTOASTNode* fn, SKD
 static void bto_build_store(BTOBuild* build, SKDIROperand pointer, SKDIROperand value) {
 	const SKDIROperand operands[2] = { pointer, value };
 	skd_ir_build(&build->builder, SKD_IR_STORE, operands, 2, SKD_NULLPTR, 0);
+}
+
+static SKDBool bto_build_is_large_span(const SKDType* elem, SKDLength count) {
+	if (count <= 1) {
+		return false;
+	} else if (count > SKD_IR_LIMIT) {
+		return true;
+	}
+	const SKDUint64 size = skd_type_size(elem);
+	return size != 0 ? count > SKD_VALUE_LIMIT / size : count > SKD_VALUE_LIMIT / 16;
+}
+
+static SKDBool bto_build_is_large_sequence(const SKDType* type) {
+	if (!skd_type_is_sequence(type) || skd_type_is_unsized(type)) {
+		return false;
+	}
+	const SKDLength length = skd_type_length(type);
+	const SKDType* const elem = skd_type_elem(type);
+	if (length == 0) {
+		return !skd_type_has_handles(type);
+	}
+	return length > SKD_IR_LIMIT || skd_type_size(type) > SKD_VALUE_LIMIT
+	    || (skd_type_size(type) == 0 && elem && bto_build_is_large_span(elem, length));
+}
+
+static SKDBool bto_build_needs_memory(const SKDType* type) {
+	if (skd_type_has_handles(type)) {
+		return false;
+	} else if (bto_build_is_large_sequence(type)) {
+		return true;
+	} else if (type->kind != SKD_TYPE_KIND_STRUCT) {
+		return false;
+	} else if (skd_type_length(type) > SKD_IR_LIMIT) {
+		return true;
+	}
+	for (SKDLength n = skd_type_length(type), i = 0; i < n; i++) {
+		if (bto_build_needs_memory(skd_type_member(type, i))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static SKDBool bto_build_uses_fill(const SKDType* type) {
+	return type->kind != SKD_TYPE_KIND_MATRIX && type->kind != SKD_TYPE_KIND_IMAGE
+	    && (skd_type_length(type) > SKD_IR_LIMIT || bto_build_needs_memory(type));
 }
 
 static void bto_build_declare_slot(BTOBuild* build, const BTOASTNode* node,
@@ -607,18 +654,21 @@ static SKDBool bto_build_find_input(BTOBuild* build, const BTOASTNode* node, SKD
 	return true;
 }
 
-static void bto_build_mark_indexed(BTOBuild* build, const BTOASTNode* target) {
-	SKDBool dynamic = false;
+static void bto_build_mark_indexed(BTOBuild* build, const BTOASTNode* target, SKDBool write) {
+	SKDBool memory = false;
 	SKDUint32 found = 0;
 	for (; target->kind == BTO_AST_INDEX || target->kind == BTO_AST_FIELD_EXPR;
 		target = bto_ast_child(target, 0))
 	{
 		const SKDType* const base = skd_type_nonref(bto_ast_child(target, 0)->resolved);
 		const SKDBool indexed = target->kind == BTO_AST_INDEX && skd_type_is_sequence(base);
-		dynamic = dynamic || (indexed && !bto_ast_fixed_index(bto_ast_child(target, 1)));
+		const SKDBool dynamic = indexed && !bto_ast_fixed_index(bto_ast_child(target, 1));
+		const SKDBool large = indexed && bto_build_is_large_sequence(base)
+		                   && !skd_type_has_handles(base);
+		memory = memory || (write && (dynamic || large)) || (!write && dynamic && large);
 	}
 	const BTOASTNode* const decl = bto_ast_named(target);
-	if (dynamic && decl && !skd_set_find(skd_pointer, &build->indexed, decl, &found)) {
+	if (memory && decl && !skd_set_find(skd_pointer, &build->indexed, decl, &found)) {
 		skd_set_insert(build->ctx, skd_pointer, &build->indexed, decl);
 	}
 }
@@ -627,7 +677,9 @@ static void bto_build_find_indexed(BTOBuild* build, const BTOASTNode* node) {
 	if (!node) {
 		return;
 	} else if (node->kind == BTO_AST_ASSIGN || node->kind == BTO_AST_REF) {
-		bto_build_mark_indexed(build, bto_ast_child(node, 0));
+		bto_build_mark_indexed(build, bto_ast_child(node, 0), true);
+	} else if (node->kind == BTO_AST_INDEX) {
+		bto_build_mark_indexed(build, node, false);
 	}
 	for (SKDLength n = node->count, i = 0; i < n; i++) {
 		bto_build_find_indexed(build, bto_ast_child(node, i));
@@ -672,7 +724,18 @@ static SKDBool bto_build_addressed(BTOBuild* build, const BTOASTNode* target) {
 	if (var) {
 		return var->kind == BTO_BUILD_LOCAL_MEMORY;
 	}
-	return dynamic && decl->kind == BTO_AST_CONST;
+	return decl->kind == BTO_AST_CONST && (dynamic || bto_build_needs_memory(decl->resolved));
+}
+
+static SKDBool bto_build_has_place(BTOBuild* build, const BTOASTNode* node) {
+	if (bto_build_addressed(build, node)) {
+		return true;
+	} else if (node->kind != BTO_AST_IDENT) {
+		return false;
+	}
+	const BTOASTNode* const decl = bto_ast_expr(node)->target;
+	const BTOBuildVariable* const var = bto_build_find_variable(build, decl);
+	return var ? var->kind != BTO_BUILD_LOCAL_VALUE : decl->kind == BTO_AST_CONST;
 }
 
 static SKDIROperand bto_build_member(BTOBuild* build, BTOASTNode* node) {
@@ -1195,8 +1258,37 @@ static SKDIROperand bto_build_matrix(BTOBuild* build, const SKDType* type, SKDLe
 	return value;
 }
 
+static void bto_build_fill_into(BTOBuild* build, BTOASTNode* node, BTOBuildFill* fill);
+
+static void bto_build_fill_slot(BTOBuild* build, BTOASTNode* node, SKDIROperand slot) {
+	BTOBuildFill fill = { node->resolved, slot, 0, true };
+	bto_build_fill_into(build, node, &fill);
+}
+
+static SKDIROperand bto_build_fill_access(BTOBuild* build, SKDIROperand base, const SKDType* elem,
+                                          SKDIROperand index)
+{
+	const SKDType* const space =
+		skd_type_space_of(skd_ir_builder_value_type(&build->builder, base.word));
+	const SKDType* ref = SKD_NULLPTR;
+	skd_type_intern_ref_in(&build->builder.module->types, build->ctx, elem, space, &ref);
+	return bto_build_binary(build, SKD_IR_ACCESS, ref, base, index);
+}
+
+static void bto_build_fill_write(BTOBuild* build, BTOBuildFill* fill, SKDIROperand index,
+                                 SKDIROperand part, const SKDType* elem)
+{
+	if (fill->memory) {
+		bto_build_store(build, bto_build_fill_access(build, fill->target, elem, index), part);
+	} else {
+		const SKDIROperand operands[3] = { fill->target, part, index };
+		fill->target = bto_build_value(build, SKD_IR_INSERT, fill->type, operands, 3);
+	}
+}
+
 static void bto_build_fill_value(BTOBuild* build, BTOBuildFill* fill, SKDIROperand part) {
-	fill->value = bto_build_insert(build, fill->type, fill->value, part, fill->position++);
+	const SKDType* const elem = skd_type_member(fill->type, fill->position);
+	bto_build_fill_write(build, fill, bto_build_index(build, fill->position++), part, elem);
 }
 
 static void bto_build_fill_values(BTOBuild* build, BTOBuildFill* fill, SKDLength start) {
@@ -1217,67 +1309,134 @@ static void bto_build_break_unless(BTOBuild* build, SKDIROperand go, SKDIRScope 
 	skd_ir_block_end(builder);
 }
 
-// ...src -> loop { r = phi(r0, r1); i = phi(0, i + 1); if i < n {} else break
-//            r1 = insert(r, src[i], at + i); continue }, then phi(r)
-static void bto_build_fill_loop(BTOBuild* build, BTOBuildFill* fill, SKDIROperand source,
-                                const SKDType* source_type)
+static SKDIROperand bto_build_fill_source(BTOBuild* build, BTOASTNode* node, const SKDType* type) {
+	if (node->constant && node->kind != BTO_AST_IDENT) {
+		SKDLength at = 0;
+		return skd_ir_build_stored_address(&build->builder, type,
+			skd_slice_data(node->constant->values), &at);
+	} else if (bto_build_has_place(build, node)) {
+		return bto_build_place(build, node);
+	}
+	const SKDIROperand slot = bto_build_alloca(build, type);
+	if (node->kind == BTO_AST_COMPOUND && !node->constant && bto_build_uses_fill(type)) {
+		bto_build_fill_slot(build, node, slot);
+	} else {
+		bto_build_store(build, slot, bto_build_expression(build, node));
+	}
+	return slot;
+}
+
+// Fill 'count' consecutive elements from 'fill->position', either repeating 'value' (when
+// 'src_type' is NULL) or copying elements of 'src_type' from 'src_ptr' (or SSA 'value').
+static void bto_build_fill_loop(BTOBuild* build, BTOBuildFill* fill, SKDLength count,
+                                SKDIROperand value, SKDIROperand src_ptr, const SKDType* src_type)
 {
 	SKDIRBuilder* const builder = &build->builder;
-	const SKDLength length = skd_type_length(source_type);
-	SKDIROperand heads[2] = { SKD_IR_NONE, SKD_IR_NONE };
-	SKDIROperand initial[2][2] = { { fill->value, SKD_IR_NONE }, { SKD_IR_NONE, SKD_IR_NONE } };
-	SKDIROperand next[2] = { SKD_IR_NONE, SKD_IR_NONE };
-	const SKDType* const elem = skd_type_member(source_type, 0);
-	const SKDType* const integer = &SKD_TYPE_I32;
-	initial[1][0] = skd_ir_build_number(builder, integer, 0);
+	const SKDType* const elem = skd_type_member(fill->type, fill->position);
+	const SKDType* const integer = &SKD_TYPE_U32;
+	const SKDIROperand zero = skd_ir_build_number(builder, integer, 0);
 	const SKDIROperand one = skd_ir_build_number(builder, integer, 1);
-	const SKDIROperand limit = skd_ir_build_number(builder, integer, (SKDSint64)length);
+	const SKDIROperand limit = skd_ir_build_number(builder, integer, (SKDSint64)count);
 	const SKDIROperand offset = fill->position == 0
 		? SKD_IR_NONE
 		: skd_ir_build_number(builder, integer, (SKDSint64)fill->position);
+	SKDIROperand initial[2][2] = { { fill->target, SKD_IR_NONE }, { zero, SKD_IR_NONE } };
+	SKDIROperand heads[2] = { SKD_IR_NONE, SKD_IR_NONE };
+	SKDIROperand next[2] = { SKD_IR_NONE, SKD_IR_NONE };
 	const SKDUint32 body = skd_ir_build_loop(builder, SKD_IR_SCOPE_DISPATCH);
 	skd_ir_block_begin(builder, body);
-	// Fill these in for now and patch them later in the body.
-	heads[0] = bto_build_value(build, SKD_IR_PHI, fill->type, initial[0], 2);
+	if (!fill->memory) {
+		heads[0] = bto_build_value(build, SKD_IR_PHI, fill->type, initial[0], 2);
+	}
 	heads[1] = bto_build_value(build, SKD_IR_PHI, integer, initial[1], 2);
-	const SKDType* const boolean = &SKD_TYPE_B32;
 	const SKDIROperand more =
-		bto_build_operation(build, SKD_OPERATOR_LT, boolean, integer, integer, heads[1], limit);
+		bto_build_operation(build, SKD_OPERATOR_LT, &SKD_TYPE_B32, integer, integer, heads[1], limit);
 	bto_build_break_unless(build, more, SKD_IR_SCOPE_DISPATCH);
-	const SKDIROperand part = bto_build_binary(build, SKD_IR_EXTRACT, elem, source, heads[1]);
+	SKDIROperand part = value;
+	if (src_type && !skd_ir_is_none(src_ptr)) {
+		part = bto_build_load(build, bto_build_fill_access(build, src_ptr, elem, heads[1]));
+	} else if (src_type) {
+		part = bto_build_binary(build, SKD_IR_EXTRACT, elem, value, heads[1]);
+	}
 	const SKDIROperand position = skd_ir_is_none(offset)
 		? heads[1]
 		: bto_build_binary(build, SKD_IR_IADD, integer, heads[1], offset);
-	const SKDIROperand operands[3] = { heads[0], part, position };
-	next[0] = bto_build_value(build, SKD_IR_INSERT, fill->type, operands, 3);
+	if (fill->memory) {
+		bto_build_fill_write(build, fill, position, part, elem);
+	} else {
+		const SKDIROperand operands[3] = { heads[0], part, position };
+		next[0] = bto_build_value(build, SKD_IR_INSERT, fill->type, operands, 3);
+	}
 	next[1] = bto_build_binary(build, SKD_IR_IADD, integer, heads[1], one);
 	skd_ir_build_terminator(builder, SKD_IR_CONTINUE, SKD_NULLPTR, 0);
 	skd_ir_block_end(builder);
-	fill->value = bto_build_value(build, SKD_IR_PHI, fill->type, heads, 1);
-	fill->position += length;
-	for (SKDLength n = 2, i = 0; i < n; i++) {
-		SKDIRInst* const phi = skd_ir_builder_def(builder, heads[i].word);
-		skd_ir_store_operand(phi, 1, next[i]);
+	if (!fill->memory) {
+		fill->target = bto_build_value(build, SKD_IR_PHI, fill->type, heads, 1);
+		skd_ir_store_operand(skd_ir_builder_def(builder, heads[0].word), 1, next[0]);
+	}
+	skd_ir_store_operand(skd_ir_builder_def(builder, heads[1].word), 1, next[1]);
+	fill->position += count;
+}
+
+static void bto_build_fill_into(BTOBuild* build, BTOASTNode* node, BTOBuildFill* fill) {
+	for (SKDLength n = node->count, i = 0; i < n; i++) {
+		BTOASTNode* const item = bto_ast_child(node, i);
+		const SKDLength start = skd_vec_length(build->values);
+		if (item->kind == BTO_AST_KEY_VALUE) {
+			const SKDLength count = bto_ast_ref(item)->index;
+			BTOASTNode* const expr = bto_ast_child(item, 1);
+			const SKDType* const elem = skd_type_member(fill->type, fill->position);
+			if (bto_build_is_large_span(elem, count)) {
+				const SKDIROperand value = bto_build_expression(build, expr);
+				bto_build_fill_loop(build, fill, count, value, SKD_IR_NONE, SKD_NULLPTR);
+			} else if (count == 1 && fill->memory && expr->kind == BTO_AST_COMPOUND && !expr->constant
+			        && bto_build_uses_fill(elem) && !skd_type_has_handles(elem))
+			{
+				const SKDIROperand index = bto_build_index(build, fill->position++);
+				bto_build_fill_slot(build, expr, bto_build_fill_access(build, fill->target, elem, index));
+			} else {
+				const SKDIROperand value = bto_build_expression(build, expr);
+				for (SKDLength j = 0; j < count; j++) {
+					bto_build_fill_value(build, fill, value);
+				}
+			}
+			continue;
+		} else if (item->kind == BTO_AST_SPREAD) {
+			const SKDType* const type = item->resolved;
+			const SKDType* const elem = skd_type_elem(type);
+			BTOASTNode* const src = bto_ast_child(item, 0);
+			if (elem && bto_build_is_large_span(elem, skd_type_length(type))) {
+				const SKDIROperand ptr = fill->memory
+					? bto_build_fill_source(build, src, type)
+					: SKD_IR_NONE;
+				const SKDIROperand val = fill->memory ? SKD_IR_NONE : bto_build_expression(build, src);
+				bto_build_fill_loop(build, fill, skd_type_length(type), val, ptr, type);
+				continue;
+			}
+		} else if (fill->memory && item->kind == BTO_AST_COMPOUND && !item->constant) {
+			const SKDType* const elem = skd_type_member(fill->type, fill->position);
+			if (bto_build_uses_fill(elem) && !skd_type_has_handles(elem)) {
+				const SKDIROperand index = bto_build_index(build, fill->position++);
+				bto_build_fill_slot(build, item, bto_build_fill_access(build, fill->target, elem, index));
+				continue;
+			}
+		}
+		bto_build_item(build, item);
+		bto_build_fill_values(build, fill, start);
 	}
 }
 
 static SKDIROperand bto_build_fill(BTOBuild* build, BTOASTNode* node) {
-	const SKDIROperand undef = bto_build_value(build, SKD_IR_UNDEF, node->resolved, SKD_NULLPTR, 0);
-	BTOBuildFill fill = { node->resolved, undef, 0 };
-	for (SKDLength n = node->count, i = 0; i < n; i++) {
-		BTOASTNode* const item = bto_ast_child(node, i);
-		const SKDLength start = skd_vec_length(build->values);
-		const SKDType* const type = item->resolved;
-		if (item->kind == BTO_AST_SPREAD && skd_type_elem(type)
-		 && skd_type_length(type) > BTO_BUILD_SPREAD_LIMIT)
-		{
-			bto_build_fill_loop(build, &fill, bto_build_expression(build, bto_ast_child(item, 0)), type);
-			continue;
-		}
-		bto_build_item(build, item);
-		bto_build_fill_values(build, &fill, start);
+	const SKDType* const type = node->resolved;
+	if (!skd_type_has_handles(type)) {
+		const SKDIROperand slot = bto_build_alloca(build, type);
+		bto_build_fill_slot(build, node, slot);
+		return bto_build_load(build, slot);
 	}
-	return fill.value;
+	const SKDIROperand undef = bto_build_value(build, SKD_IR_UNDEF, type, SKD_NULLPTR, 0);
+	BTOBuildFill fill = { type, undef, 0, false };
+	bto_build_fill_into(build, node, &fill);
+	return fill.target;
 }
 
 static SKDIROperand bto_build_compound(BTOBuild* build, BTOASTNode* node) {
@@ -1290,7 +1449,7 @@ static SKDIROperand bto_build_compound(BTOBuild* build, BTOASTNode* node) {
 			texture, bto_build_expression(build, bto_ast_child(node, 1))
 		};
 		return bto_build_value(build, SKD_IR_SAMPLED, type, parts, 2);
-	} else if (!matrix && skd_type_length(type) > SKD_IR_LIMIT) {
+	} else if (bto_build_uses_fill(type)) {
 		return bto_build_fill(build, node);
 	}
 	bto_build_items(build, bto_ast_children(node), 0);
@@ -1566,7 +1725,17 @@ static void bto_build_let(BTOBuild* build, BTOASTNode* node) {
 		bto_build_declare_slot(build, binding, SKD_NULLPTR);
 		return;
 	}
-	const SKDIROperand value = bto_build_expression(build, bto_ast_child(node, 1));
+	BTOASTNode* const init = bto_ast_child(node, 1);
+	if (binding->kind != BTO_AST_PATTERN && !bto_ast_is_placeholder(binding)
+	 && init->kind == BTO_AST_COMPOUND && !init->constant && binding->resolved == init->resolved
+	 && bto_build_uses_fill(init->resolved) && !skd_type_has_handles(binding->resolved))
+	{
+		const SKDIROperand pointer = bto_build_alloca(build, binding->resolved);
+		bto_build_fill_slot(build, init, pointer);
+		bto_build_declare(build, binding, pointer, BTO_BUILD_LOCAL_MEMORY);
+		return;
+	}
+	const SKDIROperand value = bto_build_expression(build, init);
 	if (!bto_ast_is_placeholder(binding)) {
 		bto_build_destructure(build, binding, value);
 	}
@@ -1762,12 +1931,42 @@ static void bto_build_for_in_step(BTOBuild* build, const BTOBuildLoop* loop) {
 	bto_build_store(build, loop->cursor, next);
 }
 
+static SKDIROperand bto_build_for_in_source(BTOBuild* build, BTOASTNode* source) {
+	const SKDType* const type = source->resolved;
+	if (type->kind == SKD_TYPE_KIND_REF || !bto_build_needs_memory(type)) {
+		return bto_build_expression(build, source);
+	} else if (source->constant && source->kind != BTO_AST_IDENT) {
+		SKDLength at = 0;
+		return skd_ir_build_stored_address(&build->builder, type,
+			skd_slice_data(source->constant->values), &at);
+	} else if (source->kind == BTO_AST_IDENT) {
+		const BTOASTNode* const decl = bto_ast_expr(source)->target;
+		if (!bto_build_find_variable(build, decl) && decl->kind == BTO_AST_CONST) {
+			return bto_build_address(build, decl, SKD_SPACE_CONSTANT);
+		}
+	}
+	const SKDIROperand slot = bto_build_alloca(build, type);
+	if (source->kind == BTO_AST_COMPOUND && !source->constant && bto_build_uses_fill(type)) {
+		bto_build_fill_slot(build, source, slot);
+	} else {
+		bto_build_store(build, slot, bto_build_expression(build, source));
+	}
+	return slot;
+}
+
 static SKDIROperand bto_build_for_in_element(BTOBuild* build, const BTOASTNode* node,
                                              SKDIROperand from, SKDIROperand k)
 {
 	const SKDType* const source = bto_ast_child(node, 1)->resolved;
-	const SKDIROpcode opcode = source->kind == SKD_TYPE_KIND_REF ? SKD_IR_ACCESS : SKD_IR_EXTRACT;
-	return bto_build_binary(build, opcode, bto_ast_child(node, 0)->resolved, from, k);
+	const SKDType* const elem = bto_ast_child(node, 0)->resolved;
+	if (source->kind == SKD_TYPE_KIND_REF) {
+		return bto_build_binary(build, SKD_IR_ACCESS, elem, from, k);
+	} else if (!from.literal
+	        && skd_ir_builder_value_type(&build->builder, from.word)->kind == SKD_TYPE_KIND_REF)
+	{
+		return bto_build_load(build, bto_build_fill_access(build, from, elem, k));
+	}
+	return bto_build_binary(build, SKD_IR_EXTRACT, elem, from, k);
 }
 
 static void bto_build_continue(BTOBuild* build) {
@@ -1798,7 +1997,7 @@ static void bto_build_for_in(BTOBuild* build, BTOASTNode* node) {
 		}
 		cursor = skd_type_underlying(type);
 	} else {
-		from = bto_build_expression(build, source);
+		from = bto_build_for_in_source(build, source);
 	}
 	const SKDIROperand slot = bto_build_alloca(build, cursor);
 	const BTOBuildLoop loop = { SKD_NULLPTR, true, node, slot };
@@ -1844,7 +2043,7 @@ static void bto_build_const_for_in(BTOBuild* build, const BTOASTNode* node) {
 		count = skd_ir_build_number(builder, u32, (SKDSint64)n_keys);
 	} else {
 		const SKDType* const sequence = skd_type_nonref(source->resolved);
-		from = bto_build_expression(build, source);
+		from = bto_build_for_in_source(build, source);
 		count = bto_build_count(build, skd_type_count_arg(sequence));
 	}
 	const SKDUint32 body = skd_ir_build_loop_const(builder);

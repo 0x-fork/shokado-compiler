@@ -52,6 +52,11 @@
 // generator applies the same limit to the parts of aggregates it rebuilds for copies and selects.
 #define SKD_CONST_LIMIT (1u << 20)
 
+// Maximum size, in bytes, of an array or table built, folded, or split as one value rather than
+// kept in memory and filled or read with a loop. Larger sequences live in locals or constant
+// globals so the IR stays proportional to the source rather than to array sizes.
+#define SKD_VALUE_LIMIT 128
+
 // Instantiation budget in instructions of generic functions. The number of instructions in the
 // module is multiplied by SKD_IR_INSTANCE_GROWTH and SKD_IR_INSTANCE_BASE is added. Calls that
 // would instantiate past the budget are an error. This limit is necessary to prevent exponential

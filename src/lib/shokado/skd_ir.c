@@ -2665,8 +2665,8 @@ SKDIROperand skd_ir_build_convert(SKDIRBuilder* builder, SKDIROperand value, con
 	return skd_ir_build_typed(builder, SKD_IR_CONVERT, to, from, &value, 1);
 }
 
-static SKDIROperand skd_ir_build_stored(SKDIRBuilder* builder, const SKDType* type,
-                                        const SKDUint64* values, SKDLength* at)
+SKDIROperand skd_ir_build_stored_address(SKDIRBuilder* builder, const SKDType* type,
+                                         const SKDUint64* values, SKDLength* at)
 {
 	SKDTypeTable* const types = &builder->module->types;
 	const SKDLength n_values = skd_const_count(type);
@@ -2675,7 +2675,13 @@ static SKDIROperand skd_ir_build_stored(SKDIRBuilder* builder, const SKDType* ty
 	skd_ir_constant_define(builder, SKD_STRING("folded"), type, values + *at, n_values);
 	skd_type_intern_ref(types, builder->ctx, type, SKD_SPACE_CONSTANT, &reference);
 	*at += n_values;
-	const SKDIROperand address = skd_ir_build_value(builder, SKD_IR_GLOBAL, reference, &global, 1);
+	return skd_ir_build_value(builder, SKD_IR_GLOBAL, reference, &global, 1);
+}
+
+static SKDIROperand skd_ir_build_stored(SKDIRBuilder* builder, const SKDType* type,
+                                        const SKDUint64* values, SKDLength* at)
+{
+	const SKDIROperand address = skd_ir_build_stored_address(builder, type, values, at);
 	return skd_ir_build_value(builder, SKD_IR_LOAD, type, &address, 1);
 }
 
@@ -2686,7 +2692,7 @@ SKDIROperand skd_ir_build_folded(SKDIRBuilder* builder, const SKDType* type,
 		return skd_ir_build_literal(builder, type, values[(*at)++]);
 	}
 	const SKDLength count = skd_type_length(type);
-	if (count > SKD_IR_LIMIT) {
+	if (count > SKD_IR_LIMIT || skd_type_size(type) > SKD_VALUE_LIMIT) {
 		return skd_ir_build_stored(builder, type, values, at);
 	}
 	SKDArena* const scratch = skd_acquire_scratch(builder->ctx);

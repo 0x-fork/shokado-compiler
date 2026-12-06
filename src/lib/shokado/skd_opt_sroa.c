@@ -60,7 +60,9 @@ static SKDOptSROAShape skd_opt_sroa_shape(SKDOptSROA* sroa, const SKDType* type)
 		return shape;
 	} else if (skd_map_find(skd_pointer, &sroa->shapes, type, &found)) {
 		return sroa->shapes.values[found];
-	} else if (sequence && skd_set_find(skd_pointer, &sroa->indexed, type, &found)) {
+	} else if (sequence && (skd_type_size(type) > SKD_VALUE_LIMIT
+	                     || skd_set_find(skd_pointer, &sroa->indexed, type, &found)))
+	{
 		goto cleanup;
 	} else if (!sequence && type->kind != SKD_TYPE_KIND_STRUCT) {
 		goto cleanup;

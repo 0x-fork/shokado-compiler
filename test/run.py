@@ -612,6 +612,30 @@ def ifconv_ternary():
 	expect(glsl('optifconv-ternary', 'main', '--opt')).count(r'^\s*if \(', 3)
 
 
+# Sequences over SKD_VALUE_LIMIT (128 bytes) are built in memory with loops instead of large
+# constructs or chains of inserts and extracts, regardless of element count.
+@test
+def large_initializers():
+	sbc = work('build-large-init.sbc')
+	ir = bto_c('-o', sbc, '--ir', source('build-large-init')).text
+	skd('val', sbc)
+	sections = {}
+	for block in ir.split('\nfn @')[1:]:
+		name = block.split('(', 1)[0]
+		sections[name] = block
+	for name in ('small_f32', 'small_mat'):
+		fn = expect(sections[name])
+		fn.has(r' = construct ')
+		fn.lacks(r'loop\.dispatch')
+	for name in ('large_f32', 'large_mat', 'huge'):
+		fn = expect(sections[name])
+		fn.has(r'loop\.dispatch')
+		fn.lacks(r' = (construct|insert|extract) ')
+	expect(sections['check_loops']).lacks(r' = (insert|extract) ')
+	# 32*2 + 5 (= 69) + 1 + 5 + 2 + 3 + 9 + 2 + 7 = 98.0
+	expect(sections['checked']).has(r'return \$98\.0$')
+
+
 # Lines end at '\n', '\r\n', or a lone '\r', and characters are counted from the start of the line.
 @test
 def lsp_positions():

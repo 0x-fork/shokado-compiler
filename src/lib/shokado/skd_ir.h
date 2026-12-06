@@ -1123,6 +1123,8 @@ SKD_API SKDIROperand skd_ir_build_typed(SKDIRBuilder* builder, SKDIROpcode opcod
                                         const SKDIROperand* operands, SKDUint32 count);
 SKD_API SKDIROperand skd_ir_build_literal(SKDIRBuilder* builder, const SKDType* type,
                                           SKDUint64 imm);
+SKD_API SKDIROperand skd_ir_build_stored_address(SKDIRBuilder* builder, const SKDType* type,
+                                                 const SKDUint64* values, SKDLength* at);
 SKD_API SKDIROperand skd_ir_build_folded(SKDIRBuilder* builder, const SKDType* type,
                                          const SKDUint64* values, SKDLength* at);
 #define SKD(name, text, kind, bits, ctype, ...) \

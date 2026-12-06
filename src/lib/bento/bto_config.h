@@ -36,9 +36,4 @@
 // alone, which can refuse an index that is always in range but never accepts one that isn't.
 #define BTO_AFFINE_STEPS (1u << 14)
 
-// Maximum length of an array spread with '...' into a compound literal that is copied one element
-// at a time. Longer arrays are copied by a loop. This limit is necessary to keep the size of the
-// IR proportional to the source rather than to the lengths of the arrays.
-#define BTO_BUILD_SPREAD_LIMIT 8
-
 #endif
