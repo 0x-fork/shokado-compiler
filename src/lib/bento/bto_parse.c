@@ -20,7 +20,6 @@ static void bto_parse_block(BTOParser* parser, BTOASTNode** block);
 static BTOASTNode* bto_parse_generic_args(BTOParser* parser, BTOASTKind kind, BTOToken name);
 static BTOASTNode* bto_parse_instance(BTOParser* parser, BTOASTNode* callee, SKDLocation loc);
 static void bto_parse_function(BTOParser* parser, BTOASTNode** fn);
-static void bto_parse_statement_body(BTOParser* parser, BTOASTNode** stmt);
 
 const BTOASTKindRow BTO_AST_KINDS[] = {
 #define BTO(name, text, cls, subjects, items) \
@@ -387,6 +386,9 @@ static void bto_parse_end(const BTOParser* parser, BTOASTNode* node) {
 	}
 }
 
+// Every recursive cycle in the parser must pass through bto_parse_descend (via BTO_PARSE_GUARDED)
+// or bto_parse_link, and every AST-wrapping loop must call bto_parse_link or bto_parse_descend.
+// tools/depth.py checks this on bto_parse.c.
 static void bto_parse_descend(BTOParser* parser) {
 	if (parser->depth >= SKD_DEPTH) {
 		bto_parse_fail(parser, "stack overflow");
@@ -1003,14 +1005,17 @@ static void bto_parse_bit_value(BTOParser* parser, BTOASTNode** field) {
 	bto_parse_bit_width(parser, pair, field);
 }
 
-static BTOASTNode* bto_parse_pack(BTOParser* parser, SKDLocation loc) {
+static void bto_parse_pack_rule(BTOParser* parser, BTOASTNode** pack) {
+	const SKDLocation loc = parser->token.location;
 	const BTOParseRule rule = bto_parse_bit_value;
 	bto_parse_advance(parser);
 	if (parser->token.kind == BTO_TOKEN_GT) {
 		bto_parse_fail_unexpected(parser, "a bit field", false);
 	}
-	return bto_parse_list(parser, SKD_NULLPTR, BTO_TOKEN_GT, rule, true, 0, BTO_AST_PACK, loc);
+	*pack = bto_parse_list(parser, SKD_NULLPTR, BTO_TOKEN_GT, rule, true, 0, BTO_AST_PACK, loc);
 }
+
+BTO_PARSE_GUARDED(pack, bto_parse_pack_rule(parser, node))
 
 static void bto_parse_primary(BTOParser* parser, BTOASTNode** primary) {
 	const SKDLocation loc = parser->token.location;
@@ -1038,7 +1043,7 @@ static void bto_parse_primary(BTOParser* parser, BTOASTNode** primary) {
 	} else if (kind == BTO_TOKEN_LBRACE && !parser->header) {
 		*primary = bto_parse_compound(parser, SKD_NULLPTR, loc);
 	} else if (kind == BTO_TOKEN_LT) {
-		*primary = bto_parse_pack(parser, loc);
+		bto_parse_pack(parser, primary);
 	} else {
 		bto_parse_poison(parser, POISON_EXPR, "an expression", primary);
 	}
@@ -1340,7 +1345,7 @@ static void bto_parse_pattern_item(BTOParser* parser, BTOASTNode** item) {
 	}
 }
 
-static void bto_parse_pattern(BTOParser* parser, BTOASTNode** pattern) {
+static void bto_parse_pattern_rule(BTOParser* parser, BTOASTNode** pattern) {
 	const SKDLocation loc = parser->token.location;
 	const BTOTokenKind open = parser->token.kind;
 	BTOTokenKind close = (BTOTokenKind)(open + 1);
@@ -1364,6 +1369,8 @@ static void bto_parse_pattern(BTOParser* parser, BTOASTNode** pattern) {
 		}
 	}
 }
+
+BTO_PARSE_GUARDED(pattern, bto_parse_pattern_rule(parser, node))
 
 static void bto_parse_const_rest(BTOParser* parser, SKDLocation loc, BTOASTNode** constant) {
 	SKDString name = skd_string_make(SKD_NULLPTR, 0);
@@ -1588,21 +1595,24 @@ static void bto_parse_compile_time(BTOParser* parser, SKDBool inside, BTOASTNode
 }
 
 static void bto_parse_mark_scope(BTOASTNode* node, BTOTokenKind scope) {
-	BTOASTNode* const next = bto_ast_child(node, 3);
-	node->op = scope;
-	if (next && next->kind == BTO_AST_IF) {
-		bto_parse_mark_scope(next, scope);
-	}
+	do {
+		node->op = scope;
+		node = node->kind == BTO_AST_IF ? bto_ast_child(node, 3) : SKD_NULLPTR;
+	} while (node && node->kind == BTO_AST_IF);
 }
 
 static void bto_parse_scoped(BTOParser* parser, BTOASTNode** stmt) {
 	const BTOToken token = parser->token;
 	bto_parse_advance(parser);
-	if (parser->token.kind != BTO_TOKEN_IF && parser->token.kind != BTO_TOKEN_FOR) {
+	const SKDLocation loc = parser->token.location;
+	if (parser->token.kind == BTO_TOKEN_IF) {
+		bto_parse_if(parser, false, loc, stmt);
+	} else if (parser->token.kind == BTO_TOKEN_FOR) {
+		*stmt = bto_parse_headed(parser, BTO_AST_FOR, loc, bto_parse_for_head, 4);
+	} else {
 		bto_parse_poison(parser, POISON_STMT, "'if' or 'for'", stmt);
 		return;
 	}
-	bto_parse_statement_body(parser, stmt);
 	bto_parse_end(parser, *stmt);
 	(*stmt)->location[0] = token.location;
 	bto_parse_mark_scope(*stmt, token.kind);
