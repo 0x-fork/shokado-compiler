@@ -369,9 +369,6 @@ static const SKDType* bto_sema_fill(BTOSema* sema, BTOASTNode* list, const SKDTy
                                     SKDLength* n_slots);
 static const SKDType* bto_sema_report_method(BTOSema* sema, const BTOASTNode* callee,
                                              const SKDType* type);
-static const SKDType* bto_sema_instance_args(BTOSema* sema, BTOASTNode* instance,
-                                             const SKDType* const* wants, SKDArena* scratch,
-                                             const SKDArg** values);
 static const SKDType* bto_sema_fold(BTOSema* sema, BTOASTNode* node);
 static const SKDType* bto_sema_fold_pack(BTOSema* sema, BTOASTNode* node);
 static const SKDType* bto_sema_pack(BTOSema* sema, BTOASTNode* node, const SKDType* want);
@@ -4714,53 +4711,134 @@ SKD_NOINLINE static const SKDType* bto_sema_applied(BTOSema* sema, BTOASTNode* n
 	return instance;
 }
 
+static const SKDType* bto_sema_placeholders(BTOSema* sema, const SKDType* type,
+                                            const BTOASTNode* instance, SKDString name,
+                                            SKDBool complain)
+{
+	if (!bto_sema_ok(type)) {
+		return &SKD_TYPE_POISON;
+	} else if (!instance) {
+		return &SKD_TYPE_VOID;
+	}
+	const SKDBool sig = type->kind == SKD_TYPE_KIND_SIG;
+	const SKDArgs generics = skd_type_generics(type);
+	const SKDLength listed = bto_sema_type_param_count(type);
+	const SKDLength arity = sig
+		? skd_slice_length(bto_sema_params(type))
+		: skd_slice_length(generics) - listed;
+	const SKDLength have = bto_ast_count_items(instance, 1);
+	SKDLength at = sig ? skd_type_static_first(type) : listed;
+	SKDBool placeholder = false;
+	if (arity != have) {
+		return bto_sema_complain(complain, bto_sema_report_amount(sema, instance, SKD_NULLPTR, name,
+			SKD_STRING("requires"), arity, SKD_STRING("argument"), have));
+	}
+	for bto_ast_each_part(it, instance, 1) {
+		placeholder = placeholder || it.item->kind == BTO_AST_PLACEHOLDER;
+	}
+	for bto_ast_each_part(it, instance, 1) {
+		const BTOASTNode* const arg = it.item;
+		const SKDBool constant = !sig || skd_type_is_const_param_at(type, it.slot);
+		if (constant && arg->kind == BTO_AST_PLACEHOLDER) {
+			const SKDType* const param = skd_slice_addr(generics, at)->type;
+			return bto_sema_complain(complain, bto_sema_report_placeholder(sema, arg, param));
+		} else if (!constant && arg->kind != BTO_AST_PLACEHOLDER) {
+			const SKDType* const error = bto_sema_complain(complain,
+				bto_sema_error(sema, arg, "expected '_' for a run-time parameter"));
+			if (complain && !placeholder) {
+				bto_sema_help(sema, arg->location[0], "remove the '!' to call '{}'", name);
+			}
+			return error;
+		}
+		at += constant;
+	}
+	return &SKD_TYPE_VOID;
+}
+
+// Check the arguments of 'instance' as constants against the parameters of 'owner' when given,
+// into 'values'. A placeholder is a run-time parameter and has no value.
+SKD_NOINLINE static const SKDType* bto_sema_instance_args(BTOSema* sema, BTOASTNode* instance,
+                                                          const SKDType* owner, SKDArena* scratch,
+                                                          const SKDArg** values)
+{
+	SKDArg* const args = BTO_SEMA_TEMP(sema, scratch, SKDArg, bto_ast_count_items(instance, 1) + 1);
+	const SKDType* result = &SKD_TYPE_VOID;
+	const SKDBool sig = owner && owner->kind == SKD_TYPE_KIND_SIG;
+	const SKDLength listed = owner && !sig ? bto_sema_type_param_count(owner) : 0;
+	SKDLength n_args = 0;
+	*values = args;
+	for bto_ast_each_part(it, instance, 1) {
+		if (it.item->kind == BTO_AST_PLACEHOLDER) {
+			continue;
+		}
+		const SKDType* param = SKD_NULLPTR;
+		if (sig) {
+			param = skd_slice_load(bto_sema_params(owner), it.slot);
+		} else if (owner) {
+			param = skd_type_param_type(skd_slice_addr(skd_type_generics(owner), listed + it.slot)->type);
+		}
+		const SKDType* const want = param && !skd_type_is_generic(param) ? param : SKD_NULLPTR;
+		SKDArg arg;
+		if (it.item->kind == BTO_AST_SPREAD) {
+			arg = bto_ast_part_arg(&it);
+			arg.type = bto_sema_check_part(sema, &it, want);
+		} else {
+			arg = bto_sema_instance_arg(sema, it.item, want);
+		}
+		args[n_args++] = arg;
+		result = arg.type;
+		bto_sema_propagate(result);
+	}
+	return result;
+}
+
+static SKDArgs bto_sema_merge_generic_args(BTOSema* sema, const SKDType* type, SKDArgs brackets,
+                                           const SKDArg* values, SKDArena* scratch)
+{
+	const SKDLength n_generics = skd_slice_length(skd_type_generics(type));
+	SKDArg* const args = BTO_SEMA_TEMP(sema, scratch, SKDArg, n_generics + 1);
+	const SKDBool sig = type->kind == SKD_TYPE_KIND_SIG;
+	SKDLength at = sig ? skd_type_static_first(type) : bto_sema_type_param_count(type);
+	for (SKDLength i = 0; i < n_generics; i++) {
+		args[i] = i < skd_slice_length(brackets)
+			? skd_slice_load(brackets, i)
+			: skd_arg_of(SKD_NULLPTR);
+	}
+	if (values && !sig) {
+		skd_memory_copy(args + at, values, sizeof *args * (n_generics - at));
+	} else if (values) {
+		for (SKDLength n = skd_slice_length(bto_sema_params(type)), k = 0, i = 0; i < n; i++) {
+			if (skd_type_is_const_param_at(type, i)) {
+				args[at++] = values[k++];
+			}
+		}
+	}
+	return skd_agg(SKDArgs){ args, n_generics };
+}
+
 SKD_NOINLINE static const SKDType* bto_sema_instance_type(BTOSema* sema, BTOASTNode* node) {
 	BTOASTNode* const head = bto_ast_child(node, 0);
 	const SKDString name = bto_ast_ref(head)->name;
 	const SKDType* const type = bto_sema_find_type(sema, head);
 	bto_sema_propagate(type);
-	const SKDArgs generics = skd_type_generics(type);
-	const SKDLength listed = bto_sema_type_param_count(type);
-	const SKDLength values = skd_slice_length(generics) - listed;
-	const SKDType* const spreads = bto_sema_check_spreads(sema, node);
-	bto_sema_propagate(spreads);
-	const SKDLength have = bto_ast_count_items(node, 1);
-	if (have != values) {
-		return bto_sema_report_amount(sema, node, SKD_NULLPTR, name, SKD_STRING("requires"), values,
-			SKD_STRING("argument"), have);
-	}
-	for bto_ast_each_part(it, node, 1) {
-		if (it.item->kind == BTO_AST_PLACEHOLDER) {
-			const SKDType* const param = skd_slice_addr(generics, listed + it.slot)->type;
-			return bto_sema_report_placeholder(sema, it.item, param);
-		}
-	}
+	const SKDType* result = bto_sema_check_spreads(sema, node);
+	result = bto_sema_then(result, bto_sema_placeholders(sema, type, node, name, true));
+	bto_sema_propagate(result);
 	SKDArena* const scratch = skd_acquire_scratch(sema->ctx);
 	const SKDType* instance = type;
 	const SKDArg* given = SKD_NULLPTR;
-	SKDArgs generic_args;
-	SKDArg* const args = BTO_SEMA_TEMP(sema, scratch, SKDArg, listed + have + 1);
-	const SKDType** const wants = BTO_SEMA_TEMP(sema, scratch, const SKDType*, have + 1);
-	for (SKDLength i = 0; i < have; i++) {
-		wants[i] = skd_type_param_type(skd_slice_addr(generics, listed + i)->type);
-	}
-	const SKDType* result = bto_sema_generic_args(sema, head, scratch, &generic_args);
-	result = bto_sema_then(result, bto_sema_instance_args(sema, node, wants, scratch, &given));
-	if (!bto_sema_ok(result)) {
-		goto cleanup;
-	}
-	for (SKDLength n = SKD_MIN(skd_slice_length(generic_args), listed), i = 0; i < n; i++) {
-		args[i] = skd_slice_load(generic_args, i);
-	}
-	skd_memory_copy(args + listed, given, sizeof *args * have);
-	if (skd_slice_length(generic_args) != listed) {
+	SKDArgs brackets;
+	result = bto_sema_generic_args(sema, head, scratch, &brackets);
+	result = bto_sema_then(result, bto_sema_instance_args(sema, node, type, scratch, &given));
+	const SKDLength listed = bto_sema_type_param_count(type);
+	if (bto_sema_ok(result) && skd_slice_length(brackets) != listed) {
 		result = bto_sema_report_amount(sema, head, SKD_NULLPTR, name, SKD_STRING("has"), listed,
-			SKD_STRING("generic parameter"), skd_slice_length(generic_args));
-	} else {
-		const BTOSemaCall c = bto_sema_call_make(head, skd_agg(SKDArgs){ args, listed + have }, name);
+			SKD_STRING("generic parameter"), skd_slice_length(brackets));
+	} else if (bto_sema_ok(result)) {
+		const SKDArgs args = bto_sema_merge_generic_args(sema, type, brackets, given, scratch);
+		const BTOSemaCall c = bto_sema_call_make(head, args, name);
 		result = bto_sema_specialized(sema, &c, type, true, &instance);
 	}
-cleanup:
 	bto_sema_release(sema, scratch);
 	bto_sema_propagate(result);
 	bto_sema_check_instance(sema, node, instance);
@@ -4885,95 +4963,6 @@ static const SKDType* bto_sema_valued(BTOSema* sema, BTOASTNode* node, const SKD
 	return plain;
 }
 
-static const SKDType* bto_sema_placeholders(BTOSema* sema, const SKDType* type,
-                                            const BTOASTNode* instance, SKDString name,
-                                            SKDBool complain)
-{
-	if (type->kind != SKD_TYPE_KIND_SIG) {
-		return &SKD_TYPE_POISON;
-	} else if (!instance) {
-		return &SKD_TYPE_VOID;
-	}
-	const SKDLength arity = skd_slice_length(bto_sema_params(type));
-	const SKDLength have = bto_ast_count_items(instance, 1);
-	const SKDArgs generics = skd_type_generics(type);
-	SKDLength at = skd_type_static_first(type);
-	SKDBool placeholder = false;
-	if (arity != have) {
-		return bto_sema_complain(complain, bto_sema_report_amount(sema, instance, SKD_NULLPTR, name,
-			SKD_STRING("requires"), arity, SKD_STRING("argument"), have));
-	}
-	for bto_ast_each_part(it, instance, 1) {
-		placeholder = placeholder || it.item->kind == BTO_AST_PLACEHOLDER;
-	}
-	for bto_ast_each_part(it, instance, 1) {
-		const BTOASTNode* const arg = it.item;
-		const SKDBool constant = skd_type_is_const_param_at(type, it.slot);
-		if (constant && arg->kind == BTO_AST_PLACEHOLDER) {
-			const SKDType* const param = skd_slice_addr(generics, at)->type;
-			return bto_sema_complain(complain, bto_sema_report_placeholder(sema, arg, param));
-		} else if (!constant && arg->kind != BTO_AST_PLACEHOLDER) {
-			const SKDType* const error = bto_sema_complain(complain,
-				bto_sema_error(sema, arg, "expected '_' for a run-time parameter"));
-			if (complain && !placeholder) {
-				bto_sema_help(sema, arg->location[0], "remove the '!' to call '{}'", name);
-			}
-			return error;
-		}
-		at += constant;
-	}
-	return &SKD_TYPE_VOID;
-}
-
-// Check the arguments of 'instance' as constants against 'wants', one per slot when given, into
-// 'values'. A placeholder is a run-time parameter and has no value.
-SKD_NOINLINE static const SKDType* bto_sema_instance_args(BTOSema* sema, BTOASTNode* instance,
-                                                          const SKDType* const* wants,
-                                                          SKDArena* scratch, const SKDArg** values)
-{
-	SKDArg* const args = BTO_SEMA_TEMP(sema, scratch, SKDArg, bto_ast_count_items(instance, 1) + 1);
-	const SKDType* result = &SKD_TYPE_VOID;
-	SKDLength n_args = 0;
-	*values = args;
-	for bto_ast_each_part(it, instance, 1) {
-		if (it.item->kind == BTO_AST_PLACEHOLDER) {
-			continue;
-		}
-		const SKDType* const param = wants ? wants[it.slot] : SKD_NULLPTR;
-		const SKDType* const want = param && !skd_type_is_generic(param) ? param : SKD_NULLPTR;
-		SKDArg arg;
-		if (it.item->kind == BTO_AST_SPREAD) {
-			arg = bto_ast_part_arg(&it);
-			arg.type = bto_sema_check_part(sema, &it, want);
-		} else {
-			arg = bto_sema_instance_arg(sema, it.item, want);
-		}
-		args[n_args++] = arg;
-		result = arg.type;
-		bto_sema_propagate(result);
-	}
-	return result;
-}
-
-static SKDArgs bto_sema_merge_generic_args(BTOSema* sema, const SKDType* fn, SKDArgs brackets,
-                                           const SKDArg* values, SKDArena* scratch)
-{
-	const SKDLength n_generics = skd_slice_length(skd_type_generics(fn));
-	SKDArg* const args = BTO_SEMA_TEMP(sema, scratch, SKDArg, n_generics + 1);
-	SKDLength at = skd_type_static_first(fn);
-	for (SKDLength i = 0; i < n_generics; i++) {
-		args[i] = i < skd_slice_length(brackets)
-			? skd_slice_load(brackets, i)
-			: skd_arg_of(SKD_NULLPTR);
-	}
-	for (SKDLength n = values ? skd_slice_length(bto_sema_params(fn)) : 0, k = 0, i = 0; i < n; i++) {
-		if (skd_type_is_const_param_at(fn, i)) {
-			args[at++] = values[k++];
-		}
-	}
-	return skd_agg(SKDArgs){ args, n_generics };
-}
-
 // Functions whose only generics are their 'const' parameters can be passed whole, as a function
 // type with the same 'const' parameters.
 static const SKDType* bto_sema_whole(BTOSema* sema, const SKDType* type) {
@@ -5056,10 +5045,8 @@ static const SKDType* bto_sema_overload_value(BTOSema* sema, BTOASTNode* node, B
 	}
 	chosen = n_overloads == 1 || (instance && fits == 1) ? chosen : SKD_NULLPTR;
 	if (instance && fits != 0) {
-		const SKDType* const* const wants = fits == 1
-			? skd_slice_data(bto_sema_params(chosen->type))
-			: SKD_NULLPTR;
-		result = bto_sema_instance_args(sema, instance, wants, scratch, &values);
+		result = bto_sema_instance_args(sema, instance, fits == 1 ? chosen->type : SKD_NULLPTR,
+			scratch, &values);
 	}
 	if (!chosen && want && want->kind == SKD_TYPE_KIND_SIG && bto_sema_ok(result)) {
 		// The overload is accepted only when it is exactly the wanted type.
@@ -5076,6 +5063,10 @@ static const SKDType* bto_sema_overload_value(BTOSema* sema, BTOASTNode* node, B
 	skd_release_scratch_vec(sema->ctx, refs);
 	const SKDLength n_type_params = chosen ? bto_sema_type_param_count(chosen->type) : 0;
 	const BTOSemaCall c = bto_sema_call_make(node, brackets, name);
+	const SKDType* const whole = !instance && chosen && bto_sema_ok(chosen->type)
+	                          && skd_type_has_consts(chosen->type) && node->count == 0
+		? bto_sema_whole(sema, chosen->type)
+		: SKD_NULLPTR;
 	if (!bto_sema_ok(result)) {
 	} else if (!chosen && instance && fits == 0) {
 		result = bto_sema_error(sema, node, "no overload of '{}' has these 'const' parameters", name);
@@ -5096,20 +5087,18 @@ static const SKDType* bto_sema_overload_value(BTOSema* sema, BTOASTNode* node, B
 		bto_sema_help(sema, at, "give every generic argument, as in '{}![...]'", name);
 	} else if (skd_type_takes_fns(chosen->type)) {
 		result = bto_sema_error(sema, node, "'{}' takes functions and can't be a value", name);
-	} else if (!instance && skd_type_has_consts(chosen->type)
-	        && (node->count != 0 || !bto_sema_whole(sema, chosen->type)))
-	{
+	} else if (!instance && skd_type_has_consts(chosen->type) && !whole) {
 		result = bto_sema_error(sema, node, "'{}' has 'const' parameters and can't be a value", name);
 		bto_sema_help(sema, at, "write '{}!(...)' with '_' for each run-time parameter", name);
-	} else if (!bto_sema_ok(bto_sema_placeholders(sema, chosen->type, instance, name, false))) {
+	} else if (fits == 0) {
 		result = bto_sema_placeholders(sema, chosen->type, instance, name, true);
 	} else if (bto_ast_attr(chosen->node, BTO_ATTR_STAGE)) {
 		result = bto_sema_error(sema, node, "an entry point can't be a value");
 	} else if (n_type_params != node->count) {
 		result = bto_sema_report_amount(sema, c.node, SKD_NULLPTR, c.name, SKD_STRING("has"),
 			n_type_params, SKD_STRING("generic parameter"), skd_slice_length(c.generic_args));
-	} else if (!instance && skd_type_has_consts(chosen->type)) {
-		result = bto_sema_whole(sema, chosen->type);
+	} else if (whole) {
+		result = whole;
 	} else {
 		const SKDArgs args =
 			bto_sema_merge_generic_args(sema, chosen->type, brackets, values, scratch);
