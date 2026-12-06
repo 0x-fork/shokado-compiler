@@ -185,9 +185,8 @@ static const SKDType* feature_type(SKDIRModule* module, SKDContext* ctx, SKDStri
 }
 
 static SKDBool feature_has(const SKDType* type, SKDString name) {
-	const SKDTypeField* const fields = skd_type_struct_fields(type);
-	for (SKDLength n = skd_type_as_struct(type)->n_fields, i = 0; i < n; i++) {
-		if (skd_string_equal(fields[i].name, name)) {
+	for skd_slice_each(const SKDTypeField, field, skd_type_fields(type)) {
+		if (skd_string_equal(field->name, name)) {
 			return true;
 		}
 	}
@@ -198,24 +197,23 @@ static SKDStatus payload_encode(SKDContext* ctx, SKDArena* scratch, const Featur
                                 const SKDType* type, SKDIRFeature* feature)
 {
 	const SKDDiagnostic diag = skd_diagnostic_bare(SKD_STATUS_INVALID);
-	const SKDTypeField* const members = skd_type_struct_fields(type);
-	const SKDLength count = skd_type_as_struct(type)->n_fields;
+	const SKDTypeFields members = skd_type_fields(type);
+	const SKDLength count = skd_slice_length(members);
 	SKDUint8* const bytes = SKD_ALLOC_ARRAY(ctx, &scratch->allocator, SKDUint8, type->size, true);
 	SKDUint64* const lanes = SKD_ALLOC_ARRAY(ctx, &scratch->allocator, SKDUint64, count, true);
 	SKDLength at = 0;
 	if (!bytes || !lanes) {
 		return SKD_STATUS_OOM;
 	}
-	for (SKDLength i = 0; i < count; i++) {
-		const SKDType* const member = members[i].type;
-		const SKDString name = members[i].name;
-		const FeatureField* const field = field_find(fields, feature->name, name);
+	for skd_slice_enumerate(i, members) {
+		const SKDTypeField* const member = skd_slice_addr(members, i);
+		const FeatureField* const field = field_find(fields, feature->name, member->name);
 		if (!field) {
-			skd_report(ctx, diag, "'{}.{}' is not given", feature->name, name);
+			skd_report(ctx, diag, "'{}.{}' is not given", feature->name, member->name);
 			return SKD_STATUS_INVALID;
-		} else if (!value_parse(member, field->value, &lanes[i])) {
-			skd_report(ctx, diag, "expected a value of '{}' for '{}.{}' but found '{}'", member,
-				feature->name, name, field->value);
+		} else if (!value_parse(member->type, field->value, &lanes[i])) {
+			skd_report(ctx, diag, "expected a value of '{}' for '{}.{}' but found '{}'",
+				member->type, feature->name, member->name, field->value);
 			return SKD_STATUS_INVALID;
 		}
 	}

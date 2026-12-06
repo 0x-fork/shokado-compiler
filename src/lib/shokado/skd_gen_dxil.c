@@ -1108,7 +1108,7 @@ static SKDUint64 skd_dxil_sample(SKDDXIL* dxil, const SKDIRInst* inst) {
 	const SKDUint32 i32 = skd_llvmbc_int(gen, 32);
 	const SKDUint32 i1 = skd_llvmbc_int(gen, 1);
 	const SKDUint32 coordinates = skd_type_coordinates(type);
-	const SKDUint32 n_offsets = img->dimensions == 6 ? 0 : img->dimensions;
+	const SKDUint32 n_offsets = skd_type_is_cube(img) ? 0 : img->dimensions;
 	const SKDUint64 at = skd_llvmbc_value(gen, inst, 1);
 	const SKDUint64 undef = skd_llvmbc_constant_undef(gen, f32);
 	const SKDUint64 none = skd_llvmbc_constant_undef(gen, i32);
@@ -1725,10 +1725,9 @@ static SKDUint32 skd_dxil_footprint(const SKDDXIL* dxil, const SKDType* type, SK
 		*align = narrow ? bytes : SKD_MAX(bytes, 4);
 		return SKD_ALIGN(bytes, *align) * skd_type_lanes(t);
 	} else if (t->kind == SKD_TYPE_KIND_STRUCT) {
-		const SKDTypeField* const fields = skd_type_struct_fields(t);
 		*align = 1;
-		for (SKDLength n = skd_type_as_struct(t)->n_fields, i = 0; i < n; i++) {
-			const SKDUint32 bytes = skd_dxil_footprint(dxil, fields[i].type, &inner);
+		for skd_slice_each(const SKDTypeField, field, skd_type_fields(t)) {
+			const SKDUint32 bytes = skd_dxil_footprint(dxil, field->type, &inner);
 			size = SKD_ALIGN(size, inner) + bytes;
 			*align = SKD_MAX(*align, inner);
 		}

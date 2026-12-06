@@ -128,7 +128,7 @@ static SKDBool skd_ir_instance_resolve(SKDIRInstancer* instancer, const SKDType*
 		*instance = resolved.instance;
 		return true;
 	}
-	const SKDBool whole = count == 0 && skd_type_as_sig(signature)->consts != 0;
+	const SKDBool whole = count == 0 && skd_type_has_consts(signature);
 	SKDIRSymbolKind kind;
 	SKDIRFunctions functions;
 	if (count == 0 && !whole) {
@@ -616,7 +616,7 @@ static SKDBool skd_ir_instance_build(SKDIRInstancer* instancer, const SKDIRFunct
 		if (!skd_ir_instance_substitute(instancer, callee.type, at, &type)) {
 			return false;
 		} else if (generic_id == SKD_IR_TEMPLATE_NONE
-		        && skd_type_as_sig(skd_type_sig(type))->consts != 0
+		        && skd_type_has_consts(skd_type_sig(type))
 		        && !skd_ir_instance_fix(instancer, source, inst, at, values, &dropped, &type))
 		{
 			return false;
@@ -1348,8 +1348,8 @@ static void skd_ir_instance_fill_feature(SKDIRInstantiation* job, SKDIRGlobal* g
 	SKDContext* const ctx = job->ctx;
 	const SKDType* const type = global->symbol.type;
 	const SKDString name = global->symbol.name;
-	const SKDTypeField* const fields = skd_type_struct_fields(type);
-	const SKDLength n_fields = skd_type_as_struct(type)->n_fields;
+	const SKDTypeFields fields = skd_type_fields(type);
+	const SKDLength n_fields = skd_slice_length(fields);
 	const SKDUint64 n_bytes = skd_slice_length(payload);
 	const SKDAllocator* const allocator = &job->module->arena.allocator;
 	SKDLength at = 0;
@@ -1358,11 +1358,11 @@ static void skd_ir_instance_fill_feature(SKDIRInstantiation* job, SKDIRGlobal* g
 	}
 	SKDUint64* const lanes = SKD_ALLOC_ARRAY(ctx, allocator, SKDUint64, n_fields, false);
 	skd_const_load(type, skd_slice_data(payload), lanes, &at);
-	for (SKDLength i = 0; i < n_fields; i++) {
-		const SKDType* const field = fields[i].type;
-		if (!skd_ir_instance_has_value(field, lanes[i])) {
+	for skd_slice_enumerate(i, fields) {
+		const SKDTypeField* const field = skd_slice_addr(fields, i);
+		if (!skd_ir_instance_has_value(field->type, lanes[i])) {
 			skd_fail(ctx, SKD_STATUS_INVALID, "expected a value of '{}' for '{}.{}' but found {}",
-				field, name, fields[i].name, lanes[i]);
+				field->type, name, field->name, lanes[i]);
 		}
 	}
 	global->data = skd_agg(SKDIRImms){ lanes, n_fields };

@@ -633,7 +633,7 @@ static SKDUint32 skd_spirv_image(SKDSPIRV* spirv, const SKDType* type, SKDUint32
 {
 	const SKDTypeImage* const img = skd_type_as_image(type);
 	const SKDBool sampled = !skd_type_is_image(type);
-	const SKDBool cube = img->dimensions == 6;
+	const SKDBool cube = skd_type_is_cube(img);
 	const SKDUint32 texel = skd_spirv_scalar(spirv, skd_type_texel(type), SKD_SPV_NO_LAYOUT);
 	const SKDBool layered = skd_type_is_layered(img);
 	const SKDBool multisampled = skd_type_is_multisampled(img);
@@ -723,8 +723,8 @@ static void skd_spirv_decorate_matrix(SKDSPIRV* spirv, SKDUint32 id, SKDUint32 m
 }
 
 static SKDUint32 skd_spirv_struct(SKDSPIRV* spirv, const SKDType* type, SKDSPIRVLayout layout) {
-	const SKDTypeField* const fields = skd_type_struct_fields(type);
-	const SKDLength count = skd_type_as_struct(type)->n_fields;
+	const SKDTypeFields fields = skd_type_fields(type);
+	const SKDLength count = skd_slice_length(fields);
 	const SKDSPIRVStruct* const found = skd_spirv_find_struct(spirv, type, layout);
 	SKDUint32 members[SKD_IR_LIMIT + 1] = { 0 };
 	SKDSPIRVStruct entry = { 0, 0, false };
@@ -733,17 +733,18 @@ static SKDUint32 skd_spirv_struct(SKDSPIRV* spirv, const SKDType* type, SKDSPIRV
 	} else if (count > SKD_COUNTOF(members)) {
 		return skd_spirv_fail(spirv, "this struct has too many fields for SPIR-V");
 	}
-	for (SKDLength i = 0; i < count; i++) {
-		members[i] = skd_spirv_type(spirv, fields[i].type, layout);
+	for skd_slice_enumerate(i, fields) {
+		members[i] = skd_spirv_type(spirv, skd_slice_addr(fields, i)->type, layout);
 	}
 	// Structs may repeat in SPIR-V. The layout is part of the key, and laid-out structs get IDs and
 	// decorations apart from structs with no layout.
 	entry.id = skd_spirv_intern(spirv, layout, SKD_SPV_OP_TYPE_STRUCT, members, count, false);
 	const SKDBool undecorated = skd_spirv_mark_decorated(spirv, layout, entry.id, SKD_SPV_OFFSET);
-	for (SKDLength i = 0; i < count; i++) {
-		const SKDType* const field = fields[i].type;
+	for skd_slice_enumerate(i, fields) {
+		const SKDTypeField* const member = skd_slice_addr(fields, i);
+		const SKDType* const field = member->type;
 		if (undecorated) {
-			const SKDUint64 offset = fields[i].offset;
+			const SKDUint64 offset = member->offset;
 			skd_spirv_member_decorate(spirv, entry.id, i, SKD_SPV_OFFSET, offset, 1);
 			skd_spirv_decorate_matrix(spirv, entry.id, i, field);
 		}
@@ -863,7 +864,7 @@ static SKDUint32 skd_spirv_operand(SKDSPIRV* spirv, const SKDIRInst* inst, SKDLe
 	if (skd_ir_is_literal_at(inst, index)) {
 		const SKDIRLiteral literal =
 			skd_ir_operand_literal(spirv->base.module, spirv->base.function, inst, index);
-		return skd_spirv_imm(spirv, skd_type_as_scalar(skd_type_underlying(literal.type))->scalar,
+		return skd_spirv_imm(spirv, skd_type_scalar_of(literal.type),
 			literal.imm);
 	}
 	const SKDSPIRVValue* const record = &spirv->values[skd_ir_index(inst, index)];
@@ -1232,7 +1233,7 @@ static SKDSPIRVIndex skd_spirv_index_of(SKDSPIRV* spirv, const SKDIRInst* inst, 
 	const SKDUint64 length = skd_type_is_unsized(type) ? 0x100000000u : skd_type_length(type);
 	const SKDIRLiteral literal =
 		skd_ir_operand_literal(spirv->base.module, spirv->base.function, inst, at);
-	SKDScalarType scalar = skd_type_as_scalar(skd_type_underlying(literal.type))->scalar;
+	SKDScalarType scalar = skd_type_scalar_of(literal.type);
 	scalar.kind = SKD_SCALAR_KIND_UINT;
 	if (literal.imm < length) {
 		return skd_agg(SKDSPIRVIndex){ 1, (SKDUint32)literal.imm, 0, 0 };

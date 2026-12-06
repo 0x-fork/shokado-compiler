@@ -637,7 +637,7 @@ static SKDUint32 skd_llvmbc_lower_struct(SKDLLVMBCGen* gen, const SKDType* type)
 }
 
 static SKDBool skd_llvmbc_in_buffer(const SKDType* reference) {
-	const SKDSpace space = skd_type_as_space(skd_type_space_of(reference))->space;
+	const SKDSpace space = skd_type_ref_space(reference);
 	return space == SKD_SPACE_STORAGE || space == SKD_SPACE_CONSTANT;
 }
 
@@ -659,7 +659,7 @@ static SKDUint32 skd_llvmbc_lower_kind(SKDLLVMBCGen* gen, const SKDType* type) {
 		return skd_llvmbc_lower_struct(gen, type);
 	} else if (type->kind == SKD_TYPE_KIND_REF) {
 		const SKDType* const target = skd_type_nonref(type);
-		const SKDSpace space = skd_type_as_space(skd_type_space_of(type))->space;
+		const SKDSpace space = skd_type_ref_space(type);
 		const SKDType* const held = skd_type_is_unsized(target) ? skd_type_elem(target) : target;
 		const SKDBool buffer = skd_llvmbc_in_buffer(type);
 		const SKDUint32 pointee = buffer ? skd_llvmbc_int(gen, 8) : skd_llvmbc_lower(gen, held);
@@ -1708,7 +1708,7 @@ static SKDUint64 skd_llvmbc_variable(SKDLLVMBCGen* gen, SKDUint32 index, const S
 	skd_llvmbc_append_number(gen, index);
 	variable.length = skd_vec_length(gen->names) - variable.name;
 	variable.pointer = skd_llvmbc_lower(gen, type);
-	variable.space = gen->target->address_spaces[skd_type_as_space(skd_type_space_of(type))->space];
+	variable.space = gen->target->address_spaces[skd_type_ref_space(type)];
 	variable.align = skd_type_natural(target);
 	skd_vec_push(ctx, gen->variables, variable);
 	const SKDLength last = skd_vec_length(gen->variables) - 1;

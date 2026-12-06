@@ -39,6 +39,7 @@ typedef struct SKDTypeKindRow       SKDTypeKindRow;
 typedef struct SKDImageDimensionRow SKDImageDimensionRow;
 
 typedef SKDSlice(const SKDType*)  SKDTypes;
+typedef SKDSlice(SKDTypeField)    SKDTypeFields;
 typedef SKDSlice(SKDEnumerator)   SKDEnums;
 typedef SKDSlice(SKDRange)        SKDRanges;
 typedef SKDSlice(SKDArg)          SKDArgs;
@@ -475,6 +476,10 @@ SKD_INLINE const SKDTypeField* skd_type_struct_fields_(const SKDTypeStruct* s) {
 	return SKD_TYPE_TRAILING(s, const SKDTypeField);
 }
 
+SKD_INLINE SKDTypeFields skd_type_fields_(const SKDTypeStruct* s) {
+	return skd_agg(SKDTypeFields){ (SKDTypeField*)skd_type_struct_fields_(s), s->n_fields };
+}
+
 SKD_INLINE const SKDEnumerator* skd_type_enum_items_(const SKDTypeEnum* e) {
 	return SKD_TYPE_TRAILING(e, const SKDEnumerator);
 }
@@ -596,6 +601,10 @@ SKD_INLINE SKDBool skd_type_is_multisampled_(const SKDTypeImage* img) {
 	return (img->base.flags & SKD_TYPE_IMAGE_MULTISAMPLED) != 0;
 }
 
+SKD_INLINE SKDBool skd_type_is_cube_(const SKDTypeImage* img) {
+	return img->dimensions == 6;
+}
+
 SKD_INLINE SKDBool skd_type_is_mipmapped_(const SKDType* type) {
 	return type->kind == SKD_TYPE_KIND_IMAGE && !skd_type_is_image_(type)
 	    && !skd_type_is_multisampled_(skd_type_as_image(type));
@@ -686,6 +695,10 @@ SKD_INLINE const SKDType* skd_type_space_of_(const SKDTypeRef* ref) {
 	return ref->parts[1];
 }
 
+SKD_INLINE SKDSpace skd_type_ref_space_(const SKDTypeRef* ref) {
+	return skd_type_as_space(ref->parts[1])->space;
+}
+
 SKD_INLINE SKDBool skd_type_in_(const SKDType* type, SKDSpace space) {
 	if (type->kind != SKD_TYPE_KIND_REF) {
 		return false;
@@ -737,6 +750,10 @@ SKD_INLINE SKDTypes skd_type_results_(const SKDTypeSig* sig) {
 	return sig->result->kind == SKD_TYPE_KIND_TUPLE
 		? skd_type_tuple_types_(skd_type_as_tuple(sig->result))
 		: skd_agg(SKDTypes){ (const SKDType**)&sig->result, 1 };
+}
+
+SKD_INLINE SKDBool skd_type_has_consts_(const SKDType* type) {
+	return type->kind == SKD_TYPE_KIND_SIG && skd_type_as_sig(type)->consts != 0;
 }
 
 SKD_INLINE SKDBool skd_type_is_const_param_at_(const SKDTypeSig* sig, SKDLength index) {
@@ -1096,11 +1113,13 @@ SKD_INLINE SKDUint64 skd_layout_offset(const SKDType* type, SKDLength index) {
 #define skd_type_param_type(x)             skd_type_param_type_(skd_type_as_param(x))
 #define skd_type_fn_args(x)                skd_type_fn_args_(skd_type_as_fn(x))
 #define skd_type_struct_fields(x)          skd_type_struct_fields_(skd_type_as_struct(x))
+#define skd_type_fields(x)                 skd_type_fields_(skd_type_as_struct(x))
 #define skd_type_input(x, i, c)            skd_type_input_(skd_type_as_struct(x), (i), (c))
 #define skd_type_enum_items(x)             skd_type_enum_items_(skd_type_as_enum(x))
 #define skd_type_enums(x)                  skd_type_enums_(skd_type_as_enum(x))
 #define skd_type_domain_ranges(x)          skd_type_domain_ranges_(skd_type_as_domain(x))
 #define skd_type_space_of(x)               skd_type_space_of_(skd_type_as_ref(x))
+#define skd_type_ref_space(x)              skd_type_ref_space_(skd_type_as_ref(x))
 #define skd_type_key(x)                    skd_type_key_(skd_type_as_keyed(x))
 #define skd_type_count_arg(x)              skd_type_count_arg_(skd_type_as_counted(x))
 #define skd_type_has_count(x)              skd_type_has_count_(skd_type_as_counted(x))
@@ -1109,6 +1128,7 @@ SKD_INLINE SKDUint64 skd_layout_offset(const SKDType* type, SKDLength index) {
 #define skd_type_image_arg(x, i)           skd_type_image_arg_(skd_type_as_image(x), (i))
 #define skd_type_is_layered(x)             skd_type_is_layered_(skd_type_as_image(x))
 #define skd_type_is_multisampled(x)        skd_type_is_multisampled_(skd_type_as_image(x))
+#define skd_type_is_cube(x)                skd_type_is_cube_(skd_type_as_image(x))
 #define skd_type_texel_type(x)             skd_type_texel_type_(skd_type_as_image(x))
 #define skd_type_texel(x)                  skd_type_texel_(skd_type_as_image(x))
 #define skd_type_layers(x)                 skd_type_layers_(skd_type_as_image(x))
@@ -1164,6 +1184,7 @@ SKD_INLINE SKDUint64 skd_layout_offset(const SKDType* type, SKDLength index) {
 #define skd_type_is_shared(x)              skd_type_is_shared_(skd_type_up(x))
 #define skd_type_underlying(x)             skd_type_underlying_(skd_type_up(x))
 #define skd_type_sig(x)                    skd_type_sig_(skd_type_up(x))
+#define skd_type_has_consts(x)             skd_type_has_consts_(skd_type_up(x))
 #define skd_type_takes_fns(x)              skd_type_takes_fns_(skd_type_up(x))
 #define skd_type_lanes(x)                  skd_type_lanes_(skd_type_up(x))
 #define skd_type_part_count(x)             skd_type_part_count_(skd_type_up(x))

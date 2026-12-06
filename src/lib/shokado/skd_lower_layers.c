@@ -88,7 +88,7 @@ static SKDIROperand skd_lower_layers_coordinate(SKDLowerLayers* layers, SKDLower
 			? skd_ir_literal_of(lane, imm)
 			: skd_lower_insert_cast(pass, at, SKD_IR_CONVERT, lane, layer, &SKD_TYPE_I32);
 	}
-	if (!texel || skd_type_as_image(image)->dimensions != 6) {
+	if (!texel || !skd_type_is_cube(image)) {
 		const SKDType* const vector =
 			skd_lower_intern_vector(pass, skd_type_as_scalar(lane)->scalar, lanes + 1);
 		return skd_lower_insert(pass, at, SKD_IR_CONSTRUCT, vector, operands, 2);

@@ -11,7 +11,7 @@ struct SKDLowerCubes {
 };
 
 static SKDBool skd_lower_cubes_is(const SKDType* type) {
-	return skd_type_is_image(type) && skd_type_as_image(type)->dimensions == 6;
+	return skd_type_is_image(type) && skd_type_is_cube(type);
 }
 
 static const SKDType* skd_lower_cubes_type(SKDLowerCubes* cubes, const SKDType* type) {

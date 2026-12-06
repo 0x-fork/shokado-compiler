@@ -912,11 +912,10 @@ static SKDBool skd_ir_verify_leaves(const SKDType* type, const SKDUint64* values
 }
 
 static SKDBool skd_ir_verify_inputs(const SKDType* type) {
-	const SKDTypeField* const fields = skd_type_struct_fields(type);
 	SKDUint32 context = 0;
-	for (SKDLength n = skd_type_as_struct(type)->n_fields, i = 0; i < n; i++) {
+	for skd_slice_enumerate(i, skd_type_fields(type)) {
 		if (skd_type_input(type, i, &context)
-		 && !skd_ir_context_fits((SKDIRContext)context, fields[i].type))
+		 && !skd_ir_context_fits((SKDIRContext)context, skd_type_struct_fields(type)[i].type))
 		{
 			return false;
 		}
@@ -925,11 +924,10 @@ static SKDBool skd_ir_verify_inputs(const SKDType* type) {
 }
 
 static SKDBool skd_ir_verify_feature(const SKDType* type) {
-	const SKDTypeField* const fields = skd_type_struct_fields(type);
-	for (SKDLength n = skd_type_as_struct(type)->n_fields, i = 0; i < n; i++) {
-		const SKDType* const part = fields[i].type;
-		const SKDBool flag = part->kind == SKD_TYPE_KIND_SCALAR && skd_type_is_bool(part);
-		if (!flag && !skd_type_is_key(part)) {
+	for skd_slice_each(const SKDTypeField, field, skd_type_fields(type)) {
+		const SKDBool flag = field->type->kind == SKD_TYPE_KIND_SCALAR
+		                  && skd_type_is_bool(field->type);
+		if (!flag && !skd_type_is_key(field->type)) {
 			return false;
 		}
 	}
@@ -1016,14 +1014,12 @@ static SKDBool skd_ir_verify_enum_names(const SKDType* enumeration) {
 }
 
 static SKDBool skd_ir_verify_field_names(const SKDType* structure) {
-	const SKDTypeStruct* const s = skd_type_as_struct(structure);
-	const SKDTypeField* const fields = skd_type_struct_fields(s);
-	for (SKDLength i = 0; i < s->n_fields; i++) {
-		if (!skd_ir_verify_is_identifier(fields[i].name)) {
+	for skd_slice_each(const SKDTypeField, field, skd_type_fields(structure)) {
+		if (!skd_ir_verify_is_identifier(field->name)) {
 			return false;
 		}
 	}
-	return skd_ir_verify_is_name(s->name);
+	return skd_ir_verify_is_name(skd_type_nominal_name(structure));
 }
 
 static SKDBool skd_ir_verify_first(const SKDTypeKindRow* row, const SKDType* first) {

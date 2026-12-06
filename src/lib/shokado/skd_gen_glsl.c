@@ -343,7 +343,7 @@ static void skd_glsl_insert_name(SKDGLSL* glsl, const void* key, SKDString name)
 static void skd_glsl_field(const SKDGLSL* glsl, SKDStream* stream, const SKDType* type,
                            SKDLength index)
 {
-	const SKDString name = skd_type_struct_fields(type)[index].name;
+	const SKDString name = skd_type_name(type, index);
 	SKDLength end = skd_string_length(name);
 	for (; end > 0 && skd_char_is_digit(skd_slice_load(name, end - 1)); end--) {
 	}
@@ -454,7 +454,7 @@ static void skd_glsl_name_type(SKDGLSL* glsl, const SKDType* type) {
 		return;
 	}
 	SKDStream* const types = glsl->types;
-	const SKDString name = skd_glsl_choose_name(glsl, skd_type_as_struct(type)->name, 0);
+	const SKDString name = skd_glsl_choose_name(glsl, skd_type_nominal_name(type), 0);
 	skd_glsl_insert_name(glsl, type, name);
 	skd_fmt(types, "struct {} {{\n", name);
 	for (SKDLength n = skd_type_length(type), i = 0; i < n; i++) {
@@ -876,7 +876,7 @@ static void skd_glsl_sample(SKDGLSL* glsl, SKDStream* stream, const SKDIRInst* i
 	const SKDLength bias = skd_ir_image_operand(inst, SKD_IR_IMAGE_BIAS);
 	const SKDUint32 bits = skd_ir_index(inst, mask);
 	const SKDType* const image = skd_glsl_type_of(glsl, skd_ir_index(inst, 0));
-	const SKDBool cube = skd_type_as_image(image)->dimensions == 6;
+	const SKDBool cube = skd_type_is_cube(image);
 	const SKDBool layered = skd_type_is_layered(image);
 	const SKDUint32 lanes = skd_type_coordinates(image) + layered;
 	const SKDBool clamped = (bits & SKD_IR_IMAGE_CLAMP) != 0;
@@ -1834,7 +1834,7 @@ static void skd_glsl_images(SKDGLSL* glsl) {
 		if (es) {
 			if (image->dimensions == 1) {
 				skd_glsl_fail(glsl, "GLSL ES has no 1D images or textures");
-			} else if (skd_type_is_layered(image) && image->dimensions == 6) {
+			} else if (skd_type_is_layered(image) && skd_type_is_cube(image)) {
 				skd_glsl_fail(glsl, "GLSL ES 3.10 has no layered cubes");
 			} else if (skd_type_is_multisampled(image) && !sampled) {
 				skd_glsl_fail(glsl, "GLSL ES has no multisampled images");

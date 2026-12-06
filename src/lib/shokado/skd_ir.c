@@ -3653,16 +3653,16 @@ static void skd_ir_print_alias(SKDStream* stream, const SKDIRAlias* alias) {
 	const SKDType* const type = alias->symbol.type;
 	skd_fmt(stream, "type {} = ", alias->symbol.name);
 	if (type->kind == SKD_TYPE_KIND_STRUCT) {
-		const SKDTypeField* const fields = skd_type_struct_fields(type);
 		SKDUint32 builtin = 0;
 		skd_fmt(stream, "struct {} {{", type);
-		for (SKDLength n = skd_type_length(type), i = 0; i < n; i++) {
+		for skd_slice_enumerate(i, skd_type_fields(type)) {
+			const SKDTypeField* const field = skd_slice_addr(skd_type_fields(type), i);
 			const SKDString comma = i ? SKD_STRING(",") : SKD_STRING("");
 			skd_stream_print(stream, comma);
 			if (skd_type_input(type, i, &builtin)) {
 				skd_fmt(stream, " [[context({})]]", builtin);
 			}
-			skd_fmt(stream, " {}: {}", fields[i].name, fields[i].type);
+			skd_fmt(stream, " {}: {}", field->name, field->type);
 		}
 		skd_stream_print(stream, SKD_STRING(" }"));
 	} else if (type->kind == SKD_TYPE_KIND_ENUM) {

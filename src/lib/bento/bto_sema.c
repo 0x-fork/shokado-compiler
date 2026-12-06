@@ -727,8 +727,7 @@ static SKDBool bto_sema_fits(const BTOASTNode* literal, const SKDType* type, SKD
 		}
 		return kinds != 0;
 	} else if (literal->op == BTO_TOKEN_LIT_FLOAT) {
-		return type->kind == SKD_TYPE_KIND_SCALAR
-		    && skd_type_as_scalar(type)->scalar.kind == SKD_SCALAR_KIND_FLOAT;
+		return type->kind == SKD_TYPE_KIND_SCALAR && skd_type_is_float(type);
 	} else if (type->kind != SKD_TYPE_KIND_SCALAR || !bto_ast_literal(literal)->fits) {
 		return false;
 	}
@@ -2096,8 +2095,7 @@ SKD_NOINLINE static const SKDType* bto_sema_image_type(BTOSema* sema, BTOASTNode
 	const SKDType* const checked = bto_sema_join(ranged, args[1].type);
 	bto_sema_propagate(checked);
 	const SKDBool fits = scalar->kind == SKD_TYPE_KIND_SCALAR
-		? skd_type_as_scalar(scalar)->scalar.bits == 32
-		  && skd_type_as_scalar(scalar)->scalar.kind != SKD_SCALAR_KIND_BOOL
+		? skd_type_as_scalar(scalar)->scalar.bits == 32 && !skd_type_is_bool(scalar)
 		: bto_sema_scalar_like(scalar, SKD_KINDS_NUMBER);
 	if (!fits) {
 		return bto_sema_error(sema, elem, "an image's texels are f32, i32 or u32, not '{}'", scalar);
@@ -2658,9 +2656,8 @@ static void bto_sema_check_laid_out(BTOSema* sema, const BTOASTNode* written, co
 
 static void bto_sema_check_instance(BTOSema* sema, const BTOASTNode* node, const SKDType* instance)
 {
-	const SKDTypeField* const fields = skd_type_struct_fields(instance);
-	for (SKDLength n = skd_type_as_struct(instance)->n_fields, i = 0; i < n; i++) {
-		bto_sema_check_laid_out(sema, node, fields[i].type, skd_type_layout(instance));
+	for skd_slice_each(const SKDTypeField, field, skd_type_fields(instance)) {
+		bto_sema_check_laid_out(sema, node, field->type, skd_type_layout(instance));
 	}
 }
 
@@ -3779,8 +3776,8 @@ static SKDString bto_sema_site_name(const BTOSemaEdge* edge, BTOSemaBuffer* buff
 		return bto_ast_ref(edge->callee)->name;
 	} else if (site->kind == BTO_AST_FIELD_EXPR) {
 		const SKDType* const base = skd_type_nonref(bto_ast_child(site, 0)->resolved);
-		const SKDString field = skd_type_struct_fields(base)[bto_ast_ref(site)->index].name;
-		skd_fmt(bto_sema_stream(buffer), "{}.{}", skd_type_as_struct(base)->name, field);
+		const SKDString field = skd_type_name(base, bto_ast_ref(site)->index);
+		skd_fmt(bto_sema_stream(buffer), "{}.{}", skd_type_nominal_name(base), field);
 		return bto_sema_text(buffer);
 	} else if (site->kind == BTO_AST_KILL || site->kind == BTO_AST_DEMOTE) {
 		return BTO_AST_KINDS[(BTOASTKind)site->kind].text;
@@ -5166,7 +5163,7 @@ static const SKDType* bto_sema_overload_value(BTOSema* sema, BTOASTNode* node, B
 		bto_sema_help(sema, at, "give every generic argument, as in '{}![...]'", name);
 	} else if (skd_type_takes_fns(chosen->type)) {
 		result = bto_sema_error(sema, node, "'{}' takes functions and can't be a value", name);
-	} else if (!instance && skd_type_as_sig(chosen->type)->consts != 0
+	} else if (!instance && skd_type_has_consts(chosen->type)
 	        && (node->count != 0 || !bto_sema_whole(sema, chosen->type)))
 	{
 		result = bto_sema_error(sema, node, "'{}' has 'const' parameters and can't be a value", name);
@@ -5178,7 +5175,7 @@ static const SKDType* bto_sema_overload_value(BTOSema* sema, BTOASTNode* node, B
 	} else if (n_type_params != node->count) {
 		result = bto_sema_report_amount(sema, c.node, SKD_NULLPTR, c.name, SKD_STRING("has"),
 			n_type_params, SKD_STRING("generic parameter"), skd_slice_length(c.generic_args));
-	} else if (!instance && skd_type_as_sig(chosen->type)->consts != 0) {
+	} else if (!instance && skd_type_has_consts(chosen->type)) {
 		result = bto_sema_whole(sema, chosen->type);
 	} else {
 		const SKDArgs args =
@@ -5250,7 +5247,7 @@ SKD_NOINLINE static const SKDType* bto_sema_ident(BTOSema* sema, BTOASTNode* nod
 		const SKDType* const error =
 			bto_sema_report_sort(sema, node, SKD_STRING("a value"), noun, name, type);
 		if (symbol->kind == BTO_SEMA_FEATURE && skd_type_length(type) != 0) {
-			const SKDString field = skd_type_struct_fields(type)[0].name;
+			const SKDString field = skd_type_name(type, 0);
 			bto_sema_help(sema, node->location[0], "read one of its fields, as in '{}.{}'", name, field);
 		}
 		return error;
@@ -5405,7 +5402,7 @@ SKD_NOINLINE static const SKDType* bto_sema_texel_type(BTOSema* sema, BTOASTNode
 		: SKD_STRING("coordinates");
 	const SKDUint64 want = (SKDUint64)dimensions;
 	const SKDUint64 have = (SKDUint64)count;
-	if (!storage && img->dimensions == 6) {
+	if (!storage && skd_type_is_cube(img)) {
 		return bto_sema_error(sema, node, "a '{}' has no texels to read by coordinate", image);
 	} else if (count == dimensions + 1 && storage) {
 		return bto_sema_error_note(sema, node, "storage images are read at the level of their binding",

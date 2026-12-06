@@ -363,9 +363,9 @@ static SKDBool main_reflect(Suite* suite, MainShaders* shaders, const SKDIRFunct
 		                             && skd_type_texel(type).kind == SKD_SCALAR_KIND_UINT;
 		const SKDBool image = (storage && use == MAIN_IMAGE) || unsigned_texels;
 		const SKDBool sampled = binding.kind == SKD_IR_BIND_TEXTURE && skd_type_is_sampled(type)
-		                     && (img->dimensions == 2 || img->dimensions == 6)
+		                     && (img->dimensions == 2 || skd_type_is_cube(img))
 		                     && main_is_f32(img->texel, 1);
-		const SKDBool cube = sampled && img->dimensions == 6;
+		const SKDBool cube = sampled && skd_type_is_cube(img);
 		const SKDBool layered = sampled && skd_type_is_layered(img);
 		static const RHIViewType VIEW_TYPES[2][2] = {
 			{ RHI_VIEW_TYPE_2D, RHI_VIEW_TYPE_2D_ARRAY }, { RHI_VIEW_TYPE_CUBE, RHI_VIEW_TYPE_CUBE_ARRAY }
