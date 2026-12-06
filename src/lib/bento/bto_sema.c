@@ -4579,9 +4579,11 @@ static const SKDType* bto_sema_apply(BTOSema* sema, const BTOSemaCall* c, BTOAST
                                      const SKDType* instance, SKDBool chosen)
 {
 	bto_ast_expr(c->node)->target = fn;
-	const SKDType* result = bto_sema_check_call(sema, c, fn, signature, chosen);
+	const SKDType* result =
+		bto_sema_join(instance, bto_sema_check_call(sema, c, fn, signature, chosen));
 	if (type) {
-		result = bto_sema_then(result, bto_sema_specialize_const_args(sema, c, fn, type, &instance));
+		result = bto_sema_then(bto_sema_join(type, result),
+			bto_sema_specialize_const_args(sema, c, fn, type, &instance));
 	}
 	bto_sema_annotate(sema, bto_ast_child(c->node, 0), instance);
 	bto_sema_propagate(result);
