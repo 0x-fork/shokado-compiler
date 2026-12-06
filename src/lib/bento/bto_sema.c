@@ -536,6 +536,14 @@ static SKDBool bto_sema_nest(BTOSema* sema, const BTOASTNode* node) {
 	return true;
 }
 
+static const SKDType* bto_sema_unnest(BTOSema* sema, const SKDType* type) {
+	sema->depth--;
+	return type;
+}
+
+#define bto_sema_nested(sema, node, expr) \
+	(bto_sema_nest((sema), (node)) ? bto_sema_unnest((sema), (expr)) : &SKD_TYPE_POISON)
+
 static const SKDType* bto_sema_report_mismatch(BTOSema* sema, const BTOASTNode* node,
                                                const SKDType* want, const SKDType* have)
 {
@@ -1386,16 +1394,11 @@ SKD_NOINLINE static const SKDType* bto_sema_find_type(BTOSema* sema, BTOASTNode*
 }
 
 static const SKDType* bto_sema_check_natural(BTOSema* sema, BTOASTNode* node, SKDUint64* value) {
-	*value = 0;
-	if (!bto_sema_nest(sema, node)) {
-		return node->resolved;
-	}
-	const SKDType* const type = node->kind == BTO_AST_GENERIC
+	const SKDType* const type = bto_sema_nested(sema, node, node->kind == BTO_AST_GENERIC
 		? bto_sema_error(sema, node,
 			"only a count in the type of a parameter can be bound with 'const'")
-		: bto_sema_constant(sema, node, &SKD_TYPE_U32);
+		: bto_sema_constant(sema, node, &SKD_TYPE_U32));
 	*value = bto_sema_ok(type) ? *skd_slice_data(node->constant->values) : 0;
-	sema->depth--;
 	return type;
 }
 
@@ -2326,11 +2329,10 @@ static const SKDType* bto_sema_type(BTOSema* sema, BTOASTNode* node) {
 	const SKDBool unsized = bto_sema_has(sema, BTO_SEMA_UNSIZED);
 	bto_sema_mark(sema, BTO_SEMA_UNSIZED, false);
 	// A type node already resolved to poison was reported the first time it was checked.
-	if (node->resolved == &SKD_TYPE_POISON || !bto_sema_nest(sema, node)) {
+	if (node->resolved == &SKD_TYPE_POISON) {
 		return node->resolved;
 	}
-	const SKDType* const type = bto_sema_type_of(sema, node, unsized);
-	sema->depth--;
+	const SKDType* const type = bto_sema_nested(sema, node, bto_sema_type_of(sema, node, unsized));
 	return bto_sema_annotate(sema, node, bto_sema_limit(sema, node, type));
 }
 
@@ -3075,13 +3077,10 @@ static const SKDType* bto_sema_domain_value(BTOSema* sema, BTOASTNode* literal,
                                             const SKDType* domain)
 {
 	const SKDType* const underlying = skd_type_underlying(domain);
-	if (!bto_sema_nest(sema, literal)) {
-		return literal->resolved;
-	}
-	const SKDType* const checked = bto_sema_check(sema, literal, underlying, literal->resolved);
-	const SKDType* const folded = bto_sema_then(checked, bto_sema_fold(sema, literal));
+	const SKDType* const folded = bto_sema_nested(sema, literal,
+		bto_sema_then(bto_sema_check(sema, literal, underlying, literal->resolved),
+			bto_sema_fold(sema, literal)));
 	SKDUint64 position = 0;
-	sema->depth--;
 	bto_sema_propagate(folded);
 	const SKDUint64 value = *skd_slice_data(literal->constant->values);
 	if (!skd_type_domain_find(domain, value, &position)) {
@@ -4515,8 +4514,7 @@ SKD_NOINLINE static const SKDType* bto_sema_check_call(BTOSema* sema, const BTOS
 	result = bto_sema_then(result, bto_sema_check_const_call(sema, c, fn, instance));
 	result = bto_sema_then(result, bto_sema_check_overlap(sema, c, instance));
 	result = bto_sema_then(result, bto_sema_check_const_args(sema, c, instance));
-	sema->depth--;
-	return result;
+	return bto_sema_unnest(sema, result);
 }
 
 static SKDBool bto_sema_folds_call(const BTOASTNode* call, const BTOASTNode* fn,
@@ -4602,8 +4600,7 @@ SKD_NOINLINE static const SKDType* bto_sema_resolve_call(BTOSema* sema, const BT
 		bto_ast_expr(bto_ast_child(c->node, 0))->target = chosen->node;
 		result = bto_sema_apply(sema, c, chosen->node, chosen->type, instance, instance, true);
 	}
-	sema->depth--;
-	return result;
+	return bto_sema_unnest(sema, result);
 }
 
 static SKDBool bto_sema_is_spreadable(const SKDType* type) {
@@ -4618,13 +4615,10 @@ SKD_NOINLINE static const SKDType* bto_sema_spread_operand(BTOSema* sema, BTOAST
                                                            const SKDType* elem)
 {
 	BTOASTNode* const operand = bto_ast_child(spread, 0);
-	if (!bto_sema_nest(sema, spread)) {
-		return spread->resolved;
-	}
-	const SKDType* const type = operand->kind == BTO_AST_RANGE
+	const SKDType* const type = bto_sema_nested(sema, spread, operand->kind == BTO_AST_RANGE
 		? bto_sema_range(sema, operand, elem)
-		: bto_sema_result(sema, operand);
-	sema->depth--;
+		: bto_sema_result(sema, operand));
+	bto_sema_propagate(type);
 	if (!bto_sema_is_spreadable(type)) {
 		return bto_sema_error(sema, spread, "'{}' cannot be spread", type);
 	}
@@ -5083,12 +5077,8 @@ SKD_NOINLINE static const BTOSemaSymbol* bto_sema_choose_value(BTOSema* sema, BT
 		node, parts, skd_slice_data(params), n_params, deduced, wanted,
 		{ SKD_NULLPTR, SKD_NULLPTR }, bto_ast_ref(node)->name
 	};
-	if (!bto_sema_nest(sema, node)) {
-		return SKD_NULLPTR;
-	}
-	const SKDType* const choice =
-		bto_sema_choose(sema, &c, fitting, n_fitting, false, &found, &instance);
-	sema->depth--;
+	const SKDType* const choice = bto_sema_nested(sema, node,
+		bto_sema_choose(sema, &c, fitting, n_fitting, false, &found, &instance));
 	return bto_sema_ok(choice) ? found : SKD_NULLPTR;
 }
 
@@ -5196,12 +5186,7 @@ SKD_NOINLINE static const SKDType* bto_sema_function_value(BTOSema* sema, BTOAST
                                                            BTOASTNode* instance,
                                                            const SKDType* want)
 {
-	if (!bto_sema_nest(sema, node)) {
-		return node->resolved;
-	}
-	const SKDType* const value = bto_sema_overload_value(sema, node, instance, want);
-	sema->depth--;
-	return value;
+	return bto_sema_nested(sema, node, bto_sema_overload_value(sema, node, instance, want));
 }
 
 SKD_NOINLINE static const SKDType* bto_sema_instance(BTOSema* sema, BTOASTNode* node,
@@ -5755,8 +5740,7 @@ SKD_NOINLINE static const SKDType* bto_sema_check_key_value(BTOSema* sema, const
 		? skd_type_member(aggregate, *first)
 		: SKD_NULLPTR;
 	bto_sema_annotate(sema, item, bto_sema_value(sema, bto_ast_child(item, 1), want));
-	sema->depth--;
-	return bto_sema_join(positions, item->resolved);
+	return bto_sema_unnest(sema, bto_sema_join(positions, item->resolved));
 }
 
 static SKDSint32 bto_sema_span_compare(const void* udata, const void* a, const void* b) {
@@ -6945,12 +6929,7 @@ static const SKDType* bto_sema_fold_kind(BTOSema* sema, BTOASTNode* node) {
 }
 
 SKD_NOINLINE static const SKDType* bto_sema_fold(BTOSema* sema, BTOASTNode* node) {
-	if (!bto_sema_nest(sema, node)) {
-		return node->resolved;
-	}
-	const SKDType* const folded = bto_sema_fold_kind(sema, node);
-	sema->depth--;
-	return folded;
+	return bto_sema_nested(sema, node, bto_sema_fold_kind(sema, node));
 }
 
 static void bto_sema_fold_portable(BTOSema* sema, BTOASTNode* node) {
@@ -6990,11 +6969,8 @@ static const SKDType* bto_sema_constant_folded(BTOSema* sema, BTOASTNode* node, 
 }
 
 static const SKDType* bto_sema_constant(BTOSema* sema, BTOASTNode* node, const SKDType* want) {
-	if (!bto_sema_nest(sema, node)) {
-		return node->resolved;
-	}
-	const SKDType* const checked = bto_sema_check_constant(sema, node, want);
-	sema->depth--;
+	const SKDType* const checked =
+		bto_sema_nested(sema, node, bto_sema_check_constant(sema, node, want));
 	return bto_sema_constant_folded(sema, node, checked);
 }
 
@@ -7386,8 +7362,7 @@ SKD_NOINLINE static const SKDType* bto_sema_destructure(BTOSema* sema, BTOASTNod
 			bto_sema_record_trace(sema, item, binding, i);
 		}
 	}
-	sema->depth--;
-	return bto_sema_join(checked, result);
+	return bto_sema_unnest(sema, bto_sema_join(checked, result));
 }
 
 static const SKDType* bto_sema_unpack(BTOSema* sema, BTOASTNode* pattern, BTOASTNode* value) {
@@ -7711,8 +7686,7 @@ static const SKDType* bto_sema_clause(BTOSema* sema, BTOASTNode* node, SKDBool n
 	} else {
 		result = bto_sema_comparison_clause(sema, node, negate, complain, index, set);
 	}
-	sema->depth--;
-	return result;
+	return bto_sema_unnest(sema, result);
 }
 
 // Narrow the parameter compared in 'node' to the values the clause allows.
@@ -7746,8 +7720,7 @@ static const SKDType* bto_sema_assume(BTOSema* sema, BTOASTNode* node, SKDBool n
 	} else {
 		result = bto_sema_assume_clause(sema, node, negate, complain);
 	}
-	sema->depth--;
-	return result;
+	return bto_sema_unnest(sema, result);
 }
 
 static void bto_sema_const_if(BTOSema* sema, BTOASTNode* node);
