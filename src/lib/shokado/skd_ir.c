@@ -569,8 +569,31 @@ static SKDBool skd_ir_symbols_moved(const SKDIRSymbolTable* table, const void* c
 	return false;
 }
 
-static void skd_ir_index_symbols(SKDIRModule* module, SKDContext* ctx) {
+typedef struct SKDIRSymbolKey SKDIRSymbolKey;
+
+struct SKDIRSymbolKey {
+	SKDString       name;
+	SKDIRSymbolKind kind;
+};
+
+static SKDUint64 skd_ir_symbol_hash(SKDString name, SKDIRSymbolKind kind) {
+	return skd_hash_u32(skd_hash_string(SKD_HASH_SEED, name), (SKDUint32)kind);
+}
+
+static SKDBool skd_ir_symbol_equal(const void* udata, SKDUint32 value, const void* key) {
+	SKDIRModule* const module = (SKDIRModule*)udata;
+	const SKDIRSymbolKey* const want = (const SKDIRSymbolKey*)key;
+	const SKDIRSymbolKind kind = SKD_IR_SYMBOL_KIND(value);
+	if (kind != want->kind) {
+		return false;
+	}
+	const SKDIRSymbol* const symbol = skd_ir_symbol_at(module, kind, SKD_IR_SYMBOL_ID(value));
+	return skd_string_equal(symbol->name, want->name);
+}
+
+static SKDBool skd_ir_index_symbols(SKDIRModule* module, SKDContext* ctx) {
 	SKDIRSymbolTable* const table = &module->symbols;
+	const SKDAllocator* const allocator = &module->arena.allocator;
 	const void* const buffers[SKD_IR_SYMBOL_COUNT] = {
 		skd_slice_data(module->functions), skd_slice_data(module->templates),
 		skd_slice_data(module->globals), skd_slice_data(module->aliases)
@@ -581,40 +604,73 @@ static void skd_ir_index_symbols(SKDIRModule* module, SKDContext* ctx) {
 	};
 	if (skd_ir_symbols_moved(table, buffers, lengths)) {
 		skd_table_clear(&table->by_name);
+		for (SKDUint32 kind = 0; kind < SKD_IR_SYMBOL_COUNT; kind++) {
+			if (table->next[kind]) {
+				skd_vec_clear(table->next[kind]);
+			}
+		}
 		skd_memory_fill(table->lengths, 0, sizeof table->lengths);
 	}
 	for (SKDUint32 kind = 0; kind < SKD_IR_SYMBOL_COUNT; kind++) {
+		if (lengths[kind] == table->lengths[kind]) {
+			table->buffers[kind] = buffers[kind];
+			continue;
+		}
+		if (!table->next[kind] && !skd_vec_new(ctx, table->next[kind], allocator, lengths[kind])) {
+			return false;
+		}
+		if (!skd_vec_resize(ctx, table->next[kind], lengths[kind])) {
+			return false;
+		}
 		for (SKDLength id = table->lengths[kind]; id < lengths[kind]; id++) {
 			const SKDIRSymbol* const symbol = skd_ir_symbol_at(module, kind, id);
-			const SKDUint64 hash = skd_hash_string(SKD_HASH_SEED, symbol->name);
-			skd_table_insert(ctx, &table->by_name, hash, SKD_IR_SYMBOL_PACK(kind, id));
+			const SKDIRSymbolKey key = { symbol->name, (SKDIRSymbolKind)kind };
+			const SKDUint64 hash = skd_ir_symbol_hash(symbol->name, (SKDIRSymbolKind)kind);
+			const SKDUint32 packed = SKD_IR_SYMBOL_PACK(kind, id);
+			SKDLength slot = SKD_TABLE_START;
+			SKDUint32 head = 0;
+			if (skd_table_next(&table->by_name, hash, skd_ir_symbol_equal, module, &key, &slot, &head)) {
+				table->next[kind][id] = SKD_IR_SYMBOL_ID(head) + 1;
+				skd_table_replace(&table->by_name, slot, packed);
+			} else {
+				table->next[kind][id] = 0;
+				if (!skd_table_insert(ctx, &table->by_name, hash, packed)) {
+					return false;
+				}
+			}
+			table->lengths[kind] = id + 1;
 		}
 		table->buffers[kind] = buffers[kind];
-		table->lengths[kind] = lengths[kind];
 	}
-}
-
-static SKDBool skd_ir_symbol_name_equal(const void* udata, SKDUint32 value, const void* key) {
-	SKDIRModule* const module = (SKDIRModule*)udata;
-	const SKDIRSymbolKind kind = SKD_IR_SYMBOL_KIND(value);
-	const SKDIRSymbol* const symbol = skd_ir_symbol_at(module, kind, SKD_IR_SYMBOL_ID(value));
-	return skd_string_equal(symbol->name, *(const SKDString*)key);
+	return true;
 }
 
 SKDBool skd_ir_find_symbol(SKDIRModule* module, SKDContext* ctx, SKDString name,
                            SKDIRSymbolKind kind, SKDLength* cursor, SKDUint32* id)
 {
-	const SKDUint64 hash = skd_hash_string(SKD_HASH_SEED, name);
-	const SKDTable* const by_name = &module->symbols.by_name;
-	SKDUint32 value = 0;
-	skd_ir_index_symbols(module, ctx);
-	while (skd_table_next(by_name, hash, skd_ir_symbol_name_equal, module, &name, cursor, &value)) {
-		if (SKD_IR_SYMBOL_KIND(value) == kind) {
-			*id = SKD_IR_SYMBOL_ID(value);
-			return true;
+	SKDIRSymbolTable* const table = &module->symbols;
+	if (*cursor == SKD_TABLE_START) {
+		const SKDIRSymbolKey key = { name, kind };
+		const SKDUint64 hash = skd_ir_symbol_hash(name, kind);
+		SKDLength slot = SKD_TABLE_START;
+		SKDUint32 value = 0;
+		if (!skd_ir_index_symbols(module, ctx)
+		 || !skd_table_next(&table->by_name, hash, skd_ir_symbol_equal, module, &key, &slot, &value))
+		{
+			*cursor = 0;
+			return false;
 		}
+		const SKDUint32 head = SKD_IR_SYMBOL_ID(value);
+		*id = head;
+		*cursor = table->next[kind][head];
+		return true;
+	} else if (*cursor == 0) {
+		return false;
 	}
-	return false;
+	const SKDUint32 current = (SKDUint32)(*cursor - 1);
+	*id = current;
+	*cursor = table->next[kind][current];
+	return true;
 }
 
 typedef struct SKDIRSummarize SKDIRSummarize;

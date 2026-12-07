@@ -31,6 +31,7 @@ struct SKDLinker {
 	const SKDType*        different;
 	SKDVec(SKDLinkSource) sources;
 	SKDTable              sources_by_module;
+	SKDTable              globals;
 	SKDSet(SKDString)     given;
 	SKDTable              undefined;
 	SKDSet(SKDString)     imports;

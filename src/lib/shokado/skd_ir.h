@@ -546,9 +546,10 @@ struct SKDIRSymbol {
 };
 
 struct SKDIRSymbolTable {
-	SKDTable    by_name;
-	const void* buffers[SKD_IR_SYMBOL_COUNT];
-	SKDLength   lengths[SKD_IR_SYMBOL_COUNT];
+	SKDTable          by_name;
+	SKDVec(SKDUint32) next[SKD_IR_SYMBOL_COUNT]; // same-(kind, name) chain: 0 = end, else id + 1
+	const void*       buffers[SKD_IR_SYMBOL_COUNT];
+	SKDLength         lengths[SKD_IR_SYMBOL_COUNT];
 };
 
 enum SKDIRPassEffect {

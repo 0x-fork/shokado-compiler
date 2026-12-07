@@ -710,6 +710,19 @@ def lsp_symbols_scale():
 	scales('symbols', 2000, measure)
 
 
+# Linking many globals that share a name (such as local constants) stays linear.
+@test
+def link_shared_names():
+	def measure(n):
+		body = ''.join('\t{ const C = [array; 2]u32 { %d, 1 }; s += C[i & 1]; }\n' % k for k in range(n))
+		src = write('shared-names-%d.bento' % n,
+			'module m;\nexport fn f(i: u32) -> u32 {\n\tlet s: u32 = 0;\n%s\treturn s;\n}\n' % body)
+		sbc = work('shared-names-%d.sbc' % n)
+		bto_c('-o', sbc, src)
+		return skd_link('-o', work('shared-names-%d.link.sbc' % n), sbc).seconds
+	scales('link_shared_names', 1000, measure)
+
+
 # Saying 'using module' again for a module already brought in costs nothing more.
 @test
 def using_modules():

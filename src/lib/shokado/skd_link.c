@@ -102,18 +102,23 @@ static SKDBool skd_link_find_function(SKDLinker* linker, SKDIRSymbolKind kind, S
 	return false;
 }
 
-static SKDBool skd_link_find_global(SKDLinker* linker, const SKDIRGlobal* want, SKDUint32* id) {
-	const SKDIRSymbolKind kind = SKD_IR_SYMBOL_GLOBAL;
-	const SKDString name = want->symbol.name;
-	SKDLength cursor = SKD_TABLE_START;
-	SKDUint32 found = 0;
-	while (skd_ir_find_symbol(linker->output, linker->ctx, name, kind, &cursor, &found)) {
-		if (skd_link_global_equal(skd_slice_load(linker->output->globals, found), want)) {
-			*id = found;
-			return true;
-		}
-	}
-	return false;
+static SKDUint64 skd_link_global_hash(const SKDIRGlobal* global) {
+	SKDUint64 hash = skd_hash_string(SKD_HASH_SEED, global->symbol.name);
+	hash = skd_hash_u64(hash, skd_hash_key(global->symbol.type));
+	hash = skd_hash_u32(hash, global->storage);
+	hash = skd_hash_u32(hash, global->binding.kind);
+	hash = skd_hash_u32(hash, global->binding.number);
+	hash = skd_hash_u32(hash, global->binding.flags);
+	const SKDLength bytes = sizeof(SKDUint64) * skd_slice_length(global->data);
+	return skd_hash_bytes(hash, skd_slice_data(global->data), bytes);
+}
+
+static SKDBool skd_link_global_match(const void* udata, SKDUint32 id, const void* key) {
+	const SKDLinker* const linker = (const SKDLinker*)udata;
+	const SKDIRGlobal* const global = skd_slice_load(linker->output->globals, id);
+	const SKDIRGlobal* const want = (const SKDIRGlobal*)key;
+	return skd_string_equal(global->symbol.name, want->symbol.name)
+	    && skd_link_global_equal(global, want);
 }
 
 static SKDString skd_link_owner(SKDString name) {
@@ -227,7 +232,12 @@ static SKDUint32 skd_link_global(SKDLinker* linker, const SKDLinkSource* source,
 	symbol->name = skd_link_name(linker->ctx, scratch, source, from->symbol.name);
 	symbol->type = skd_link_type(linker, source, from->symbol.type);
 	symbol->file = skd_link_file(source, from->symbol.file);
-	if (from->storage != SKD_IR_STORAGE_WORKGROUP && skd_link_find_global(linker, &want, &found)) {
+	const SKDUint64 hash = from->storage != SKD_IR_STORAGE_WORKGROUP
+		? skd_link_global_hash(&want)
+		: 0;
+	if (from->storage != SKD_IR_STORAGE_WORKGROUP
+	 && skd_table_find(&linker->globals, hash, skd_link_global_match, linker, &want, &found))
+	{
 		SKDIRSymbol* const other = &skd_slice_load(linker->output->globals, found)->symbol;
 		other->linkage = SKD_MAX(symbol->linkage, other->linkage);
 		other->file = other->file == SKD_IR_FILE_NONE ? symbol->file : other->file;
@@ -235,6 +245,9 @@ static SKDUint32 skd_link_global(SKDLinker* linker, const SKDLinkSource* source,
 		SKDIRGlobal* const global =
 			skd_ir_global_add(linker->builder, &want, symbol->name, symbol->type);
 		skd_slice_clone(linker->ctx, &global->data, &linker->output->arena.allocator, from->data);
+		if (from->storage != SKD_IR_STORAGE_WORKGROUP) {
+			skd_table_insert(linker->ctx, &linker->globals, hash, found);
+		}
 	}
 	skd_release_scratch(linker->ctx, scratch);
 	return found;
@@ -479,6 +492,7 @@ void skd_linker_init(SKDLinker* linker, SKDIRBuilder* builder, const SKDAllocato
 	skd_type_cloner_init(&linker->types, ctx, &builder->module->types);
 	skd_vec_new(ctx, linker->sources, allocator, 8);
 	skd_table_init(&linker->sources_by_module, allocator, skd_acquire_seed(ctx));
+	skd_table_init(&linker->globals, allocator, skd_acquire_seed(ctx));
 	skd_set_new(ctx, &linker->given, allocator, skd_acquire_seed(ctx), 8);
 	skd_table_init(&linker->undefined, allocator, skd_acquire_seed(ctx));
 	skd_set_new(ctx, &linker->imports, allocator, skd_acquire_seed(ctx), 4);
@@ -493,6 +507,7 @@ void skd_linker_fini(SKDLinker* linker) {
 	skd_set_delete(&linker->imports);
 	skd_table_fini(&linker->undefined);
 	skd_set_delete(&linker->given);
+	skd_table_fini(&linker->globals);
 	skd_table_fini(&linker->sources_by_module);
 	for skd_vec_each(SKDLinkSource, source, linker->sources) {
 		skd_vec_delete(source->file_ids);
