@@ -1516,15 +1516,23 @@ static SKDIROperand bto_build_conditional(BTOBuild* build, BTOASTNode* node) {
 		return bto_build_value(build, SKD_IR_SELECT, node->resolved, operands, 3);
 	}
 	SKDIRBuilder* const builder = &build->builder;
-	const SKDIROperand slot = bto_build_alloca(build, node->resolved);
+	SKDIROperand values[2] = { SKD_IR_NONE, SKD_IR_NONE };
 	const SKDUint32 then = skd_ir_build_if(builder, condition, SKD_IR_SCOPE_THREAD);
 	for (SKDUint32 i = 0; i < 2; i++) {
 		skd_ir_block_begin(builder, then + i);
-		bto_build_store(build, slot, bto_build_expression(build, parts[1 + i]));
-		bto_build_terminate(build, SKD_IR_YIELD);
+		build->unreachable = false;
+		const SKDIROperand arm = bto_build_expression(build, parts[1 + i]);
+		if (!build->unreachable) {
+			values[i] = arm;
+			bto_build_terminate(build, SKD_IR_YIELD);
+		}
 		skd_ir_block_end(builder);
 	}
-	return bto_build_load(build, slot);
+	build->unreachable = skd_ir_is_none(values[0]) && skd_ir_is_none(values[1]);
+	if (build->unreachable) {
+		return bto_build_value(build, SKD_IR_UNDEF, node->resolved, SKD_NULLPTR, 0);
+	}
+	return bto_build_value(build, SKD_IR_PHI, node->resolved, values, 2);
 }
 
 static SKDIROperand bto_build_binary_expression(BTOBuild* build, BTOASTNode* node) {

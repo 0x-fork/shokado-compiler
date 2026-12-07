@@ -636,6 +636,59 @@ def large_initializers():
 	expect(sections['checked']).has(r'return \$98\.0$')
 
 
+# Nested ternaries and nested ifs with local variables emit one PHI per level, not N*(N+1)/2 dead
+# PHIs carrying out-of-scope slots. Loop-carried variables read only inside an if still merge.
+@test
+def nested_phis():
+	n = 100
+	chain = ' : '.join('x == %d ? d.v[%d]' % (i, i) for i in range(n)) + ' : d.v[%d]' % n
+	ifs = []
+	for i in range(n):
+		ifs.append('\tif x == %d { let t%d = d.v[%d]; out = t%d + 1; } else {' % (i, i, i, i))
+	ifs.append('\tout = d.v[%d];' % n)
+	ifs.append('\t' + '}' * n)
+	src = write('nested-phis.bento', '''
+struct Data { [[storage(0)]] v: [array; _]u32, }
+
+const fn carried(n: u32) -> u32 {
+	let acc: u32 = 0;
+	for let i: u32 = 0; i < n; i += 1 {
+		if i %% 2 == 0 {
+			acc = acc + i + 1;
+		}
+	}
+	return acc;
+}
+
+const CARRIED = carried(6);
+
+[[stage(.Compute), workgroup_size(1)]]
+fn ternaries(d: Data) {
+	let x = d.v[0];
+	d.v[1] = %s;
+	d.v[2] = CARRIED;
+}
+
+[[stage(.Compute), workgroup_size(1)]]
+fn branches(d: Data) {
+	let x = d.v[0];
+	let out: u32 = 0;
+%s
+	d.v[1] = out;
+}
+''' % (chain, '\n'.join(ifs)))
+	sbc = work('nested-phis.sbc')
+	ir = bto_c('-o', sbc, '--ir', src).text
+	skd('val', sbc)
+	sections = {}
+	for block in ir.split('\nfn @')[1:]:
+		sections[block.split('(', 1)[0]] = block
+	expect(sections['ternaries']).count(r' = phi ', n)
+	# i = 0, 2, 4 -> (0+1) + (2+1) + (4+1) = 9
+	expect(sections['ternaries']).has(r'store %r\d+, \$9\b')
+	expect(sections['branches']).count(r' = phi ', n)
+
+
 # Lines end at '\n', '\r\n', or a lone '\r', and characters are counted from the start of the line.
 @test
 def lsp_positions():
