@@ -4,7 +4,7 @@
 #include "skd_context.h"
 #include "skd_math.h"
 
-#define SKD_VM_FRAME_LIMIT  0x7fffffffu
+#define SKD_VM_FRAME_LIMIT  0x7ffffff0u
 #define SKD_VM_SCRATCH_SIZE 32u
 #define SKD_VM_UNPLACED     0x80000000u
 #define SKD_VM_GROUP_LIMIT  64u
