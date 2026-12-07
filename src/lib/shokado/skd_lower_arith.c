@@ -37,6 +37,8 @@ enum SKDLowerNodeKind {
 enum SKDLowerReal {
 	SKD_LOWER_REAL_0,
 	SKD_LOWER_REAL_1,
+	SKD_LOWER_REAL_M1,
+	SKD_LOWER_REAL_HALF,
 	SKD_LOWER_REAL_2,
 	SKD_LOWER_REAL_LOG2E,
 	SKD_LOWER_REAL_LN2,
@@ -48,10 +50,10 @@ enum SKDLowerReal {
 };
 
 #define SKD_LOWER_REWRITES(R) \
-	R(idot) R(powi) R(classify) R(reduce) R(pattern) R(sign) R(length) R(cross) R(smoothstep) \
-	R(refract) R(determinant) R(inverse) R(atan2) R(hyperbolic) R(sincos) R(nextafter) R(ilogb) \
+	R(idot) R(powi) R(classify) R(reduce) R(pattern) R(length) R(cross) R(smoothstep) \
+	R(refract) R(determinant) R(inverse) R(atan2) R(sincos) R(nextafter) R(ilogb) \
 	R(modf) R(frexp) R(nans) R(trinary) R(widths) R(bitfields) R(bitfields64) R(unsigned) \
-	R(zeros) R(findbits) R(rotate) R(saturating) R(absdiff) R(halving) R(mulhi) R(mad) R(pack) \
+	R(zeros) R(findbits) R(rotate) R(saturating) R(absdiff) R(halving) R(mulhi) R(pack) \
 	R(unpack) R(srgb_pack) R(srgb_unpack) R(pack8) R(unpack8) R(half) R(halfbits) R(halves) \
 	R(dots) R(msad) R(operand)
 
@@ -98,7 +100,7 @@ struct SKDLowerPack {
 #define SKD_LOWER_PI 3.1415926535897932
 
 static const SKDFloat64 SKD_LOWER_REALS[] = {
-	0.0, 1.0, 2.0,
+	0.0, 1.0, -1.0, 0.5, 2.0,
 	1.4426950408889634,   // log2(e)
 	0.69314718055994531,  // ln(2)
 	0.30102999566398120,  // log10(2)
@@ -349,58 +351,24 @@ static void skd_lower_arith_powi(SKDLower* arith) {
 	skd_ir_pass_remove(&arith->pass, arith->slot->inst, result);
 }
 
-static SKDIROperand skd_lower_arith_not(SKDLower* arith, SKDIROpcode opcode) {
-	const SKDIROperand operands[2] = { skd_lower_arith_arg(arith, 0), skd_lower_arith_arg(arith, 1) };
-	const SKDIROperand test = skd_lower_emit(arith, opcode, arith->type, operands, 2);
-	return skd_lower_apply(arith, SKD_IR_LNOT, arith->type, test, SKD_IR_NONE);
-}
-
 // Native for: DXIL. Lowered for: GLSL, SPIR-V
-// isfinite x -> !isnan x && !isinf x
 // isnormal x -> abs x >= least && !isinf x
 static void skd_lower_arith_classify(SKDLower* arith) {
 	const SKDType* const real = skd_lower_arith_arg_type(arith, 1);
 	const SKDType* const lane = skd_lower_arith_lane(real);
-	SKDIROperand first;
-	if (skd_lower_arith_opcode(arith) == SKD_IR_ISNORMAL) {
-		const SKDIROperand x = skd_lower_arith_arg(arith, 1);
-		const SKDIROperand size = skd_lower_apply(arith, SKD_IR_FABS, real, x, SKD_IR_NONE);
-		const SKDUint32 bits = skd_type_scalar_of(lane).bits;
-		const SKDIROperand least = skd_lower_arith_scalar(lane, skd_float_least(bits));
-		first = skd_lower_compare(arith, SKD_IR_FGEQ, arith->type, real, size, least);
-	} else {
-		first = skd_lower_arith_not(arith, SKD_IR_ISNAN);
-	}
-	skd_lower_finish(arith, SKD_IR_LAND, first, skd_lower_arith_not(arith, SKD_IR_ISINF));
+	const SKDIROperand x = skd_lower_arith_arg(arith, 1);
+	const SKDIROperand size = skd_lower_apply(arith, SKD_IR_FABS, real, x, SKD_IR_NONE);
+	const SKDUint32 bits = skd_type_scalar_of(lane).bits;
+	const SKDIROperand least = skd_lower_arith_scalar(lane, skd_float_least(bits));
+	const SKDIROperand first = skd_lower_compare(arith, SKD_IR_FGEQ, arith->type, real, size, least);
+	const SKDIROperand operands[2] = { skd_lower_arith_arg(arith, 0), x };
+	const SKDIROperand inf = skd_lower_emit(arith, SKD_IR_ISINF, arith->type, operands, 2);
+	const SKDIROperand finite = skd_lower_apply(arith, SKD_IR_LNOT, arith->type, inf, SKD_IR_NONE);
+	skd_lower_finish(arith, SKD_IR_LAND, first, finite);
 }
 
 // Native for: GLSL, SPIR-V, AIR. Lowered for: DXIL
 // clamp x, lo, hi -> min (max x, lo), hi
-// Native for: GLSL, SPIR-V, AIR. Lowered for: DXIL
-// fsign x -> x > 0 ? 1 : x < 0 ? -1 : x
-//
-// Native for: GLSL, SPIR-V. Lowered for: DXIL, AIR
-// isign x -> x > 0 ? 1 : x < 0 ? -1 : x
-static void skd_lower_arith_sign(SKDLower* arith) {
-	const SKDType* const type = arith->type;
-	const SKDType* const test = skd_lower_arith_test(arith, type);
-	const SKDIROperand x = skd_lower_arith_arg(arith, 0);
-	SKDIROpcode less = SKD_IR_ILT;
-	SKDIROpcode greater = SKD_IR_IGT;
-	if (skd_lower_arith_opcode(arith) == SKD_IR_FSIGN) {
-		less = SKD_IR_FLT;
-		greater = SKD_IR_FGT;
-	}
-	const SKDIROperand zero = skd_lower_arith_splat_constant(arith, type, 0.0);
-	const SKDIROperand negative = skd_lower_compare(arith, less, test, type, x, zero);
-	const SKDIROperand minus_one = skd_lower_arith_splat_constant(arith, type, -1.0);
-	const SKDIROperand positive = skd_lower_compare(arith, greater, test, type, x, zero);
-	const SKDIROperand one = skd_lower_arith_splat_constant(arith, type, 1.0);
-	const SKDIROperand nonpositive = skd_lower_select(arith, type, negative, minus_one, x);
-	skd_lower_arith_choose(arith, positive, one, nonpositive);
-}
-
-// Native for: GLSL, SPIR-V, AIR. Lowered for: DXIL
 // iabs x -> max x, -x
 // Native for: GLSL, SPIR-V, AIR. Lowered for: DXIL
 // pow x, y -> exp2 (log2 x * y)
@@ -714,40 +682,6 @@ static void skd_lower_arith_atan2(SKDLower* arith) {
 		}
 		result = skd_lower_emit(arith, SKD_IR_SELECT, type, choice, 3);
 	}
-}
-
-// Native for: GLSL, SPIR-V, AIR. Lowered for: DXIL
-// asinh x -> sign x * log (abs x + sqrt (x * x + 1))
-// acosh x -> log (x + sqrt (x * x - 1))
-// atanh x -> log ((1 + x) / (1 - x)) * 0.5
-static void skd_lower_arith_hyperbolic(SKDLower* arith) {
-	const SKDType* const type = arith->type;
-	const SKDIROpcode opcode = skd_lower_arith_opcode(arith);
-	const SKDIROperand x = skd_lower_arith_arg(arith, 0);
-	const SKDIROperand one = skd_lower_arith_constant(type, 1.0);
-	if (opcode == SKD_IR_FATANH) {
-		const SKDIROperand above = skd_lower_apply(arith, SKD_IR_FADD, type, one, x);
-		const SKDIROperand below = skd_lower_apply(arith, SKD_IR_FSUB, type, one, x);
-		const SKDIROperand ratio = skd_lower_apply(arith, SKD_IR_FDIV, type, above, below);
-		const SKDIROperand log = skd_lower_apply(arith, SKD_IR_FLOG, type, ratio, SKD_IR_NONE);
-		skd_lower_finish(arith, SKD_IR_FMUL, log, skd_lower_arith_constant(type, 0.5));
-		return;
-	}
-	const SKDIROperand square = skd_lower_apply(arith, SKD_IR_FMUL, type, x, x);
-	if (opcode == SKD_IR_FACOSH) {
-		const SKDIROperand shifted = skd_lower_apply(arith, SKD_IR_FSUB, type, square, one);
-		const SKDIROperand root = skd_lower_apply(arith, SKD_IR_FSQRT, type, shifted, SKD_IR_NONE);
-		const SKDIROperand sum = skd_lower_apply(arith, SKD_IR_FADD, type, x, root);
-		skd_lower_finish(arith, SKD_IR_FLOG, sum, SKD_IR_NONE);
-		return;
-	}
-	const SKDIROperand shifted = skd_lower_apply(arith, SKD_IR_FADD, type, square, one);
-	const SKDIROperand root = skd_lower_apply(arith, SKD_IR_FSQRT, type, shifted, SKD_IR_NONE);
-	const SKDIROperand size = skd_lower_apply(arith, SKD_IR_FABS, type, x, SKD_IR_NONE);
-	const SKDIROperand sum = skd_lower_apply(arith, SKD_IR_FADD, type, size, root);
-	const SKDIROperand log = skd_lower_apply(arith, SKD_IR_FLOG, type, sum, SKD_IR_NONE);
-	const SKDIROperand sign = skd_lower_apply(arith, SKD_IR_FSIGN, type, x, SKD_IR_NONE);
-	skd_lower_finish(arith, SKD_IR_FMUL, sign, log);
 }
 
 // Native for: AIR. Lowered for: GLSL, SPIR-V, DXIL, VM
@@ -1295,23 +1229,6 @@ static void skd_lower_arith_bitfields64(SKDLower* arith) {
 	const SKDIROperand half = skd_lower_apply(arith, SKD_IR_USHR, shift, mask, one);
 	const SKDIROperand top = skd_lower_apply(arith, SKD_IR_BXOR, shift, mask, half);
 	skd_lower_finish(arith, SKD_IR_ISUB, skd_lower_apply(arith, SKD_IR_BXOR, type, value, top), top);
-}
-
-// Native for: AIR. Lowered for: GLSL, SPIR-V, DXIL, VM
-// mul24 a, b    -> a * b
-// mad24 a, b, c -> a * b + c
-//
-// Native for: DXIL. Lowered for: GLSL, SPIR-V, AIR
-// imad a, b, c  -> a * b + c
-static void skd_lower_arith_mad(SKDLower* arith) {
-	const SKDIROperand a = skd_lower_arith_arg(arith, 0);
-	const SKDIROperand b = skd_lower_arith_arg(arith, 1);
-	const SKDIROperand product = skd_lower_apply(arith, SKD_IR_IMUL, arith->type, a, b);
-	if (skd_slice_length(skd_ir_operands(arith->slot->inst)) == 2) {
-		skd_ir_pass_remove(&arith->pass, arith->slot->inst, product);
-	} else {
-		skd_lower_finish(arith, SKD_IR_IADD, product, skd_lower_arith_arg(arith, 2));
-	}
 }
 
 // Native for: GLSL 4.50, SPIR-V, and DXIL for all but fwidth. Lowered for: GLSL ES, AIR
