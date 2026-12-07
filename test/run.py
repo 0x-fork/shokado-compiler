@@ -723,6 +723,137 @@ def link_shared_names():
 	scales('link_shared_names', 1000, measure)
 
 
+# Looping over a domain or enum steps through a shared constant run table instead of an R-deep
+# select chain per loop, so N loops over N runs stay linear and const for handles sparse domains.
+@test
+def domain_run_loops():
+	def loops(n):
+		vals = ', '.join(str(3 * i) for i in range(n))
+		body = ''.join('\tfor x in D { s += (x as u32) * %d; }\n' % i for i in range(n))
+		return ('struct Data { [[storage(0)]] out: u32, }\n'
+			'domain D : u32 { %s }\n'
+			'[[stage(.Compute), workgroup_size(1)]]\n'
+			'fn main(d: Data) {\n\tlet s: u32 = 0;\n%s\td.out = s;\n}\n' % (vals, body))
+	compiles(loops, 400)
+	sparse = ', '.join(str(3 * i) for i in range(600))
+	src = write('domain-runs.bento', '''
+struct Data { [[storage(0)]] out: [array; 9]u32, }
+
+domain Sparse : u32 { %s }
+domain Mixed : u32 { 1, 4, 9, 10, 20..=30 }
+domain ByteTop : u8 { 2, 253..=255 }
+domain Signed : i32 { -10..=-8, -1, 5..=7 }
+domain OneFloat : f32 { 2.5 }
+domain MultiFloat : f32 { 1.0, 2.5, 4.0 }
+enum Gaps : u32 { A = 0, B = 3, C = 4, D = 10 }
+
+const fn sum_sparse() -> u32 {
+	let s: u32 = 0;
+	const for x in Sparse { s += x as u32; }
+	return s;
+}
+
+const fn sum_mixed() -> u32 {
+	let a: u32 = 0;
+	for x in Mixed { a += x as u32; }
+	let b: u32 = 0;
+	const for x in Mixed { b += x as u32; }
+	return a * 1000 + b;
+}
+
+const fn ctrl_mixed() -> u32 {
+	let s: u32 = 0;
+	for x in Mixed {
+		let v = x as u32;
+		if v == 4 || v == 10 { continue; }
+		if v == 25 { break; }
+		s += v;
+	}
+	return s;
+}
+
+const fn early_const() -> u32 {
+	let s: u32 = 0;
+	const for x in Mixed {
+		const if (x as u32) == 22 { return s; }
+		s += x as u32;
+	}
+	return 9999;
+}
+
+const fn byte_top() -> u32 {
+	let a: u32 = 0;
+	for x in ByteTop { a += x as u32; }
+	let b: u32 = 0;
+	const for x in ByteTop { b += x as u32; }
+	return a * 1000 + b;
+}
+
+const fn signed_sum() -> u32 {
+	let a: i32 = 0;
+	for x in Signed { a += x as i32; }
+	let b: i32 = 0;
+	const for x in Signed { b += x as i32; }
+	return ((a + 100) as u32) * 1000 + ((b + 100) as u32);
+}
+
+const fn float_sum() -> u32 {
+	let a: f32 = 0.0;
+	for x in OneFloat { a += x as f32; }
+	const for x in OneFloat { a += x as f32; }
+	for x in MultiFloat { a += x as f32; }
+	const for x in MultiFloat { a += x as f32; }
+	return (a * 2.0) as u32;
+}
+
+const fn enum_sum() -> u32 {
+	let a: u32 = 0;
+	for x in Gaps { a += x as u32; }
+	let b: u32 = 0;
+	const for x in Gaps { b += x as u32; }
+	return a * 100 + b;
+}
+
+const R0 = sum_sparse();
+const R1 = sum_mixed();
+const R2 = ctrl_mixed();
+const R3 = early_const();
+const R4 = byte_top();
+const R5 = signed_sum();
+const R6 = float_sum();
+const R7 = enum_sum();
+
+[[stage(.Compute), workgroup_size(1)]]
+fn main(d: Data) {
+	d.out[0] = R0;
+	d.out[1] = R1;
+	d.out[2] = R2;
+	d.out[3] = R3;
+	d.out[4] = R4;
+	d.out[5] = R5;
+	d.out[6] = R6;
+	d.out[7] = R7;
+	let s: u32 = 0;
+	for x in Mixed { s += x as u32; }
+	for x in Mixed { s += x as u32; }
+	d.out[8] = s;
+}
+''' % sparse)
+	sbc = work('domain-runs.sbc')
+	ir = bto_c('-o', sbc, '--ir', src).text
+	skd('val', sbc)
+	# Six multi-run domains across 15 loops share one @runs table each (OneFloat needs none).
+	expect(ir).count(r'^global @runs\b', 6)
+	expect(ir).has(r'store %r\d+, \$539100\b')
+	expect(ir).has(r'store %r\d+, \$299299\b')
+	expect(ir).has(r'store %r\d+, \$120\b')
+	expect(ir).has(r'store %r\d+, \$65\b')
+	expect(ir).has(r'store %r\d+, \$764764\b')
+	expect(ir).has(r'store %r\d+, \$90090\b')
+	expect(ir).has(r'store %r\d+, \$40\b')
+	expect(ir).has(r'store %r\d+, \$1717\b')
+
+
 # Saying 'using module' again for a module already brought in costs nothing more.
 @test
 def using_modules():
