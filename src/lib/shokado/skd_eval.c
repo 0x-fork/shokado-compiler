@@ -166,5 +166,10 @@ SKDStatus skd_eval_call(SKDEval* evaluator, SKDIRModule* module, SKDUint32 funct
 	}
 	const SKDType* const type = skd_slice_load(module->functions, function)->symbol.type;
 	const SKDUint32 entry = evaluator->addresses[function];
-	return skd_vm_loader_call(&evaluator->loader, entry, type, args, result, evaluator->steps, from);
+	const SKDStatus ran =
+		skd_vm_loader_call(&evaluator->loader, entry, type, args, result, evaluator->steps, from);
+	if (ran == SKD_STATUS_OK || evaluator->loader.vm.faults != 0) {
+		evaluator->steps = evaluator->loader.vm.steps;
+	}
+	return ran;
 }

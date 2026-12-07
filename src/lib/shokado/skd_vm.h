@@ -53,25 +53,27 @@ struct SKDVMSnapshot {
 	SKDUint64 sp;
 	SKDUint64 power;
 	SKDUint64 left;
+	SKDUint64 witness;
 	SKDUint8  stack[SKD_VM_SNAPSHOT];
 };
 
 struct SKDVM {
-	SKDBytes      memory;
-	SKDBitset     initialized;
-	SKDUint8*     sp;
-	SKDUint8*     fp;
-	SKDUint64     lr;
-	SKDUint64     index;
-	SKDUint64     steps;
-	SKDUint64     stack_limit;
-	SKDUint32     faults;
-	SKDUint32     frames;
-	SKDUint32     unchecked;
-	SKDUint32     trace[SKD_VM_TRACE];
-	SKDStatus     status;
-	SKDBool       escaped;
-	SKDVMSnapshot snapshot;
+	SKDBytes         memory;
+	SKDBitset        initialized;
+	const SKDUint32* from;
+	SKDUint8*        sp;
+	SKDUint8*        fp;
+	SKDUint64        lr;
+	SKDUint64        index;
+	SKDUint64        steps;
+	SKDUint64        stack_limit;
+	SKDUint32        faults;
+	SKDUint32        frames;
+	SKDUint32        unchecked;
+	SKDUint32        trace[SKD_VM_TRACE];
+	SKDStatus        status;
+	SKDBool          escaped;
+	SKDVMSnapshot    snapshot;
 };
 
 struct SKDVMHeader {

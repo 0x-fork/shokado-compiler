@@ -2183,6 +2183,13 @@ def feature_values():
 		'-o', NULL, error=r"expected a value of 'PassCount' for 'Lighting.Passes' but found 'abc'")
 	for steps in ('abc', '0x', '12z', '_', '0x_'):
 		bto_c('--steps=' + steps, source('features-const'), '-o', NULL, fails=True)
+	# Step budget is shared across const fn calls and charged for block copies.
+	bto_c('--steps=5000', source('eval-steps'), '-o', NULL)
+	expect.fails(bto_c, '--steps=500', source('eval-steps'), '-o', NULL,
+		error=r'step limit reached')
+	bto_c('--steps=5000', source('eval-churn'), '-o', NULL)
+	expect.fails(bto_c, '--steps=500', source('eval-churn'), '-o', NULL,
+		error=r'step limit reached')
 	expect.fails(skd_llc, '--feature=Lighting.Shadows=true', sbc, '-o', NULL,
 		error=r"'Lighting.Passes' is not given")
 	expect.fails(skd_llc, '--feature=Lighting.Shadowz=true', '--feature=Lighting.Passes=3', sbc,
