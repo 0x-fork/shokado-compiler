@@ -786,15 +786,20 @@ static SKDBool skd_rule_reuse(const SKDRuleMatch* match, const SKDRuleNode* node
 static SKDBool skd_rule_fits(const SKDRuleMatch* match, const SKDRuleNode* nodes, SKDLength cursor)
 {
 	const SKDRuleNode* const node = &nodes[cursor];
+	const SKDType* const site = match->site->type;
 	SKDOptTerm term;
 	if (node->kind == SKD_RULE_INT || node->kind == SKD_RULE_REAL) {
-		return skd_rule_reuse(match, node, cursor != 0, &term)
-		    || match->site->type->kind == SKD_TYPE_KIND_SCALAR;
+		return skd_rule_reuse(match, node, cursor != 0, &term) || site->kind == SKD_TYPE_KIND_SCALAR;
 	} else if (node->kind == SKD_RULE_VAR) {
-		return true;
+		return cursor != 0 || match->values[node->code].type == site;
 	}
+	const SKDIROpcode opcode = (SKDIROpcode)node->code;
+	const SKDBool unary = SKD_IR_OPCODES[opcode].most == 1 && !skd_ir_names_type(opcode);
 	for (cursor++; nodes[cursor].kind != SKD_RULE_END; cursor = skd_rule_skip(nodes, cursor)) {
+		const SKDRuleNode* const child = &nodes[cursor];
 		if (!skd_rule_fits(match, nodes, cursor)) {
+			return false;
+		} else if (unary && child->kind == SKD_RULE_VAR && match->values[child->code].type != site) {
 			return false;
 		}
 	}

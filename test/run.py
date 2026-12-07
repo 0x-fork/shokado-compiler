@@ -1164,6 +1164,17 @@ def algebra_split():
 
 
 @test
+def algebra_splat_unary():
+	sbc = work('optalgebra-splat.sbc')
+	bto_c('--opt', '-o', sbc, source('optalgebra-splat'))
+	skd('val', sbc)
+	dxil(work('optalgebra-splat.dxil'), '--opt', '--entry=main', sbc)
+	for target in ('glsl', 'spirv', 'air'):
+		skd('llc', '--target=' + target, '--opt', '--entry=main', sbc, '-o',
+			work('optalgebra-splat.' + target))
+
+
+@test
 def algebra_choose():
 	ir = opt_ir('optalgebra-choose')
 	wants = {'yes': r'^\treturn \$true$', 'no': r'^\treturn \$false$', 'choose': r'^\treturn %r1$'}
