@@ -384,6 +384,9 @@ static const SKDType* bto_sema_evaluate(BTOSema* sema, BTOASTNode* call, BTOASTN
 static void bto_sema_save(BTOSema* sema, BTOSemaSaved* saved);
 static void bto_sema_trace_path(const BTOSema* sema, const BTOASTNode* node, BTOSemaPath* path);
 static const SKDType* bto_sema_range(BTOSema* sema, BTOASTNode* node, const SKDType* elem);
+static void bto_sema_unify_operands(BTOSema* sema, BTOASTNode* left, BTOASTNode* right,
+                                    const SKDType** lhs, const SKDType** rhs);
+static const SKDConst* bto_sema_folded(BTOSema* sema, BTOASTNode* node);
 static const SKDType* bto_sema_check_part(BTOSema* sema, const BTOASTPart* part,
                                           const SKDType* want);
 
@@ -5475,6 +5478,40 @@ SKD_NOINLINE static const SKDType* bto_sema_deduce_struct(BTOSema* sema, BTOASTN
 	return result;
 }
 
+// Check a range in 'for ... in', allowing dynamic or constant integer bounds of the same type.
+SKD_NOINLINE static const SKDType* bto_sema_range_bounds(BTOSema* sema, BTOASTNode* node) {
+	if (node->count == 1) {
+		return bto_sema_error(sema, node, "open ranges are only allowed in domains");
+	}
+	BTOASTNode* const low = bto_ast_child(node, 0);
+	BTOASTNode* const high = bto_ast_child(node, 1);
+	const SKDType* lhs = bto_sema_expression(sema, low, SKD_NULLPTR);
+	const SKDType* rhs = bto_sema_expression(sema, high, SKD_NULLPTR);
+	bto_sema_unify_operands(sema, low, high, &lhs, &rhs);
+	lhs = bto_sema_default_var(sema, lhs);
+	rhs = bto_sema_default_var(sema, rhs);
+	if (!bto_sema_ok(lhs) || !bto_sema_ok(rhs)) {
+		return &SKD_TYPE_POISON;
+	} else if (lhs != rhs) {
+		return bto_sema_error(sema, high, "expected '{}' but found '{}'", lhs, rhs);
+	} else if (!bto_sema_scalar_like(lhs, SKD_KINDS_INT)) {
+		return bto_sema_error(sema, node, "ranges can only be of integer type");
+	}
+	const SKDConst* const first = bto_sema_folded(sema, low);
+	const SKDConst* const last = bto_sema_folded(sema, high);
+	if (first && last && node->op == BTO_TOKEN_IRANGE) {
+		const SKDScalarType scalar = skd_type_scalar_of(lhs);
+		const SKDUint64 from = *skd_slice_data(first->values);
+		const SKDUint64 to = *skd_slice_data(last->values);
+		const SKDUint64 mask = scalar.bits == 64 ? ~0ull : 0xffffffffull;
+		if (skd_type_domain_compare(scalar, from, to) <= 0 && ((to - from) & mask) == mask) {
+			return bto_sema_error(sema, node, "range has too many values");
+		}
+	}
+	return bto_sema_annotate(sema, node, lhs);
+}
+
+// Check a range in a spread ('...a..=b'), producing its array type without materializing its lanes.
 SKD_NOINLINE static const SKDType* bto_sema_range(BTOSema* sema, BTOASTNode* node,
                                                   const SKDType* elem)
 {
@@ -5504,9 +5541,7 @@ SKD_NOINLINE static const SKDType* bto_sema_range(BTOSema* sema, BTOASTNode* nod
 	if (!skd_const_bounded(array)) {
 		return bto_sema_error(sema, node, "constant has too many values");
 	}
-	bto_sema_annotate(sema, node, array);
-	const SKDType* const folded = bto_sema_fold(sema, node);
-	return bto_sema_join(folded, node->resolved);
+	return bto_sema_annotate(sema, node, array);
 }
 
 static SKDString bto_sema_print_key(BTOSemaBuffer* buffer, const SKDType* aggregate,
@@ -6461,7 +6496,9 @@ static const SKDType* bto_sema_expression_kind(BTOSema* sema, BTOASTNode* node, 
 	case BTO_AST_CONDITIONAL: return bto_sema_conditional(sema, node, want);
 	case BTO_AST_CAST: return bto_sema_cast(sema, node);
 	case BTO_AST_SPREAD: return bto_sema_spread_operand(sema, node, SKD_NULLPTR);
-	case BTO_AST_RANGE: return bto_sema_range(sema, node, bto_sema_member_type(want, 0));
+	case BTO_AST_RANGE:
+		return bto_sema_error(sema, node,
+			"ranges can only be used in domains, initializers, spreads, and 'for ... in'");
 	case BTO_AST_REF: return bto_sema_ref(sema, node);
 	case BTO_AST_DEREF: return bto_sema_deref(sema, node);
 	default: return &SKD_TYPE_POISON;
@@ -6725,7 +6762,13 @@ static const SKDType* bto_sema_fold_kind(BTOSema* sema, BTOASTNode* node) {
 		return folded;
 	} else if (node->kind == BTO_AST_COMPOUND) {
 		SKDLength offset = 0;
-		folded = bto_sema_fold_all(sema, node);
+		for (SKDLength n = node->count, i = 0; i < n; i++) {
+			BTOASTNode* const child = bto_ast_child(node, i);
+			if (child->kind == BTO_AST_SPREAD && bto_ast_child(child, 0)->kind == BTO_AST_RANGE) {
+				continue;
+			}
+			folded = bto_sema_join(bto_sema_fold(sema, child), folded);
+		}
 		if (!bto_sema_ok(folded)) {
 			return folded;
 		} else if (!skd_const_bounded(node->resolved)) {
@@ -6735,6 +6778,16 @@ static const SKDType* bto_sema_fold_kind(BTOSema* sema, BTOASTNode* node) {
 		skd_const_init(sema->ctx, constant, bto_sema_tree(sema), node->resolved);
 		for (SKDLength n = node->count, i = 0; i < n; i++) {
 			const BTOASTNode* const child = bto_ast_child(node, i);
+			if (child->kind == BTO_AST_SPREAD && bto_ast_child(child, 0)->kind == BTO_AST_RANGE) {
+				const BTOASTNode* const range = bto_ast_child(child, 0);
+				const SKDType* const elem = skd_type_member(range->resolved, 0);
+				const SKDUint64 from = *skd_slice_data(bto_ast_child(range, 0)->constant->values);
+				for (SKDLength m = skd_type_length(range->resolved), j = 0; j < m; j++) {
+					const SKDUint64 lane = skd_const_number(elem, (SKDSint64)(from + j));
+					skd_slice_store(constant->values, offset++, lane);
+				}
+				continue;
+			}
 			const SKDLength copies = child->kind == BTO_AST_KEY_VALUE ? bto_ast_ref(child)->index : 1;
 			for (SKDLength j = 0; j < copies; j++) {
 				offset = skd_const_copy(constant, offset, child->constant);
@@ -7399,6 +7452,9 @@ static const SKDType* bto_sema_iterated(BTOSema* sema, BTOASTNode* source, SKDBo
 static const SKDType* bto_sema_check_for_in(BTOSema* sema, BTOASTNode* node) {
 	BTOASTNode* const decl = bto_ast_child(node, 0);
 	BTOASTNode* const source = bto_ast_child(node, 1);
+	if (source->kind == BTO_AST_RANGE) {
+		return bto_sema_annotate(sema, decl, bto_sema_range_bounds(sema, source));
+	}
 	BTOSemaRef ref;
 	const SKDBool names_type = source->kind == BTO_AST_IDENT
 	                   && bto_sema_find(sema, bto_ast_ref(source)->name, &ref)
@@ -7757,11 +7813,35 @@ SKD_NOINLINE static void bto_sema_const_for(BTOSema* sema, BTOASTNode* node) {
 	}
 	BTOASTNode* const decl = in ? bto_ast_child(node, 0) : bto_ast_child(bto_ast_child(node, 0), 0);
 	BTOASTNode* var = decl;
-	if (in && !bto_ast_is_for_in_keys(node)) {
+	const SKDBool range = in && cond->kind == BTO_AST_RANGE;
+	if (range && !bto_sema_is_constant(cond, BTO_SEMA_CONST_COMPILE_TIME)) {
+		bto_sema_annotate(sema, node, bto_sema_error(sema, cond, "expected a constant expression"));
+		return;
+	}
+	if (in && !bto_ast_is_for_in_keys(node) && !range) {
 		bto_sema_push_scope(sema);
 		bto_sema_declare(sema, BTO_SEMA_VALUE, decl, decl->resolved);
 	} else if (in) {
-		const BTOAffineSet set = bto_affine_type_set(decl->resolved);
+		BTOAffineSet set = bto_affine_type_set(decl->resolved);
+		if (range) {
+			const SKDConst* const first = bto_ast_child(cond, 0)->constant;
+			const SKDConst* const last = bto_ast_child(cond, 1)->constant;
+			if (first && last) {
+				const SKDScalarType scalar = skd_type_scalar_of(decl->resolved);
+				const SKDUint64 from = *skd_slice_data(first->values);
+				const SKDUint64 to = *skd_slice_data(last->values);
+				const SKDSint32 order = skd_type_domain_compare(scalar, from, to);
+				const SKDBool inclusive = cond->op == BTO_TOKEN_IRANGE;
+				if (order < 0 || (inclusive && order == 0)) {
+					const SKDSint64 low = (SKDSint64)skd_const_normalize(decl->resolved, from);
+					const SKDSint64 high =
+						(SKDSint64)skd_const_normalize(decl->resolved, to - !inclusive);
+					if (low <= high) {
+						set = bto_affine_set(low, high);
+					}
+				}
+			}
+		}
 		bto_sema_declare_loop_variable(sema, decl, node, &var);
 		bto_sema_name_unknown(sema, var, bto_affine_push(&sema->affine, bto_ast_ref(decl)->name, &set));
 	} else {
@@ -7932,9 +8012,19 @@ static SKDBool bto_sema_iterates(const BTOASTNode* loop) {
 	if (!bto_ast_is_for_in(loop)) {
 		return false;
 	}
-	const SKDType* const type = skd_type_nonref(bto_ast_child(loop, 1)->resolved);
+	const BTOASTNode* const source = bto_ast_child(loop, 1);
+	const SKDType* const type = skd_type_nonref(source->resolved);
 	if (!bto_sema_ok(type)) {
 		return false;
+	} else if (source->kind == BTO_AST_RANGE) {
+		const SKDConst* const first = bto_ast_child(source, 0)->constant;
+		const SKDConst* const last = bto_ast_child(source, 1)->constant;
+		if (!first || !last) {
+			return false;
+		}
+		const SKDSint32 order = skd_type_domain_compare(skd_type_scalar_of(type),
+			*skd_slice_data(first->values), *skd_slice_data(last->values));
+		return order < 0 || (source->op == BTO_TOKEN_IRANGE && order == 0);
 	}
 	return !skd_type_is_key(type) || skd_type_key_count(type) != 0;
 }

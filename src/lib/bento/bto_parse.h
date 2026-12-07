@@ -376,10 +376,8 @@ SKD_INLINE SKDBool bto_ast_is_for_in(const BTOASTNode* loop) {
 }
 
 SKD_INLINE SKDBool bto_ast_is_for_in_keys(const BTOASTNode* loop) {
-	const BTOASTNode* const source = bto_ast_child(loop, 1);
-	const SKDType* const type = source->resolved;
-	return source->kind == BTO_AST_RANGE || type->kind == SKD_TYPE_KIND_ENUM
-	    || type->kind == SKD_TYPE_KIND_DOMAIN;
+	const SKDType* const type = bto_ast_child(loop, 1)->resolved;
+	return type->kind == SKD_TYPE_KIND_ENUM || type->kind == SKD_TYPE_KIND_DOMAIN;
 }
 
 SKD_INLINE BTOASTNodes bto_ast_attrs(const BTOASTNode* node) {

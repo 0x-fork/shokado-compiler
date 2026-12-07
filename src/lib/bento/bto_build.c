@@ -34,6 +34,7 @@ struct BTOBuildVariable {
 struct BTOBuildRuns {
 	SKDUint32      global;
 	const SKDType* array;
+	const SKDType* entry;
 	SKDUint32      n_runs;
 	SKDRange       first;
 	SKDBool        singletons;
@@ -43,6 +44,7 @@ struct BTOBuildLoop {
 	BTOASTNode*       step;
 	SKDBool           breaks;
 	const BTOASTNode* for_in;
+	const SKDType*    step_type;
 	SKDIROperand      cursor;
 	SKDIROperand      run;
 	SKDIROperand      table;
@@ -1226,6 +1228,12 @@ static void bto_build_item(BTOBuild* build, BTOASTNode* item) {
 		for (SKDLength n = bto_ast_ref(item)->index, i = 0; i < n; i++) {
 			bto_build_push(build, value);
 		}
+	} else if (item->kind == BTO_AST_SPREAD && source->kind == BTO_AST_RANGE) {
+		const SKDType* const elem = skd_type_member(item->resolved, 0);
+		const SKDUint64 from = *skd_slice_data(bto_ast_child(source, 0)->constant->values);
+		for (SKDLength n = skd_type_length(item->resolved), i = 0; i < n; i++) {
+			bto_build_push(build, bto_build_imm(build, elem, skd_const_normalize(elem, from + i)));
+		}
 	} else if (item->kind == BTO_AST_SPREAD) {
 		bto_build_unpack(build, item->resolved, bto_build_expression(build, source));
 	} else {
@@ -1367,8 +1375,8 @@ static SKDIROperand bto_build_fill_source(BTOBuild* build, BTOASTNode* node, con
 	return slot;
 }
 
-// Fill 'count' consecutive elements from 'fill->position', either repeating 'value' (when
-// 'src_type' is NULL) or copying elements of 'src_type' from 'src_ptr' (or SSA 'value').
+// Fill 'count' consecutive elements from 'fill->position', repeating 'value' (src_type == NULL),
+// advancing from 'value' by 1 per element (src_type is scalar), or copying elements of 'src_type'.
 static void bto_build_fill_loop(BTOBuild* build, BTOBuildFill* fill, SKDLength count,
                                 SKDIROperand value, SKDIROperand src_ptr, const SKDType* src_type)
 {
@@ -1394,7 +1402,11 @@ static void bto_build_fill_loop(BTOBuild* build, BTOBuildFill* fill, SKDLength c
 		bto_build_operation(build, SKD_OPERATOR_LT, &SKD_TYPE_B32, integer, integer, heads[1], limit);
 	bto_build_break_unless(build, more, SKD_IR_SCOPE_DISPATCH);
 	SKDIROperand part = value;
-	if (src_type && !skd_ir_is_none(src_ptr)) {
+	if (src_type && src_type->kind == SKD_TYPE_KIND_SCALAR) {
+		const SKDIROperand step = bto_build_convert(build, heads[1], integer, src_type);
+		part = bto_build_convert(build, bto_build_binary(build, SKD_IR_IADD, src_type, value, step),
+			src_type, elem);
+	} else if (src_type && !skd_ir_is_none(src_ptr)) {
 		part = bto_build_load(build, bto_build_fill_access(build, src_ptr, elem, heads[1]));
 	} else if (src_type) {
 		part = bto_build_binary(build, SKD_IR_EXTRACT, elem, value, heads[1]);
@@ -1447,6 +1459,16 @@ static void bto_build_fill_into(BTOBuild* build, BTOASTNode* node, BTOBuildFill*
 			const SKDType* const elem = skd_type_elem(type);
 			BTOASTNode* const src = bto_ast_child(item, 0);
 			if (elem && bto_build_is_large_span(elem, skd_type_length(type))) {
+				if (src->kind == BTO_AST_RANGE) {
+					const SKDType* const word = skd_type_scalar_of(elem).bits == 64
+						? &SKD_TYPE_U64
+						: &SKD_TYPE_U32;
+					const SKDUint64 from = *skd_slice_data(bto_ast_child(src, 0)->constant->values);
+					const SKDIROperand start =
+						skd_ir_build_literal(&build->builder, word, skd_const_normalize(word, from));
+					bto_build_fill_loop(build, fill, skd_type_length(type), start, SKD_IR_NONE, word);
+					continue;
+				}
 				const SKDIROperand ptr = fill->memory
 					? bto_build_fill_source(build, src, type)
 					: SKD_IR_NONE;
@@ -1869,40 +1891,69 @@ static void bto_build_if_const(BTOBuild* build, const BTOASTNode* node) {
 	build->unreachable = build->unreachable && then_unreachable;
 }
 
-static SKDBool bto_build_next_run(const BTOASTNode* source, SKDLength* cursor, SKDUint64* position,
-                                  SKDRange* run)
-{
-	if (source->kind != BTO_AST_RANGE) {
-		return skd_type_next_run(source->resolved, cursor, position, run);
-	} else if (*cursor != 0) {
-		return false;
-	}
-	const SKDUint64 high = *skd_slice_data(bto_ast_child(source, 1)->constant->values);
-	run->low = *skd_slice_data(bto_ast_child(source, 0)->constant->values);
-	run->high = high - (source->op == BTO_TOKEN_XRANGE);
-	*cursor = 1;
-	*position = run->high - run->low + 1;
-	return true;
-}
-
 static SKDIROperand bto_build_count(BTOBuild* build, SKDArg count) {
 	return skd_arg_has_value(count)
 		? skd_ir_build_number(&build->builder, &SKD_TYPE_U32, (SKDSint64)skd_arg_count(count))
 		: skd_ir_value((SKDIRValue)(skd_type_as_param(count.type)->index - build->first) + 1);
 }
 
+static const SKDType* bto_build_range_word(const SKDType* scalar) {
+	return skd_type_scalar_of(scalar).bits == 64 ? &SKD_TYPE_U64 : &SKD_TYPE_U32;
+}
+
+static SKDIROperand bto_build_span_value(BTOBuild* build, const SKDType* word, SKDIROperand start,
+                                         SKDIROperand offset, const SKDType* underlying,
+                                         const SKDType* type)
+{
+	const SKDIROperand sum = bto_build_binary(build, SKD_IR_IADD, word, start, offset);
+	const SKDIROperand raw = bto_build_convert(build, sum, word, underlying);
+	return bto_build_convert(build, raw, underlying, type);
+}
+
+// Compute the unsigned word type, starting offset, and trip count for 'a..<b' or 'a..=b'.
+static void bto_build_range_span(BTOBuild* build, const BTOASTNode* range, const SKDType** word_out,
+                                 SKDIROperand* start_out, SKDIROperand* count_out)
+{
+	SKDIRBuilder* const builder = &build->builder;
+	BTOASTNode* const low_node = bto_ast_child(range, 0);
+	BTOASTNode* const high_node = bto_ast_child(range, 1);
+	const SKDType* const elem = range->resolved;
+	const SKDScalarType scalar = skd_type_scalar_of(elem);
+	const SKDType* const word = bto_build_range_word(elem);
+	const SKDBool inclusive = range->op == BTO_TOKEN_IRANGE;
+	*word_out = word;
+	if (low_node->constant && high_node->constant) {
+		const SKDUint64 from = *skd_slice_data(low_node->constant->values);
+		const SKDUint64 to = *skd_slice_data(high_node->constant->values);
+		const SKDSint32 order = skd_type_domain_compare(scalar, from, to);
+		const SKDUint64 mask = scalar.bits == 64 ? ~0ull : 0xffffffffull;
+		const SKDUint64 n = order < 0 || (inclusive && order == 0)
+			? ((to - from) & mask) + inclusive
+			: 0;
+		*start_out = skd_ir_build_literal(builder, word, skd_const_normalize(word, from));
+		*count_out = skd_ir_build_literal(builder, word, skd_const_normalize(word, n));
+		return;
+	}
+	const SKDIROperand low = bto_build_expression(build, low_node);
+	const SKDIROperand high = bto_build_expression(build, high_node);
+	const SKDOperator cmp = inclusive ? SKD_OPERATOR_LEQ : SKD_OPERATOR_LT;
+	const SKDIROperand ok = bto_build_operation(build, cmp, &SKD_TYPE_B32, elem, elem, low, high);
+	const SKDIROperand low_w = bto_build_convert(build, low, elem, word);
+	const SKDIROperand high_w = bto_build_convert(build, high, elem, word);
+	SKDIROperand diff = bto_build_binary(build, SKD_IR_ISUB, word, high_w, low_w);
+	if (inclusive) {
+		const SKDIROperand one = skd_ir_build_number(builder, word, 1);
+		diff = bto_build_binary(build, SKD_IR_IADD, word, diff, one);
+	}
+	const SKDIROperand zero = skd_ir_build_number(builder, word, 0);
+	const SKDIROperand operands[3] = { ok, diff, zero };
+	*start_out = low_w;
+	*count_out = bto_build_value(build, SKD_IR_SELECT, word, operands, 3);
+}
+
 static BTOBuildRuns bto_build_runs(BTOBuild* build, const BTOASTNode* source, const SKDType* keys) {
 	BTOBuildRuns result;
 	skd_memory_fill(&result, 0, sizeof result);
-	if (source->kind == BTO_AST_RANGE) {
-		SKDLength cursor = 0;
-		SKDUint64 position = 0;
-		if (bto_build_next_run(source, &cursor, &position, &result.first)) {
-			result.n_runs = 1;
-			result.singletons = result.first.low == result.first.high;
-		}
-		return result;
-	}
 	SKDUint32 found = 0;
 	if (skd_map_find(skd_pointer, &build->runs, source->resolved, &found)) {
 		return build->runs.values[found];
@@ -1916,7 +1967,7 @@ static BTOBuildRuns bto_build_runs(BTOBuild* build, const BTOASTNode* source, co
 	SKDUint64 position = 0;
 	SKDRange run;
 	SKDBool singletons = true;
-	while (bto_build_next_run(source, &cursor, &position, &run)) {
+	while (skd_type_next_run(source->resolved, &cursor, &position, &run)) {
 		singletons = singletons && (real || run.low == run.high);
 		skd_vec_push(build->ctx, list, run);
 	}
@@ -1927,21 +1978,26 @@ static BTOBuildRuns bto_build_runs(BTOBuild* build, const BTOASTNode* source, co
 		result.first = list[0];
 	}
 	if (n_runs > 1) {
-		const SKDUint32 count = singletons ? n_runs : n_runs * 2;
+		SKDTypeTable* const types = &build->builder.module->types;
+		const SKDUint32 lanes = singletons ? n_runs : n_runs * 2;
 		SKDUint64* const values =
-			SKD_ALLOC_ARRAY(build->ctx, &scratch->allocator, SKDUint64, count, false);
-		for (SKDUint32 i = 0; i < n_runs; i++) {
-			if (singletons) {
+			SKD_ALLOC_ARRAY(build->ctx, &scratch->allocator, SKDUint64, lanes, false);
+		if (singletons) {
+			result.entry = underlying;
+			for (SKDUint32 i = 0; i < n_runs; i++) {
 				values[i] = skd_const_normalize(underlying, list[i].low);
-			} else {
-				values[2 * i] = skd_const_normalize(underlying, list[i].low);
-				values[2 * i + 1] = skd_const_normalize(underlying, list[i].high);
+			}
+		} else {
+			const SKDType* const word = bto_build_range_word(underlying);
+			skd_type_intern_vector(types, build->ctx, skd_type_scalar_of(word), 2, &result.entry);
+			for (SKDUint32 i = 0; i < n_runs; i++) {
+				values[2 * i] = skd_const_normalize(word, list[i].low);
+				values[2 * i + 1] = skd_const_normalize(word, (list[i].high - list[i].low) + 1);
 			}
 		}
-		skd_type_intern_array(&build->builder.module->types, build->ctx, underlying, count,
-			&result.array);
+		skd_type_intern_array(types, build->ctx, result.entry, n_runs, &result.array);
 		result.global = (SKDUint32)skd_vec_length(build->builder.globals);
-		skd_ir_constant_define(&build->builder, SKD_STRING("runs"), result.array, values, count);
+		skd_ir_constant_define(&build->builder, SKD_STRING("runs"), result.array, values, lanes);
 	}
 	skd_release_scratch(build->ctx, scratch);
 	skd_map_insert(build->ctx, skd_pointer, &build->runs, source->resolved, result);
@@ -1968,52 +2024,36 @@ static SKDIROperand bto_build_runs_load(BTOBuild* build, SKDIROperand table, con
 
 static void bto_build_for_in_step(BTOBuild* build, const BTOBuildLoop* loop) {
 	SKDIRBuilder* const builder = &build->builder;
-	const SKDType* const u32 = &SKD_TYPE_U32;
+	const SKDType* const word = loop->step_type;
 	const SKDIROperand at = bto_build_load(build, loop->cursor);
-	if (!bto_ast_is_for_in_keys(loop->for_in) || (loop->runs.n_runs > 1 && loop->runs.singletons)) {
-		const SKDIROperand one = skd_ir_build_number(builder, u32, 1);
-		const SKDIROperand next = bto_build_binary(build, SKD_IR_IADD, u32, at, one);
+	const SKDIROperand one = skd_ir_build_number(builder, word, 1);
+	const SKDIROperand next = bto_build_binary(build, SKD_IR_IADD, word, at, one);
+	if (skd_ir_is_none(loop->run)) {
 		bto_build_store(build, loop->cursor, next);
 		return;
 	}
-	const SKDType* const underlying = skd_type_underlying(bto_ast_child(loop->for_in, 0)->resolved);
+	const SKDType* const u32 = &SKD_TYPE_U32;
 	const SKDType* const boolean = &SKD_TYPE_B32;
 	const SKDIRScope scope = (SKDIRScope)bto_ast_scope(loop->for_in);
-	if (loop->runs.n_runs == 1) {
-		if (loop->runs.singletons) {
-			bto_build_break_unless(build, skd_ir_build_b32(builder, false), scope);
-			return;
-		}
-		const SKDIROperand high = skd_ir_build_literal(builder, underlying, loop->runs.first.high);
-		const SKDIROperand inside =
-			bto_build_operation(build, SKD_OPERATOR_NE, boolean, underlying, underlying, at, high);
-		bto_build_break_unless(build, inside, scope);
-		const SKDIROperand one = skd_ir_build_number(builder, underlying, 1);
-		bto_build_store(build, loop->cursor, bto_build_binary(build, SKD_IR_IADD, underlying, at, one));
-		return;
-	}
 	const SKDIROperand index = bto_build_load(build, loop->run);
-	const SKDIROperand one_u32 = skd_ir_build_number(builder, u32, 1);
-	const SKDIROperand high_at = bto_build_binary(build, SKD_IR_IADD, u32, index, one_u32);
-	const SKDIROperand high = bto_build_runs_load(build, loop->table, underlying, high_at);
-	const SKDIROperand ended =
-		bto_build_operation(build, SKD_OPERATOR_EQ, boolean, underlying, underlying, at, high);
+	const SKDIROperand span = bto_build_runs_load(build, loop->table, loop->runs.entry, index);
+	const SKDIROperand count = bto_build_element(build, loop->runs.entry, word, span, 1);
+	const SKDIROperand ended = bto_build_operation(build, SKD_OPERATOR_EQ, boolean, word, word, next,
+		count);
 	const SKDUint32 then = skd_ir_build_if(builder, ended, scope);
 	skd_ir_block_begin(builder, then);
-	const SKDIROperand two_u32 = skd_ir_build_number(builder, u32, 2);
-	const SKDIROperand next_run = bto_build_binary(build, SKD_IR_IADD, u32, index, two_u32);
-	const SKDIROperand limit = skd_ir_build_number(builder, u32, (SKDSint64)(loop->runs.n_runs * 2));
+	const SKDIROperand next_run =
+		bto_build_binary(build, SKD_IR_IADD, u32, index, skd_ir_build_number(builder, u32, 1));
+	const SKDIROperand limit = skd_ir_build_number(builder, u32, (SKDSint64)loop->runs.n_runs);
 	const SKDIROperand more =
 		bto_build_operation(build, SKD_OPERATOR_LT, boolean, u32, u32, next_run, limit);
 	bto_build_break_unless(build, more, scope);
 	bto_build_store(build, loop->run, next_run);
-	bto_build_store(build, loop->cursor,
-		bto_build_runs_load(build, loop->table, underlying, next_run));
+	bto_build_store(build, loop->cursor, skd_ir_build_number(builder, word, 0));
 	skd_ir_build_terminator(builder, SKD_IR_YIELD, SKD_NULLPTR, 0);
 	skd_ir_block_end(builder);
 	skd_ir_block_begin(builder, then + 1);
-	const SKDIROperand one = skd_ir_build_number(builder, underlying, 1);
-	bto_build_store(build, loop->cursor, bto_build_binary(build, SKD_IR_IADD, underlying, at, one));
+	bto_build_store(build, loop->cursor, next);
 	skd_ir_build_terminator(builder, SKD_IR_YIELD, SKD_NULLPTR, 0);
 	skd_ir_block_end(builder);
 }
@@ -2070,58 +2110,72 @@ static void bto_build_for_in(BTOBuild* build, BTOASTNode* node) {
 	SKDIRBuilder* const builder = &build->builder;
 	BTOASTNode* const source = bto_ast_child(node, 1);
 	const SKDType* const type = bto_ast_child(node, 0)->resolved;
+	const SKDType* const underlying = skd_type_underlying(type);
 	const SKDIRScope scope = (SKDIRScope)bto_ast_scope(node);
+	const SKDBool over_range = source->kind == BTO_AST_RANGE;
 	const SKDBool over_keys = bto_ast_is_for_in_keys(node);
 	const SKDType* const u32 = &SKD_TYPE_U32;
 	const SKDType* cursor = u32;
 	SKDIROperand from = SKD_IR_NONE;
+	SKDIROperand span_start = SKD_IR_NONE;
+	SKDIROperand span_count = SKD_IR_NONE;
 	SKDIROperand value = SKD_IR_NONE;
 	SKDIROperand run = SKD_IR_NONE;
-	SKDIROperand initial = skd_ir_build_number(builder, u32, 0);
 	BTOBuildRuns runs;
 	skd_memory_fill(&runs, 0, sizeof runs);
-	if (over_keys) {
+	if (over_range) {
+		bto_build_range_span(build, source, &cursor, &span_start, &span_count);
+	} else if (over_keys) {
 		runs = bto_build_runs(build, source, type);
 		if (runs.n_runs == 0) {
 			return;
-		}
-		if (runs.n_runs > 1) {
+		} else if (runs.n_runs == 1 && !skd_type_is_float(underlying)) {
+			cursor = bto_build_range_word(underlying);
+			span_start = skd_ir_build_literal(builder, cursor,
+				skd_const_normalize(cursor, runs.first.low));
+			span_count = skd_ir_build_literal(builder, cursor,
+				skd_const_normalize(cursor, (runs.first.high - runs.first.low) + 1));
+		} else if (runs.n_runs == 1) {
+			span_count = skd_ir_build_number(builder, u32, 1);
+		} else {
 			from = bto_build_runs_address(build, &runs);
-		}
-		if (runs.n_runs == 1 || !runs.singletons) {
-			cursor = skd_type_underlying(type);
-			initial = skd_ir_build_literal(builder, cursor, runs.first.low);
-		}
-		if (runs.n_runs > 1 && !runs.singletons) {
-			run = bto_build_alloca(build, u32);
-			bto_build_store(build, run, skd_ir_build_number(builder, u32, 0));
+			if (runs.singletons) {
+				span_count = skd_ir_build_number(builder, u32, (SKDSint64)runs.n_runs);
+			} else {
+				cursor = bto_build_range_word(underlying);
+				run = bto_build_alloca(build, u32);
+				bto_build_store(build, run, skd_ir_build_number(builder, u32, 0));
+			}
 		}
 	} else {
 		from = bto_build_for_in_source(build, source);
+		span_count = bto_build_count(build, skd_type_count_arg(skd_type_nonref(source->resolved)));
 	}
 	const SKDIROperand slot = bto_build_alloca(build, cursor);
-	const BTOBuildLoop loop = { SKD_NULLPTR, true, node, slot, run, from, runs };
-	bto_build_store(build, slot, initial);
+	const BTOBuildLoop loop = { SKD_NULLPTR, true, node, cursor, slot, run, from, runs };
+	bto_build_store(build, slot, skd_ir_build_number(builder, cursor, 0));
 	const SKDUint32 body = skd_ir_build_loop(builder, scope);
 	skd_vec_push(build->ctx, build->loops, loop);
 	skd_ir_block_begin(builder, body);
 	const SKDIROperand at = bto_build_load(build, slot);
-	if (over_keys && runs.n_runs > 1 && runs.singletons) {
-		const SKDIROperand count = skd_ir_build_number(builder, u32, (SKDSint64)runs.n_runs);
+	if (!skd_ir_is_none(span_count)) {
 		const SKDIROperand inside =
-			bto_build_operation(build, SKD_OPERATOR_LT, &SKD_TYPE_B32, u32, u32, at, count);
+			bto_build_operation(build, SKD_OPERATOR_LT, &SKD_TYPE_B32, cursor, cursor, at, span_count);
 		bto_build_break_unless(build, inside, scope);
-		const SKDType* const underlying = skd_type_underlying(type);
-		const SKDIROperand raw = bto_build_runs_load(build, from, underlying, at);
-		value = bto_build_convert(build, raw, underlying, type);
+	}
+	if (!skd_ir_is_none(span_start)) {
+		value = bto_build_span_value(build, cursor, span_start, at, underlying, type);
+	} else if (!skd_ir_is_none(run)) {
+		const SKDIROperand index = bto_build_load(build, run);
+		const SKDIROperand span = bto_build_runs_load(build, from, runs.entry, index);
+		const SKDIROperand start = bto_build_element(build, runs.entry, cursor, span, 0);
+		value = bto_build_span_value(build, cursor, start, at, underlying, type);
 	} else if (over_keys) {
-		value = bto_build_convert(build, at, cursor, type);
+		const SKDIROperand raw = runs.n_runs == 1
+			? skd_ir_build_literal(builder, underlying, runs.first.low)
+			: bto_build_runs_load(build, from, underlying, at);
+		value = bto_build_convert(build, raw, underlying, type);
 	} else {
-		const SKDType* const sequence = skd_type_nonref(source->resolved);
-		const SKDIROperand count = bto_build_count(build, skd_type_count_arg(sequence));
-		const SKDIROperand inside =
-			bto_build_operation(build, SKD_OPERATOR_LT, &SKD_TYPE_B32, cursor, cursor, at, count);
-		bto_build_break_unless(build, inside, scope);
 		value = bto_build_for_in_element(build, node, from, at);
 	}
 	bto_build_bind(build, bto_ast_child(node, 0), value);
@@ -2134,29 +2188,30 @@ static void bto_build_for_in(BTOBuild* build, BTOASTNode* node) {
 	build->unreachable = false;
 }
 
-static void bto_build_const_for_range(BTOBuild* build, const BTOASTNode* node, const SKDType* type,
-                                      const SKDType* underlying, SKDIROperand low,
-                                      SKDIROperand high)
+static void bto_build_const_for_span(BTOBuild* build, const BTOASTNode* node, const SKDType* type,
+                                     const SKDType* underlying, const SKDType* word,
+                                     SKDIROperand start, SKDIROperand count)
 {
 	SKDIRBuilder* const builder = &build->builder;
 	const BTOASTNode* const var = bto_ast_stmt(node)->target;
+	const SKDIROperand zero = skd_ir_build_number(builder, word, 0);
 	const SKDUint32 body = skd_ir_build_loop_const(builder);
 	skd_ir_block_begin(builder, body);
-	const SKDIROperand iv = bto_build_value(build, SKD_IR_IV_CONST, underlying, &low, 1);
-	bto_build_declare(build, var, bto_build_convert(build, iv, underlying, type),
+	const SKDIROperand iv = bto_build_value(build, SKD_IR_IV_CONST, word, &zero, 1);
+	const SKDIROperand in_range =
+		bto_build_operation(build, SKD_OPERATOR_LT, &SKD_TYPE_B32, word, word, iv, count);
+	const SKDUint32 then = skd_ir_build_if_const(builder, in_range);
+	skd_ir_block_begin(builder, then);
+	bto_build_declare(build, var, bto_build_span_value(build, word, start, iv, underlying, type),
 		BTO_BUILD_LOCAL_VALUE);
 	bto_build_statements(build, bto_ast_children(bto_ast_child(node, 3)));
 	if (!build->unreachable) {
-		const SKDIROperand more =
-			bto_build_operation(build, SKD_OPERATOR_NE, &SKD_TYPE_B32, underlying, underlying, iv, high);
-		const SKDUint32 then = skd_ir_build_if_const(builder, more);
-		skd_ir_block_begin(builder, then);
-		const SKDIROperand one = skd_ir_build_number(builder, underlying, 1);
-		const SKDIROperand latch[2] = { iv, bto_build_binary(build, SKD_IR_IADD, underlying, iv, one) };
+		const SKDIROperand one = skd_ir_build_number(builder, word, 1);
+		const SKDIROperand latch[2] = { iv, bto_build_binary(build, SKD_IR_IADD, word, iv, one) };
 		skd_ir_build(builder, SKD_IR_LATCH_CONST, latch, 2, SKD_NULLPTR, 0);
-		bto_build_terminate(build, SKD_IR_YIELD);
-		skd_ir_block_end(builder);
 	}
+	bto_build_terminate(build, SKD_IR_YIELD);
+	skd_ir_block_end(builder);
 	build->unreachable = false;
 	bto_build_terminate(build, SKD_IR_YIELD);
 	skd_ir_block_end(builder);
@@ -2167,13 +2222,20 @@ static void bto_build_const_for_in(BTOBuild* build, const BTOASTNode* node) {
 	BTOASTNode* const source = bto_ast_child(node, 1);
 	const BTOASTNode* const var = bto_ast_stmt(node)->target;
 	const SKDType* const type = bto_ast_child(node, 0)->resolved;
+	const SKDType* const underlying = skd_type_underlying(type);
 	const SKDBool over_keys = bto_ast_is_for_in_keys(node);
 	const SKDType* const u32 = &SKD_TYPE_U32;
 	const SKDIROperand start = skd_ir_build_number(builder, u32, 0);
 	SKDIROperand from = SKD_IR_NONE;
 	SKDIROperand count = SKD_IR_NONE;
-	if (over_keys) {
-		const SKDType* const underlying = skd_type_underlying(type);
+	if (source->kind == BTO_AST_RANGE) {
+		const SKDType* word = u32;
+		SKDIROperand span_start = SKD_IR_NONE;
+		SKDIROperand span_count = SKD_IR_NONE;
+		bto_build_range_span(build, source, &word, &span_start, &span_count);
+		bto_build_const_for_span(build, node, type, underlying, word, span_start, span_count);
+		return;
+	} else if (over_keys) {
 		const BTOBuildRuns runs = bto_build_runs(build, source, type);
 		if (runs.n_runs == 0) {
 			return;
@@ -2184,14 +2246,18 @@ static void bto_build_const_for_in(BTOBuild* build, const BTOASTNode* node) {
 			bto_build_statements(build, bto_ast_children(bto_ast_child(node, 3)));
 			return;
 		} else if (runs.n_runs == 1) {
-			const SKDIROperand low = skd_ir_build_literal(builder, underlying, runs.first.low);
-			const SKDIROperand high = skd_ir_build_literal(builder, underlying, runs.first.high);
-			bto_build_const_for_range(build, node, type, underlying, low, high);
+			const SKDType* const word = bto_build_range_word(underlying);
+			const SKDIROperand low =
+				skd_ir_build_literal(builder, word, skd_const_normalize(word, runs.first.low));
+			const SKDIROperand len = skd_ir_build_literal(builder, word,
+				skd_const_normalize(word, (runs.first.high - runs.first.low) + 1));
+			bto_build_const_for_span(build, node, type, underlying, word, low, len);
 			return;
 		}
 		from = bto_build_runs_address(build, &runs);
 		if (!runs.singletons) {
-			const SKDIROperand limit = skd_ir_build_number(builder, u32, (SKDSint64)(runs.n_runs * 2));
+			const SKDType* const word = bto_build_range_word(underlying);
+			const SKDIROperand limit = skd_ir_build_number(builder, u32, (SKDSint64)runs.n_runs);
 			const SKDUint32 body = skd_ir_build_loop_const(builder);
 			skd_ir_block_begin(builder, body);
 			const SKDIROperand iv = bto_build_value(build, SKD_IR_IV_CONST, u32, &start, 1);
@@ -2199,13 +2265,12 @@ static void bto_build_const_for_in(BTOBuild* build, const BTOASTNode* node) {
 				bto_build_operation(build, SKD_OPERATOR_LT, &SKD_TYPE_B32, u32, u32, iv, limit);
 			const SKDUint32 then = skd_ir_build_if_const(builder, in_range);
 			skd_ir_block_begin(builder, then);
+			const SKDIROperand span = bto_build_runs_load(build, from, runs.entry, iv);
+			const SKDIROperand low = bto_build_element(build, runs.entry, word, span, 0);
+			const SKDIROperand len = bto_build_element(build, runs.entry, word, span, 1);
+			bto_build_const_for_span(build, node, type, underlying, word, low, len);
 			const SKDIROperand one = skd_ir_build_number(builder, u32, 1);
-			const SKDIROperand two = skd_ir_build_number(builder, u32, 2);
-			const SKDIROperand low = bto_build_runs_load(build, from, underlying, iv);
-			const SKDIROperand high_at = bto_build_binary(build, SKD_IR_IADD, u32, iv, one);
-			const SKDIROperand high = bto_build_runs_load(build, from, underlying, high_at);
-			bto_build_const_for_range(build, node, type, underlying, low, high);
-			const SKDIROperand latch[2] = { iv, bto_build_binary(build, SKD_IR_IADD, u32, iv, two) };
+			const SKDIROperand latch[2] = { iv, bto_build_binary(build, SKD_IR_IADD, u32, iv, one) };
 			skd_ir_build(builder, SKD_IR_LATCH_CONST, latch, 2, SKD_NULLPTR, 0);
 			bto_build_terminate(build, SKD_IR_YIELD);
 			skd_ir_block_end(builder);

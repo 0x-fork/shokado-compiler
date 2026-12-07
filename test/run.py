@@ -854,6 +854,129 @@ fn main(d: Data) {
 	expect(ir).has(r'store %r\d+, \$1717\b')
 
 
+# Dynamic and constant 'for i in j..<k' / 'for i in j..=k' work for signed (including negative),
+# unsigned, narrow, 64-bit, empty, and const-generic bounds without materializing range arrays.
+@test
+def dynamic_ranges():
+	src = write('dynamic-ranges.bento', '''
+struct Data { [[storage(0)]] out: [array; 14]u32, }
+
+const fn sum_u32(a: u32, b: u32, inc: b32) -> u32 {
+	let s: u32 = 0;
+	if inc {
+		for x in a..=b { s += x; }
+	} else {
+		for x in a..<b { s += x; }
+	}
+	return s;
+}
+
+const fn sum_i32(a: i32, b: i32, inc: b32) -> i32 {
+	let s: i32 = 0;
+	if inc {
+		for x in a..=b { s += x; }
+	} else {
+		for x in a..<b { s += x; }
+	}
+	return s;
+}
+
+const fn sum_i64(a: i64, b: i64) -> i64 {
+	let s: i64 = 0;
+	for x in a..=b { s += x; }
+	return s;
+}
+
+const fn sum_i8_full(a: i8, b: i8) -> i32 {
+	let s: i32 = 0;
+	for x in a..=b { s += x as i32; }
+	return s;
+}
+
+const fn sum_u8_top(a: u8, b: u8) -> u32 {
+	let s: u32 = 0;
+	for x in a..=b { s += x as u32; }
+	return s;
+}
+
+const fn sum_u64_top(a: u64, b: u64) -> u32 {
+	let s: u32 = 0;
+	for x in a..=b { s += (x & 0xff) as u32; }
+	return s;
+}
+
+const fn ctrl(a: i32, b: i32) -> i32 {
+	let s: i32 = 0;
+	for x in a..=b {
+		if x == -2 || x == 1 { continue; }
+		if x == 3 { break; }
+		s += x;
+	}
+	return s;
+}
+
+const fn unrolled(const a: i32, const b: i32) -> i32 {
+	let s: i32 = 0;
+	const for x in a..=b { s += x; }
+	return s;
+}
+
+const R0 = sum_u32(2, 6, false);            // 2+3+4+5 = 14
+const R1 = sum_u32(2, 6, true);             // 2+3+4+5+6 = 20
+const R2 = sum_u32(0, 0, false);            // empty -> 0
+const R3 = sum_u32(5, 3, true);             // inverted -> 0
+const R4 = (sum_i32(-10, -8, true) + 100) as u32;   // -27 + 100 = 73
+const R5 = (sum_i32(-5, 5, true) + 100) as u32;     // 0 + 100 = 100
+const R6 = (sum_i32(-1, -5, false) + 100) as u32;   // empty -> 100
+const R7 = (sum_i64(-5, -1) + 100) as u32;          // -15 + 100 = 85
+const R8 = (sum_i8_full(-128, 127) + 200) as u32;   // -128 + 200 = 72
+const R9 = sum_u8_top(253, 255);                    // 253+254+255 = 762
+const R10 = sum_u64_top(0xfffffffffffffffe, 0xffffffffffffffff); // 254+255 = 509
+const R11 = (ctrl(-4, 5) + 100) as u32;             // (-4)+(-3)+(-1)+0+2 = -6 -> 94
+const R12 = (unrolled(-4, 2) + 100) as u32;         // -4-3-2-1+0+1+2 = -7 -> 93
+const R13 = (unrolled(5, 3) + 100) as u32;          // empty -> 100
+
+[[stage(.Compute), workgroup_size(1)]]
+fn main(d: Data) {
+	d.out[0] = R0;
+	d.out[1] = R1;
+	d.out[2] = R2;
+	d.out[3] = R3;
+	d.out[4] = R4;
+	d.out[5] = R5;
+	d.out[6] = R6;
+	d.out[7] = R7;
+	d.out[8] = R8;
+	d.out[9] = R9;
+	d.out[10] = R10;
+	d.out[11] = R11;
+	d.out[12] = R12;
+	d.out[13] = R13;
+}
+
+[[stage(.Compute), workgroup_size(1)]]
+fn runtime_loop(d: Data) {
+	let lo = d.out[0] as i32;
+	let hi = d.out[1] as i32;
+	let s: i32 = 0;
+	for x in lo..=hi { s += x; }
+	for y in 0..<d.out[2] { s += y as i32; }
+	let big = [array; ?]u32 { ...0..=100000 };
+	d.out[3] = s as u32 + big[d.out[0]];
+}
+''')
+	sbc = work('dynamic-ranges.sbc')
+	ir = bto_c('-o', sbc, '--ir', src).text
+	skd('val', sbc)
+	# No constant global materialized for the 100,001-element runtime spread.
+	expect(ir).lacks(r'^global @folded\b')
+	for value in (14, 20, 0, 73, 100, 85, 72, 762, 509, 94, 93):
+		expect(ir).has(r'store %%r\d+, \$%d\b' % value)
+	for target in ('glsl', 'spirv', 'air', 'dxil'):
+		skd('llc', '--target=' + target, '--entry=runtime_loop', sbc, '-o',
+			work('dynamic-ranges.' + target))
+
+
 # Saying 'using module' again for a module already brought in costs nothing more.
 @test
 def using_modules():
