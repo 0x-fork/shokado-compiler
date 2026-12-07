@@ -23,7 +23,6 @@ struct SKDIRInstancer {
 	SKDIRBuilder*                          builder;
 	SKDEval*                               evaluator;
 	SKDIRLocate                            locate;
-	const void*                            udata;
 	const SKDAllocator*                    allocator;
 	SKDMap(SKDIRCloneKey, SKDUint32)       clones;                 // made for a template and type, or a function and its argument roots
 	SKDMap(const SKDType*, SKDIRResolved)  resolved_callees;       // by the function type named
@@ -61,8 +60,7 @@ struct SKDIRInstancer {
 };
 
 void skd_ir_instancer_init(SKDIRInstancer* instancer, SKDIRBuilder* builder,
-                           const SKDAllocator* allocator, SKDEval* evaluator, SKDIRLocate locate,
-                           const void* udata);
+                           const SKDAllocator* allocator, SKDEval* evaluator);
 void skd_ir_instancer_fini(SKDIRInstancer* instancer);
 SKDBool skd_ir_instancer_instantiate(SKDIRInstancer* instancer, SKDStack* stack);
 SKDBool skd_ir_instancer_request(SKDIRInstancer* instancer, SKDStack* stack, SKDUint32 template_id,

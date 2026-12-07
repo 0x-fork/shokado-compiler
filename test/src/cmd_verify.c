@@ -675,12 +675,12 @@ static SKDBool verify_fold(Suite* suite, enum Fold which) {
 	static const SKDFloat64 WANT[] = { 1.0, 2.0, 2.5, 2.5 };
 	SKDContext* const ctx = &suite->host.context;
 	SKDIRModule module;
-	SKDOptStats stats;
+	const SKDOptOptions fold = { SKD_OPT_FOLD };
 	SKDLength lane = 0;
 	skd_ir_module_init(&module, ctx);
 	SKDBool ok = verify_build(&module, ctx, which)
 	          && skd_ir_verify(&module, ctx) == SKD_STATUS_OK
-	          && skd_opt(&module, SKD_OPT_FOLD, &stats, ctx) == SKD_STATUS_OK
+	          && skd_opt(&fold, &module, SKD_NULLPTR, ctx) == SKD_STATUS_OK
 	          && skd_ir_verify(&module, ctx) == SKD_STATUS_OK;
 	const SKDIRFunction* const f = ok ? *skd_slice_data(module.functions) : SKD_NULLPTR;
 	for (SKDLength n = f ? skd_slice_length(skd_ir_body(f)->insts) : 0, i = 0; i < n; i++) {
@@ -701,7 +701,7 @@ static SKDBool verify_fold(Suite* suite, enum Fold which) {
 static SKDBool verify_table(Suite* suite, SKDUint32 index, SKDBool stores, SKDString message) {
 	static const SKDUint64 TABLE[] = { 1, 2, 3, 4 };
 	SKDContext* const ctx = &suite->host.context;
-	const SKDEvalOptions options = skd_eval_default_options();
+	const SKDIRInstantiateOptions options = skd_ir_instantiate_default_options();
 	const SKDIRFeatures none = { SKD_NULLPTR, 0 };
 	const SKDIROperand global = skd_ir_literal(1);
 	SKDIRModule module;
@@ -737,9 +737,7 @@ static SKDBool verify_table(Suite* suite, SKDUint32 index, SKDBool stores, SKDSt
 		ok = verify_finish(&b);
 	}
 	suite_clear_diagnostics(suite);
-	const SKDStatus status = ok
-		? skd_ir_instantiate(&module, none, &options, ctx, skd_diagnostic_locate_none, SKD_NULLPTR)
-		: SKD_STATUS_INVALID;
+	const SKDStatus status = ok ? skd_ir_instantiate(&options, &module, ctx) : SKD_STATUS_INVALID;
 	if (skd_string_length(message) != 0) {
 		ok = ok && status != SKD_STATUS_OK && suite_reported(suite, message);
 	} else {
@@ -817,8 +815,9 @@ static SKDBool verify_edges(Suite* suite, SKDString bytes) {
 			body->breaks = SKD_IR_EDGES;
 		}
 	}
+	const SKDOptOptions inlining = { SKD_OPT_INLINE };
 	ok = ok && skd_ir_verify(&module, ctx) == SKD_STATUS_OK
-	  && skd_opt(&module, SKD_OPT_INLINE, &stats, ctx) == SKD_STATUS_OK
+	  && skd_opt(&inlining, &module, &stats, ctx) == SKD_STATUS_OK
 	  && stats.inlined != 0
 	  && skd_ir_verify(&module, ctx) == SKD_STATUS_OK;
 	skd_ir_module_fini(&module);
@@ -1011,8 +1010,9 @@ static SKDBool verify_link(Suite* suite, const SKDIRModule* use, const SKDIRModu
                            SKDIRModule* linked)
 {
 	const SKDIRModule* const given[3] = { use, irlink, suite_std(suite) };
-	const SKDEvalOptions eval = skd_eval_default_options();
-	return given[2] && skd_link(linked, given, 3, &eval, &suite->host.context) == SKD_STATUS_OK;
+	SKDLinkOptions link = skd_link_default_options();
+	link.modules = skd_agg(SKDIRModules){ given, 3 };
+	return given[2] && skd_link(&link, linked, &suite->host.context) == SKD_STATUS_OK;
 }
 
 static SKDBool verify_inputs(Suite* suite, SuiteModules* modules, SKDIRModule* linked,

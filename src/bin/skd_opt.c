@@ -11,7 +11,7 @@ static void print_stat(SKDString name, SKDUint64 count) {
 static SKDStatus optimize(Host* host, SKDIRModule* module) {
 	const SKDString output = skd_slice_data(host->output) ? host->output : host->paths[0];
 	SKDOptStats stats;
-	SKDStatus status = skd_opt(module, SKD_OPT_ALL, &stats, &host->context);
+	SKDStatus status = skd_opt(SKD_NULLPTR, module, &stats, &host->context);
 	if (status == SKD_STATUS_OK) {
 		status = bytecode_write(host, module, output);
 	}

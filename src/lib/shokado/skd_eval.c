@@ -21,7 +21,7 @@ static SKDStatus skd_eval_check_undefined(SKDEval* evaluator, SKDIRModule* modul
 	if (!unset) {
 		return SKD_STATUS_NOT_FOUND;
 	}
-	const SKDDiagnostic diag = evaluator->loader.locate(evaluator->loader.udata, from);
+	const SKDDiagnostic diag = evaluator->loader.locate.fn(evaluator->loader.locate.udata, from);
 	const SKDString name = unset->symbol.name;
 	skd_report(evaluator->ctx, diag, "'{}' has no value until the IR is instantiated with it", name);
 	return SKD_STATUS_INVALID;
@@ -47,7 +47,7 @@ static SKDStatus skd_eval_visit(SKDEval* evaluator, SKDEvalPiece* piece, SKDUint
 	} else if (fn->instance && skd_ir_body(skd_slice_load(module->templates, fn->template_id))) {
 		return skd_eval_check_undefined(evaluator, module, function, from);
 	}
-	const SKDDiagnostic diag = evaluator->loader.locate(evaluator->loader.udata, from);
+	const SKDDiagnostic diag = evaluator->loader.locate.fn(evaluator->loader.locate.udata, from);
 	skd_report(ctx, diag, "'{}' isn't defined by any imported module", fn->symbol.name);
 	return SKD_STATUS_INVALID;
 }
@@ -132,18 +132,15 @@ static SKDStatus skd_eval_load(SKDEval* evaluator, SKDIRModule* module, SKDUint3
 #undef SKD_EVAL_SCRATCH
 
 SKDEvalOptions skd_eval_default_options(void) {
-	return skd_agg(SKDEvalOptions){ 1ull << 24, 64ull << 20, true };
+	return skd_agg(SKDEvalOptions){ 1ull << 24, skd_vm_default_options() };
 }
 
-void skd_eval_init(SKDEval* evaluator, const SKDEvalOptions* options, SKDIRLocate locate,
-                   const void* udata, SKDContext* ctx)
-{
+void skd_eval_init(const SKDEvalOptions* options, SKDEval* evaluator, SKDContext* ctx) {
 	skd_memory_fill(evaluator, 0, sizeof *evaluator);
 	evaluator->ctx = ctx;
 	evaluator->steps = options->steps;
 	skd_ir_module_init(&evaluator->piece, ctx);
-	const SKDLength memory = options->memory;
-	skd_vm_loader_init(&evaluator->loader, memory, options->checked, locate, udata, ctx);
+	skd_vm_loader_init(&options->vm, &evaluator->loader, ctx);
 }
 
 void skd_eval_fini(SKDEval* evaluator) {

@@ -25,7 +25,6 @@ typedef struct BTOASTRef      BTOASTRef;
 typedef struct BTOASTDecl     BTOASTDecl;
 typedef struct BTOASTPart     BTOASTPart;
 typedef struct BTOAST         BTOAST;
-typedef struct BTOParser      BTOParser;
 typedef SKDSlice(BTOASTNode*) BTOASTNodes;
 
 enum BTOASTKind {
@@ -409,32 +408,19 @@ SKD_INLINE SKDUint8 bto_ast_stage(const BTOASTNode* fn) {
 #define BTO_AST_TAG(scope, stages) ((SKDUint32)(scope) | (SKDUint32)(stages) << 8)
 
 struct BTOAST {
-	SKDArena    arena;    // backed by the context's system allocator
-	SKDString   name;
-	SKDString   path;
-	SKDString   source;
-	SKDLines    lines;    // backed by BTOAST::arena
-	SKDDigest   hash;
-	BTOASTNode* root;
-	BTOASTNodes imported; // nodes made by sema for exports of the imports
-	SKDBool     failed;
-};
-
-struct BTOParser {
-	SKDContext*                          ctx;
-	SKDStatus                            status;
-	BTOAST*                              ast;
-	BTOLexer                             lexer;
-	SKDArray(BTOToken, BTO_PARSE_TOKENS) tokens;
-	SKDLength                            next;
-	BTOToken                             token; // reads as the end of the input while the parser unwinds
-	BTOToken                             held;  // the real token while the parser unwinds
-	SKDUint32                            depth;
-	SKDUint32                            peak;
-	SKDLength                            open;
-	SKDBool                              header;
-	SKDBool                              unwinding;
-	SKDLocation                          last;
+	SKDArena                                      arena;    // backed by the context's system allocator
+	SKDTypeTable                                  types;    // backed by BTOAST::arena
+	SKDString                                     name;     // file name
+	SKDString                                     path;     // resolved file path
+	SKDString                                     module;   // module name from 'module foo;', or empty
+	SKDString                                     source;
+	SKDLines                                      lines;    // backed by BTOAST::arena
+	SKDDigest                                     hash;
+	BTOASTNode*                                   root;
+	BTOASTNodes                                   imported; // nodes made by sema for exports of the imports
+	SKDIRNames                                    imports;  // imported module names, backed by BTOAST::arena
+	SKDMap(const BTOASTNode*, const BTOASTNode**) provided; // with-providers per call, backed by BTOAST::arena
+	SKDBool                                       failed;
 };
 
 SKD_API void bto_ast_mark_attrs(BTOASTNode* node);
@@ -488,10 +474,13 @@ SKD_API void bto_ast_init(BTOAST* ast, SKDContext* ctx);
 SKD_API SKDBool bto_ast_new(SKDContext* ctx, BTOAST* ast, BTOASTKind kind, SKDLocation loc,
                             BTOASTNode* const* children, SKDLength count, SKDLength spare,
                             BTOASTNode** result);
+SKD_API void bto_ast_provide(BTOAST* ast, SKDContext* ctx, const BTOASTNode* call,
+                             const BTOASTNode* const* providers, SKDLength count);
+SKD_API const BTOASTNode* const* bto_ast_providers(const BTOAST* ast, const BTOASTNode* call);
 SKD_API void bto_ast_fini(BTOAST* ast);
 
-SKD_API void bto_parse_init(BTOParser* parser, BTOAST* ast);
-SKD_API SKDStatus bto_parse(BTOParser* parser, SKDString name, SKDString source, SKDContext* ctx);
+// Syntax-only parse into an uninitialized 'ast' without running semantic analysis.
+SKD_API SKDStatus bto_parse_syntax(SKDString name, SKDString source, BTOAST* ast, SKDContext* ctx);
 
 SKD_API void bto_ast_print(SKDStream* stream, const BTOAST* ast);
 SKD_API SKDDiagnostic bto_ast_diagnostic(const BTOAST* ast, SKDStatus status, SKDLocation loc);

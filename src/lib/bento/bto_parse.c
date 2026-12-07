@@ -7,8 +7,26 @@
 #include "skd_system.h"
 #include "skd_stream.h"
 
+typedef struct BTOParser BTOParser;
 typedef SKDVec(BTOASTNode*) BTOParseList;
 typedef void (*BTOParseRule)(BTOParser* parser, BTOASTNode** node);
+
+struct BTOParser {
+	SKDContext*                          ctx;
+	SKDStatus                            status;
+	BTOAST*                              ast;
+	BTOLexer                             lexer;
+	SKDArray(BTOToken, BTO_PARSE_TOKENS) tokens;
+	SKDLength                            next;
+	BTOToken                             token; // reads as the end of the input while the parser unwinds
+	BTOToken                             held;  // the real token while the parser unwinds
+	SKDUint32                            depth;
+	SKDUint32                            peak;
+	SKDLength                            open;
+	SKDBool                              header;
+	SKDBool                              unwinding;
+	SKDLocation                          last;
+};
 
 static void bto_parse_expr(BTOParser* parser, BTOASTNode** expr);
 static void bto_parse_type(BTOParser* parser, BTOASTNode** type);
@@ -349,8 +367,31 @@ const BTOASTNode* bto_ast_chosen(const BTOASTNode* node) {
 }
 
 void bto_ast_init(BTOAST* ast, SKDContext* ctx) {
+	const SKDAllocator* const allocator = &ast->arena.allocator;
 	skd_memory_fill(ast, 0, sizeof *ast);
 	skd_arena_init(&ast->arena, ctx->system->allocator, 0);
+	skd_type_table_init(&ast->types, allocator, skd_acquire_seed(ctx));
+}
+
+void bto_ast_provide(BTOAST* ast, SKDContext* ctx, const BTOASTNode* call,
+                     const BTOASTNode* const* providers, SKDLength count)
+{
+	const BTOASTNode** const copy =
+		SKD_ALLOC_ARRAY(ctx, &ast->arena.allocator, const BTOASTNode*, count, false);
+	skd_memory_copy(copy, providers, sizeof *copy * count);
+	SKDUint32 found = 0;
+	if (skd_map_find(skd_pointer, &ast->provided, call, &found)) {
+		ast->provided.values[found] = copy;
+	} else {
+		skd_map_insert(ctx, skd_pointer, &ast->provided, call, copy);
+	}
+}
+
+const BTOASTNode* const* bto_ast_providers(const BTOAST* ast, const BTOASTNode* call) {
+	SKDUint32 found = 0;
+	return skd_map_find(skd_pointer, &ast->provided, call, &found)
+		? ast->provided.values[found]
+		: SKD_NULLPTR;
 }
 
 SKDBool bto_ast_new(SKDContext* ctx, BTOAST* ast, BTOASTKind kind, SKDLocation loc,
@@ -2008,11 +2049,6 @@ static void bto_parse_declaration_body(BTOParser* parser, BTOASTNode** decl) {
 
 BTO_PARSE_GUARDED(declaration, bto_parse_attributed(parser, bto_parse_declaration_body, node))
 
-void bto_parse_init(BTOParser* parser, BTOAST* ast) {
-	skd_memory_fill(parser, 0, sizeof *parser);
-	parser->ast = ast;
-}
-
 static void bto_parse_execute(SKDStack* stack, void* udata) {
 	(void)stack;
 	BTOParser* const parser = (BTOParser*)udata;
@@ -2021,6 +2057,7 @@ static void bto_parse_execute(SKDStack* stack, void* udata) {
 	const SKDAllocator* const allocator = &ast->arena.allocator;
 	bto_lex_init(&parser->lexer, ast->source);
 	skd_lines_init(parser->ctx, &ast->lines, allocator, ast->source);
+	skd_map_new(parser->ctx, &ast->provided, allocator, skd_acquire_seed(parser->ctx), 8);
 	const SKDStatus resolved = filesystem
 		? skd_file_abspath(filesystem, ast->name, allocator, &ast->path)
 		: SKD_STATUS_OK;
@@ -2039,19 +2076,22 @@ static void bto_parse_execute(SKDStack* stack, void* udata) {
 	ast->root = root;
 }
 
-SKDStatus bto_parse(BTOParser* parser, SKDString name, SKDString source, SKDContext* ctx) {
-	BTOAST* const ast = parser->ast;
+SKDStatus bto_parse_syntax(SKDString name, SKDString source, BTOAST* ast, SKDContext* ctx) {
+	BTOParser parser;
+	bto_ast_init(ast, ctx);
+	skd_memory_fill(&parser, 0, sizeof parser);
+	parser.ast = ast;
+	parser.ctx = ctx;
 	ast->name = name;
 	ast->source = source;
-	parser->ctx = ctx;
 	if (skd_string_length(source) >= (SKDLength)SKD_LOCATION_NONE) {
 		const SKDDiagnostic diag = bto_ast_diagnostic(ast, SKD_STATUS_INVALID, SKD_LOCATION_NONE);
 		skd_report(ctx, diag, "source does not fit in the location space");
 		return SKD_STATUS_INVALID;
 	}
 	skd_profile_begin(ctx, SKD_STRING("parse"));
-	const SKDStatus status = skd_context_execute(ctx, bto_parse_execute, parser);
-	return skd_profile_end(ctx, status == SKD_STATUS_OK ? parser->status : status);
+	const SKDStatus status = skd_context_execute(ctx, bto_parse_execute, &parser);
+	return skd_profile_end(ctx, status == SKD_STATUS_OK ? parser.status : status);
 }
 
 static const BTOASTNode* bto_ast_next(const BTOASTNode* node, SKDLength* at) {

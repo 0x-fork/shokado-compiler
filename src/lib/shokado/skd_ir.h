@@ -51,7 +51,8 @@ typedef SKDSlice(SKDIRGlobal*)             SKDIRGlobals;
 typedef SKDSlice(const SKDIRModule* const) SKDIRModules;
 
 typedef SKDBool (*SKDIRVisit)(void* udata, SKDIRInst* inst);
-typedef SKDDiagnostic (*SKDIRLocate)(const void* udata, SKDLocation at);
+typedef SKDDiagnostic (*SKDIRLocateFn)(const void* udata, SKDLocation at);
+typedef SKDConstClosure(SKDIRLocateFn) SKDIRLocate;
 
 enum SKDIROpcode {
 #define SKD(name, ...) SKD_IR_##name,
@@ -529,7 +530,8 @@ enum SKDIRSymbolKind {
 	SKD_IR_SYMBOL_COUNT
 };
 typedef enum SKDIRSymbolKind SKDIRSymbolKind;
-typedef SKDUint32 (*SKDIRRemap)(void* udata, SKDIRSymbolKind kind, SKDUint32 id);
+typedef SKDUint32 (*SKDIRRemapFn)(void* udata, SKDIRSymbolKind kind, SKDUint32 id);
+typedef SKDClosure(SKDIRRemapFn) SKDIRRemap;
 
 #define SKD_IR_SYMBOL_PACK(kind, id) ((SKDUint32)(id) << 2 | (kind))
 #define SKD_IR_SYMBOL_KIND(value)    ((SKDIRSymbolKind)((value) & 3))
@@ -1204,10 +1206,6 @@ struct SKDIRFeature {
 
 typedef SKDSlice(const SKDIRFeature) SKDIRFeatures;
 
-SKD_API SKDStatus skd_ir_instantiate(SKDIRModule* module, SKDIRFeatures features,
-                                     const SKDEvalOptions* options, SKDContext* ctx,
-                                     SKDIRLocate locate, const void* udata);
-
 struct SKDIREditor {
 	SKDIRModule*           module;
 	SKDContext*            ctx;                    // The context for this editor
@@ -1253,7 +1251,6 @@ struct SKDIRCopy {
 	SKDTypeCloner*     types;
 	SKDString          prefix;
 	SKDIRRemap         remap;
-	void*              udata;
 };
 
 void skd_ir_compact(SKDContext* ctx, SKDIRFunction* function, const SKDAllocator* scratch);

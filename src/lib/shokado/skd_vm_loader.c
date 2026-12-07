@@ -28,8 +28,8 @@ struct SKDVMLoaderCall {
 };
 
 static SKDDiagnostic skd_vm_loader_at(const SKDVMLoader* loader, SKDLocation at) {
-	return loader->locate && at != SKD_LOCATION_NONE
-		? loader->locate(loader->udata, at)
+	return loader->locate.fn && at != SKD_LOCATION_NONE
+		? loader->locate.fn(loader->locate.udata, at)
 		: skd_diagnostic_bare(SKD_STATUS_INVALID);
 }
 
@@ -107,10 +107,10 @@ static SKDLocation skd_vm_loader_line(const SKDVMLoader* loader, SKDUint32 word)
 static SKDBool skd_vm_loader_frame(const SKDVMLoader* loader, SKDLocation at, SKDString text,
                                    SKDBool reported)
 {
-	if (!loader->locate || at == SKD_LOCATION_NONE) {
+	if (!loader->locate.fn || at == SKD_LOCATION_NONE) {
 		return reported;
 	}
-	SKDDiagnostic diag = loader->locate(loader->udata, at);
+	SKDDiagnostic diag = loader->locate.fn(loader->locate.udata, at);
 	if (reported) {
 		diag.kind = SKD_DIAGNOSTIC_NOTE;
 		skd_report(loader->ctx, diag, "called from here");
@@ -183,15 +183,21 @@ static void skd_vm_loader_call_execute(SKDStack* stack, void* udata) {
 	call->ran = skd_vm_loader_invoke(call->loader, call);
 }
 
-void skd_vm_loader_init(SKDVMLoader* loader, SKDLength memory, SKDBool checked, SKDIRLocate locate,
-                        const void* udata, SKDContext* ctx)
-{
+SKDVMOptions skd_vm_default_options(void) {
+	const SKDIRLocate none = { skd_diagnostic_locate_none, SKD_NULLPTR };
+	return skd_agg(SKDVMOptions){ 64ull << 20, true, none };
+}
+
+void skd_vm_loader_init(const SKDVMOptions* options, SKDVMLoader* loader, SKDContext* ctx) {
+	const SKDVMOptions defaults = skd_vm_default_options();
+	const SKDVMOptions* const active = options ? options : &defaults;
 	skd_memory_fill(loader, 0, sizeof *loader);
 	loader->ctx = ctx;
-	loader->locate = locate;
-	loader->udata = udata;
-	loader->memory = SKD_MAX(memory, SKD_VM_LOADER_START);
-	loader->checked = checked;
+	loader->locate = active->locate.fn
+		? active->locate
+		: skd_agg(SKDIRLocate){ skd_diagnostic_locate_none, SKD_NULLPTR };
+	loader->memory = SKD_MAX(active->memory, SKD_VM_LOADER_START);
+	loader->checked = active->checked;
 	loader->image_end = SKD_VM_LOADER_START;
 	skd_arena_init(&loader->arena, ctx->system->allocator, 0);
 }
@@ -208,12 +214,11 @@ SKDStatus skd_vm_loader_compile(SKDVMLoader* loader, SKDIRModule* module, SKDWor
 	SKDStream* const stream = skd_acquire_scratch_stream(ctx, &image);
 	SKDGenOptions options = skd_gen_default_options();
 	SKDVMLoaderLoad load = { loader, { SKD_NULLPTR, 0 }, entries, from, false };
+	options.target = SKD_STRING("VM");
 	options.opt = SKD_OPT_MEM2REG;
 	options.origin = loader->image_end;
 	options.externs = externs;
-	SKDStatus status = stream
-		? skd_gen(SKD_STRING("VM"), module, &options, stream, ctx)
-		: SKD_STATUS_OOM;
+	SKDStatus status = stream ? skd_gen(&options, module, stream, ctx) : SKD_STATUS_OOM;
 	if (status == SKD_STATUS_OK) {
 		status = skd_buffer_stream_result(&image, &load.image);
 	}

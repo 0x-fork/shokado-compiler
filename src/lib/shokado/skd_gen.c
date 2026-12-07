@@ -195,18 +195,16 @@ static void skd_gen_lower_execute(SKDStack* stack, void* udata) {
 	}
 }
 
-SKDStatus skd_gen_lower(SKDString target, SKDIRModule* module, const SKDGenOptions* options,
-                        SKDContext* ctx)
-{
+SKDStatus skd_gen_lower(const SKDGenOptions* options, SKDIRModule* module, SKDContext* ctx) {
 	const SKDGenOptions defaults = skd_gen_default_options();
-	const SKDGenTarget* const found = skd_gen_target(target);
+	options = options ? options : &defaults;
+	const SKDGenTarget* const found = skd_gen_target(options->target);
 	SKDGenEnvironment environment = {
 		SKD_LOWER_FLAGS(SKD_LOWERS_NONE), SKD_LOWER_FLAGS(SKD_LOWERS_NONE), SKD_GEN_API_NONE
 	};
 	SKDLowerFlags dropped = SKD_LOWER_FLAGS(SKD_LOWERS_NONE);
 	SKDLowerFlags forced = SKD_LOWER_FLAGS(SKD_LOWERS_NONE);
 	SKDUint32 groups = 0;
-	options = options ? options : &defaults;
 	if (!found) {
 		const SKDDiagnostic diag = skd_diagnostic_bare(SKD_STATUS_INVALID);
 		skd_report(ctx, diag, "there is no code generator by that name");
@@ -241,9 +239,11 @@ SKDStatus skd_gen_lower(SKDString target, SKDIRModule* module, const SKDGenOptio
 		? skd_context_execute(ctx, skd_gen_lower_execute, &call)
 		: SKD_STATUS_OK;
 	const SKDStatus status = skd_profile_end(ctx, lowered);
-	return status == SKD_STATUS_OK && options->opt
-		? skd_opt(module, options->opt, SKD_NULLPTR, ctx)
-		: status;
+	if (status == SKD_STATUS_OK && options->opt) {
+		const SKDOptOptions opt = { options->opt };
+		return skd_opt(&opt, module, SKD_NULLPTR, ctx);
+	}
+	return status;
 }
 
 void skd_gen_check_scope(const SKDGenerator* generator, SKDUint32 scope, SKDStatus status) {
@@ -427,16 +427,16 @@ SKDStatus skd_gen_execute(SKDGenerator* generator, SKDLength size, SKDGenerator 
 	return skd_context_execute(base.ctx, execute, generator);
 }
 
-SKDStatus skd_gen(SKDString target, SKDIRModule* module, const SKDGenOptions* options,
-                  SKDStream* stream, SKDContext* ctx)
+SKDStatus skd_gen(const SKDGenOptions* options, SKDIRModule* module, SKDStream* stream,
+                  SKDContext* ctx)
 {
 	const SKDGenOptions defaults = skd_gen_default_options();
-	const SKDGenTarget* const found = skd_gen_target(target);
-	const SKDStatus lowered = skd_gen_lower(target, module, options, ctx);
+	options = options ? options : &defaults;
+	const SKDGenTarget* const found = skd_gen_target(options->target);
+	const SKDStatus lowered = skd_gen_lower(options, module, ctx);
 	if (lowered != SKD_STATUS_OK) {
 		return lowered;
 	}
-	options = options ? options : &defaults;
 	const SKDGenerator base = { module, options, stream, ctx, SKD_NULLPTR, SKD_NULLPTR };
 	skd_profile_begin(ctx, SKD_STRING("generate"));
 	const SKDStatus generated = found->generate ? found->generate(base) : SKD_STATUS_OK;

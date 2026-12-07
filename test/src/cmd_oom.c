@@ -71,12 +71,11 @@ static void oom_display(void* udata, const SKDDiagnostic* diag) {
 static SKDStatus oom_compile(SKDString path, SKDString source, SKDIRModules imports,
                              SKDIRModule* module, SKDContext* ctx)
 {
-	SKDOptStats stats;
 	SKDStatus status = suite_sema(path, source, imports, module, ctx);
 	if (status == SKD_STATUS_OK) {
 		status = skd_ir_verify(module, ctx);
 	}
-	return status == SKD_STATUS_OK ? skd_opt(module, SKD_OPT_ALL, &stats, ctx) : status;
+	return status == SKD_STATUS_OK ? skd_opt(SKD_NULLPTR, module, SKD_NULLPTR, ctx) : status;
 }
 
 static SKDStatus oom_targets(const SKDIRModule* module, const SKDString* targets, SKDLength count,
@@ -90,7 +89,8 @@ static SKDStatus oom_targets(const SKDIRModule* module, const SKDString* targets
 		skd_ir_module_init(&clone, ctx);
 		SKDStatus status = skd_ir_module_clone(&clone, module, ctx);
 		if (status == SKD_STATUS_OK) {
-			status = skd_gen(targets[i], &clone, &options, stream, ctx);
+			options.target = targets[i];
+			status = skd_gen(&options, &clone, stream, ctx);
 		}
 		skd_ir_module_fini(&clone);
 		if (status != SKD_STATUS_OK) {
@@ -129,7 +129,9 @@ static SKDStatus oom_dag(const Oom* oom, SKDContext* ctx, SKDIRModule* modules) 
 	global.symbol.file = SKD_IR_FILE_NONE;
 	module->globals = skd_agg(SKDIRGlobals){ globals, 1 };
 	skd_stream_init(&stream, SKD_NULLPTR, host_discard);
-	const SKDStatus status = skd_gen(SKD_STRING("bto"), module, SKD_NULLPTR, &stream, ctx);
+	SKDGenOptions bto = skd_gen_default_options();
+	bto.target = SKD_STRING("bto");
+	const SKDStatus status = skd_gen(&bto, module, &stream, ctx);
 	module->globals = skd_agg(SKDIRGlobals){ SKD_NULLPTR, 0 };
 	return status;
 }
@@ -149,8 +151,9 @@ static SKDStatus oom_run(const Oom* oom, SKDContext* ctx, SKDIRModule* modules) 
 		status = oom_compile(OOM_PATHS[1], oom->sources[1], first, &modules[1], ctx);
 	}
 	if (status == SKD_STATUS_OK) {
-		const SKDEvalOptions eval = skd_eval_default_options();
-		status = skd_link(&modules[2], given, 2, &eval, ctx);
+		SKDLinkOptions link = skd_link_default_options();
+		link.modules = skd_agg(SKDIRModules){ given, 2 };
+		status = skd_link(&link, &modules[2], ctx);
 	}
 	if (status == SKD_STATUS_OK) {
 		status = skd_ir_verify(&modules[2], ctx);

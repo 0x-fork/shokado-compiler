@@ -22,17 +22,19 @@ int main(int argc, char** argv) {
 	const SKDLength count = host.n_paths;
 	const SKDString output = skd_slice_data(host.output) ? host.output : host.paths[0];
 	SKDIRModule linked;
-	const SKDEvalOptions eval = skd_eval_default_options();
+	SKDBool has_linked = false;
 	SKDStatus status = SKD_STATUS_OK;
 	SKDLength read = 0;
-	skd_ir_module_init(&linked, &host.context);
 	for (; status == SKD_STATUS_OK && read < count; read++) {
 		given[read] = &modules[read];
 		status = bytecode_read(&host, host.paths[read], &modules[read]);
 	}
 	if (status == SKD_STATUS_OK) {
+		SKDLinkOptions link = skd_link_default_options();
+		link.modules = skd_agg(SKDIRModules){ given, count };
 		host.file = skd_string_make(SKD_NULLPTR, 0);
-		status = skd_link(&linked, given, count, &eval, &host.context);
+		status = skd_link(&link, &linked, &host.context);
+		has_linked = true;
 	}
 	if (status == SKD_STATUS_OK) {
 		status = skd_ir_verify(&linked, &host.context);
@@ -40,7 +42,9 @@ int main(int argc, char** argv) {
 	if (status == SKD_STATUS_OK) {
 		status = bytecode_write(&host, &linked, output);
 	}
-	skd_ir_module_fini(&linked);
+	if (has_linked) {
+		skd_ir_module_fini(&linked);
+	}
 	for (SKDLength i = 0; i < read; i++) {
 		skd_ir_module_fini(&modules[i]);
 	}

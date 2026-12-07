@@ -1,7 +1,6 @@
 #include "cmd.h"
 
-#include <bto_parse.h>
-#include <bto_sema.h>
+#include <bto_compile.h>
 #include <skd_link.h>
 #include <skd_opt.h>
 #include <skd_gen.h>
@@ -138,7 +137,9 @@ SKDStatus suite_gen(Suite* suite, const SKDIRModule* module, SKDString target,
 	SKDIRModule clone;
 	skd_ir_module_init(&clone, ctx);
 	SKDStatus status = skd_ir_module_clone(&clone, module, ctx);
-	status = status == SKD_STATUS_OK ? skd_gen(target, &clone, options, stream, ctx) : status;
+	SKDGenOptions gen = options ? *options : skd_gen_default_options();
+	gen.target = target;
+	status = status == SKD_STATUS_OK ? skd_gen(&gen, &clone, stream, ctx) : status;
 	skd_ir_module_fini(&clone);
 	return status;
 }
@@ -171,12 +172,15 @@ SKDStatus suite_sema(SKDString path, SKDString source, SKDIRModules imports, SKD
                      SKDContext* ctx)
 {
 	BTOAST ast;
-	BTOParser parser;
-	bto_ast_init(&ast, ctx);
-	bto_parse_init(&parser, &ast);
-	SKDStatus status = bto_parse(&parser, path, source, ctx);
+	BTOParseOptions parse = bto_parse_default_options();
+	parse.name = path;
+	parse.source = source;
+	parse.imports = imports;
+	SKDStatus status = bto_parse(&parse, &ast, ctx);
 	if (status == SKD_STATUS_OK) {
-		status = bto_sema(&ast, imports, module, SKD_NULLPTR, ctx);
+		BTOCompileOptions compile = bto_compile_default_options();
+		compile.ast = &ast;
+		status = bto_compile(&compile, module, ctx);
 	}
 	bto_ast_fini(&ast);
 	return status;
@@ -222,44 +226,32 @@ static SKDStatus suite_sibling(Suite* suite, SKDString path, SKDString name, SKD
 	return suite_copy_result(suite, &buffer, SKD_STATUS_OK, sibling);
 }
 
-static SKDStatus suite_imports(Suite* suite, SuiteModules* modules, SKDString path,
-                               const BTOAST* ast, const SKDIRModule** imports, SKDLength* count)
+typedef struct SuiteImport SuiteImport;
+
+struct SuiteImport {
+	Suite*        suite;
+	SuiteModules* modules;
+	SKDString     path;
+};
+
+static SKDStatus suite_import(void* udata, SKDString name, SKDDiagnostic at,
+                              const SKDIRModule** out)
 {
-	const BTOASTNodes decls = bto_ast_children(ast->root);
-	for skd_slice_each(BTOASTNode* const, elem, decls) {
-		const SKDString name = bto_ast_text(*elem);
-		SKDIRModule* module = &suite->std;
-		SKDString sibling;
-		SKDStatus status = SKD_STATUS_OK;
-		if ((*elem)->kind != BTO_AST_IMPORT) {
-			continue;
-		} else if (*count == SUITE_MODULES + 1) {
-			(void)suite_fail(suite, "{} has too many imports", path);
-			return SKD_STATUS_INVALID;
-		} else if (skd_string_equal(name, SKD_STRING("std"))) {
-			status = suite_load_std(suite);
-		} else if (!(module = suite_find(modules, name))) {
-			status = suite_sibling(suite, path, name, &sibling);
-			status = status == SKD_STATUS_OK ? suite_build(suite, modules, sibling, &module) : status;
-		}
-		if (status != SKD_STATUS_OK) {
-			return status;
-		}
-		imports[(*count)++] = module;
+	SuiteImport* const import = (SuiteImport*)udata;
+	SKDIRModule* module = &import->suite->std;
+	SKDString sibling;
+	SKDStatus status = SKD_STATUS_OK;
+	(void)at;
+	if (skd_string_equal(name, SKD_STRING("std"))) {
+		status = suite_load_std(import->suite);
+	} else if (!(module = suite_find(import->modules, name))) {
+		status = suite_sibling(import->suite, import->path, name, &sibling);
+		status = status == SKD_STATUS_OK
+			? suite_build(import->suite, import->modules, sibling, &module)
+			: status;
 	}
-	for (SKDLength i = 0; i < *count; i++) {
-		for skd_slice_each(const SKDString, name, imports[i]->imports) {
-			const SKDIRModule* const module = suite_find(modules, *name);
-			SKDLength k = 0;
-			while (k < *count && imports[k] != module) {
-				k++;
-			}
-			if (module && k == *count && *count < SUITE_MODULES + 1) {
-				imports[(*count)++] = module;
-			}
-		}
-	}
-	return SKD_STATUS_OK;
+	*out = module;
+	return status;
 }
 
 static SKDIRModule* suite_add_module(Suite* suite, SuiteModules* modules, SKDString path) {
@@ -284,29 +276,30 @@ static SKDStatus suite_read_file(Suite* suite, SKDString path, SKDString* bytes)
 
 SKDStatus suite_build(Suite* suite, SuiteModules* modules, SKDString path, SKDIRModule** module) {
 	SKDContext* const ctx = &suite->host.context;
-	const SKDIRModule* imports[SUITE_MODULES + 1];
-	SKDLength count = 0;
-	BTOAST ast;
-	BTOParser parser;
 	SKDString source;
 	const SKDLength slot = modules->count;
 	if (!(*module = suite_add_module(suite, modules, path))) {
 		return SKD_STATUS_INVALID;
 	}
-	SKDStatus status = suite_read_file(suite, path, &source);
+	const SKDStatus status = suite_read_file(suite, path, &source);
 	if (status != SKD_STATUS_OK) {
 		return status;
 	}
 	modules->sources[slot] = source;
-	bto_ast_init(&ast, ctx);
-	bto_parse_init(&parser, &ast);
-	const SKDStatus parsed = bto_parse(&parser, path, source, ctx);
-	status = ast.root ? suite_imports(suite, modules, path, &ast, imports, &count) : parsed;
-	if (status == SKD_STATUS_OK) {
-		status = bto_sema(&ast, skd_agg(SKDIRModules){ imports, count }, *module, SKD_NULLPTR, ctx);
+	SuiteImport import = { suite, modules, path };
+	BTOAST ast;
+	BTOParseOptions parse = bto_parse_default_options();
+	parse.name = path;
+	parse.source = source;
+	parse.import = skd_agg(BTOImport){ suite_import, &import };
+	SKDStatus result = bto_parse(&parse, &ast, ctx);
+	if (result == SKD_STATUS_OK) {
+		BTOCompileOptions compile = bto_compile_default_options();
+		compile.ast = &ast;
+		result = bto_compile(&compile, *module, ctx);
 	}
 	bto_ast_fini(&ast);
-	return parsed != SKD_STATUS_OK ? parsed : status;
+	return result;
 }
 
 static SKDStatus suite_read(Suite* suite, SuiteModules* modules, SKDString path,
@@ -333,7 +326,6 @@ SKDStatus suite_load(Suite* suite, SuiteModules* modules, SKDString path) {
 	SKDContext* const ctx = &suite->host.context;
 	const SKDIRModule* given[SUITE_MODULES + 1];
 	SKDIRModule* module = SKD_NULLPTR;
-	SKDOptStats stats;
 	SKDBool std = false;
 	SKDStatus status = skd_string_ends(path, SKD_STRING(".sbc"))
 		? suite_read(suite, modules, path, &module)
@@ -352,14 +344,15 @@ SKDStatus suite_load(Suite* suite, SuiteModules* modules, SKDString path) {
 	given[modules->count] = &suite->std;
 	status = std ? suite_load_std(suite) : SKD_STATUS_OK;
 	if (status == SKD_STATUS_OK) {
-		const SKDEvalOptions eval = skd_eval_default_options();
-		status = skd_link(&modules->linked, given, modules->count + (std ? 1 : 0), &eval, ctx);
+		SKDLinkOptions link = skd_link_default_options();
+		link.modules = skd_agg(SKDIRModules){ given, modules->count + (std ? 1 : 0) };
+		status = skd_link(&link, &modules->linked, ctx);
 	}
 	if (status == SKD_STATUS_OK) {
 		status = skd_ir_verify(&modules->linked, ctx);
 	}
 	if (status == SKD_STATUS_OK) {
-		status = skd_opt(&modules->linked, SKD_OPT_ALL, &stats, ctx);
+		status = skd_opt(SKD_NULLPTR, &modules->linked, SKD_NULLPTR, ctx);
 	}
 	return status == SKD_STATUS_OK ? skd_ir_verify(&modules->linked, ctx) : status;
 }
@@ -404,13 +397,16 @@ static SKDBool suite_check_lowering(Suite* suite, const SKDIRModule* module, SKD
 	options.opt = opt;
 	for (SKDLength n = SKD_COUNTOF(TARGETS), i = 0; ok && i < n; i++) {
 		SKDIRModule clone;
+		SKDGenOptions second = skd_gen_default_options();
+		options.target = TARGETS[i];
+		second.target = TARGETS[i];
 		skd_ir_module_init(&clone, ctx);
 		ok = (skd_ir_module_clone(&clone, module, ctx) == SKD_STATUS_OK
-		   && skd_gen_lower(TARGETS[i], &clone, &options, ctx) == SKD_STATUS_OK
+		   && skd_gen_lower(&options, &clone, ctx) == SKD_STATUS_OK
 		   && skd_ir_verify(&clone, ctx) == SKD_STATUS_OK)
 		  || suite_fail(suite, "the {} IR lowered for {} fails to verify", what, TARGETS[i]);
 		ok = ok && ((suite_print(suite, &clone, &before) == SKD_STATUS_OK
-		   && skd_gen_lower(TARGETS[i], &clone, SKD_NULLPTR, ctx) == SKD_STATUS_OK
+		   && skd_gen_lower(&second, &clone, ctx) == SKD_STATUS_OK
 		   && suite_print(suite, &clone, &after) == SKD_STATUS_OK
 		   && skd_string_equal(before, after))
 		  || suite_fail(suite, "the {} IR lowered for {} changes when lowered again", what,
@@ -424,14 +420,13 @@ void suite_compile(Suite* suite, SKDString path) {
 	SKDContext* const ctx = &suite->host.context;
 	SuiteModules modules;
 	SKDIRModule* module = SKD_NULLPTR;
-	SKDOptStats stats;
 	suite_begin(suite);
 	suite_modules_init(&modules, ctx);
 	const SKDBool ok = suite_build(suite, &modules, path, &module) == SKD_STATUS_OK
 	                && skd_ir_verify(module, ctx) == SKD_STATUS_OK
 	                && suite_round_trip(suite, module, SKD_STRING("raw"))
 	                && suite_check_lowering(suite, module, SKD_STRING("raw"), 0)
-	                && skd_opt(module, SKD_OPT_ALL, &stats, ctx) == SKD_STATUS_OK
+	                && skd_opt(SKD_NULLPTR, module, SKD_NULLPTR, ctx) == SKD_STATUS_OK
 	                && skd_ir_verify(module, ctx) == SKD_STATUS_OK
 	                && suite_round_trip(suite, module, SKD_STRING("optimized"))
 	                && suite_check_lowering(suite, module, SKD_STRING("optimized"), SKD_OPT_ALL);

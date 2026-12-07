@@ -27,7 +27,6 @@ struct Check {
 	Host            host;
 	HostImports     imports;
 	BTOAST          ast;
-	SKDIRModule     module;
 	const Document* document;
 	SKDStream*      out;
 	SKDLength       n_diagnostics;
@@ -347,14 +346,10 @@ static void lsp_check_init(Check* check, const Server* server, const Document* d
 		host_add_search_path(&check->imports, server->paths[i]);
 	}
 	check->host.file = document->path;
-	bto_ast_init(&check->ast, &check->host.context);
-	skd_ir_module_init(&check->module, &check->host.context);
-	host_compile(&check->host, &check->imports, &check->ast, document->text, &check->module,
-		SKD_NULLPTR);
+	host_parse(&check->host, &check->imports, document->text, &check->ast, SKD_NULLPTR);
 }
 
 static void lsp_check_fini(Check* check) {
-	skd_ir_module_fini(&check->module);
 	bto_ast_fini(&check->ast);
 	host_imports_fini(&check->imports);
 	host_fini(&check->host);

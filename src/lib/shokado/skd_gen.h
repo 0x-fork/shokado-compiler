@@ -87,6 +87,7 @@ struct SKDGenEnvironment {
 };
 
 struct SKDGenOptions {
+	SKDString   target;
 	SKDString   entry;
 	SKDString   environment;
 	SKDUint32   version;
@@ -310,10 +311,9 @@ void skd_gen_check_format(const SKDGenerator* generator, SKDIRFormat format, SKD
                           SKDString api_name, SKDBool atomic, SKDStatus status);
 void skd_gen_walk(SKDGenerator* generator, SKDUint8* samples, SKDGenEnter enter, SKDGenVisit visit,
                   void* udata);
-SKD_API SKDStatus skd_gen(SKDString target, SKDIRModule* module, const SKDGenOptions* options,
-                          SKDStream* stream, SKDContext* ctx);
-SKD_API SKDStatus skd_gen_lower(SKDString target, SKDIRModule* module, const SKDGenOptions* options,
-                                SKDContext* ctx);
+SKD_API SKDStatus skd_gen(const SKDGenOptions* options, SKDIRModule* module, SKDStream* stream,
+                          SKDContext* ctx);
+SKD_API SKDStatus skd_gen_lower(const SKDGenOptions* options, SKDIRModule* module, SKDContext* ctx);
 
 SKD_EXTERN_C_END
 

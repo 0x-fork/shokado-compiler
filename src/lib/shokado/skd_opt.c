@@ -70,7 +70,14 @@ static void skd_opt_execute(SKDStack* stack, void* udata) {
 	skd_opt_run_mem(call, flags & SKD_OPT_NARROW);
 }
 
-SKDStatus skd_opt(SKDIRModule* module, SKDOptFlags flags, SKDOptStats* stats, SKDContext* ctx) {
+SKDOptOptions skd_opt_default_options(void) {
+	return skd_agg(SKDOptOptions){ SKD_OPT_ALL };
+}
+
+SKDStatus skd_opt(const SKDOptOptions* options, SKDIRModule* module, SKDOptStats* stats,
+                  SKDContext* ctx)
+{
+	const SKDOptFlags flags = options ? options->flags : SKD_OPT_ALL;
 	SKDOptStats none;
 	SKDOptCall call = { module, flags, stats ? stats : &none, ctx };
 	skd_memory_fill(call.stats, 0, sizeof *call.stats);

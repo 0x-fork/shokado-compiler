@@ -28,12 +28,11 @@ struct SKDIRInstantiation {
 	SKDIRModule*  module;
 	SKDIRFeatures features;
 	SKDEval*      evaluator;
-	SKDIRLocate   locate;
-	const void*   udata;
 };
 
 #define skd_ir_instance_fail(instancer, at, ...) \
-	(skd_report((instancer)->ctx, (instancer)->locate((instancer)->udata, (at)), __VA_ARGS__), false)
+	(skd_report((instancer)->ctx, (instancer)->locate.fn((instancer)->locate.udata, (at)), \
+		__VA_ARGS__), false)
 
 static SKDUint64 skd_ir_clone_key_table_hash(SKDIRCloneKey key) {
 	const SKDLength bytes = sizeof(SKDUint64) * skd_slice_length(key);
@@ -96,7 +95,7 @@ static SKDBool skd_ir_instance_substitute(SKDIRInstancer* instancer, const SKDTy
 		return skd_ir_instance_fail(instancer, at,
 			"an instance nests this type more than {} levels deep", (SKDUint32)SKD_TYPE_DEPTH);
 	} else if ((*substituted)->size > SKD_TYPE_SIZE_LIMIT) {
-		const SKDDiagnostic error = instancer->locate(instancer->udata, at);
+		const SKDDiagnostic error = instancer->locate.fn(instancer->locate.udata, at);
 		SKDDiagnostic note = error;
 		note.kind = SKD_DIAGNOSTIC_NOTE;
 		skd_report(instancer->ctx, error, "an instance would make this type too large");
@@ -1288,8 +1287,7 @@ static SKDBool skd_ir_instance_close(SKDIRInstancer* instancer, SKDBool done) {
 #undef SKD_IR_INSTANCE_FUNCTION_SCRATCH
 
 void skd_ir_instancer_init(SKDIRInstancer* instancer, SKDIRBuilder* builder,
-                           const SKDAllocator* allocator, SKDEval* evaluator, SKDIRLocate locate,
-                           const void* udata)
+                           const SKDAllocator* allocator, SKDEval* evaluator)
 {
 	SKDContext* const ctx = builder->ctx;
 	skd_memory_fill(instancer, 0, sizeof *instancer);
@@ -1298,8 +1296,7 @@ void skd_ir_instancer_init(SKDIRInstancer* instancer, SKDIRBuilder* builder,
 	instancer->builder = builder;
 	instancer->evaluator = evaluator;
 	instancer->allocator = allocator;
-	instancer->locate = locate;
-	instancer->udata = udata;
+	instancer->locate = evaluator->loader.locate;
 	instancer->eval.module = builder->module;
 	instancer->eval.flags = SKD_IR_EVAL_PORTABLE;
 	skd_map_new(ctx, &instancer->clones, allocator, skd_acquire_seed(ctx), 16);
@@ -1401,7 +1398,7 @@ static void skd_ir_instance_execute(SKDStack* stack, void* udata) {
 	SKDIRInstancer instancer;
 	skd_ir_builder_init(&builder, job->module, ctx);
 	skd_eval_acquire(job->evaluator);
-	skd_ir_instancer_init(&instancer, &builder, allocator, job->evaluator, job->locate, job->udata);
+	skd_ir_instancer_init(&instancer, &builder, allocator, job->evaluator);
 	const SKDBool done = skd_ir_instancer_instantiate(&instancer, stack)
 	                  && skd_ir_builder_finish(&builder) == SKD_STATUS_OK;
 	skd_ir_instancer_fini(&instancer);
@@ -1412,13 +1409,21 @@ static void skd_ir_instance_execute(SKDStack* stack, void* udata) {
 	}
 }
 
-SKDStatus skd_ir_instantiate(SKDIRModule* module, SKDIRFeatures features,
-                             const SKDEvalOptions* options, SKDContext* ctx, SKDIRLocate locate,
-                             const void* udata)
+SKDIRInstantiateOptions skd_ir_instantiate_default_options(void) {
+	SKDIRInstantiateOptions options;
+	skd_memory_fill(&options, 0, sizeof options);
+	options.eval = skd_eval_default_options();
+	return options;
+}
+
+SKDStatus skd_ir_instantiate(const SKDIRInstantiateOptions* options, SKDIRModule* module,
+                             SKDContext* ctx)
 {
+	const SKDIRInstantiateOptions defaults = skd_ir_instantiate_default_options();
+	const SKDIRInstantiateOptions* const active = options ? options : &defaults;
 	SKDEval evaluator;
-	SKDIRInstantiation job = { ctx, module, features, &evaluator, locate, udata };
-	skd_eval_init(&evaluator, options, locate, udata, ctx);
+	SKDIRInstantiation job = { ctx, module, active->features, &evaluator };
+	skd_eval_init(&active->eval, &evaluator, ctx);
 	skd_profile_begin(ctx, SKD_STRING("instantiate"));
 	const SKDStatus status = skd_context_execute(ctx, skd_ir_instance_execute, &job);
 	skd_ir_renumbered(module);

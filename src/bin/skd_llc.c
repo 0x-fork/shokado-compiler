@@ -188,9 +188,8 @@ static SKDStatus features_instantiate(SKDContext* ctx, SKDIRModule* module,
 {
 	const SKDDiagnostic diag = skd_diagnostic_bare(SKD_STATUS_INVALID);
 	SKDArena* const scratch = skd_acquire_scratch(ctx);
-	const SKDEvalOptions eval = skd_eval_default_options();
+	SKDIRInstantiateOptions instantiate = skd_ir_instantiate_default_options();
 	SKDArray(SKDIRFeature, HOST_LIMIT) list;
-	SKDIRFeatures features;
 	SKDStatus status = SKD_STATUS_INVALID;
 	skd_array_init(list);
 	for skd_array_each(const FeatureField, field, *fields) {
@@ -218,9 +217,8 @@ static SKDStatus features_instantiate(SKDContext* ctx, SKDIRModule* module,
 		}
 		skd_array_push(list, feature);
 	}
-	features = skd_agg(SKDIRFeatures){ skd_array_begin(list), skd_array_length(list) };
-	status = skd_ir_instantiate(module, features, &eval, ctx, skd_diagnostic_locate_none,
-		SKD_NULLPTR);
+	instantiate.features = skd_agg(SKDIRFeatures){ skd_array_begin(list), skd_array_length(list) };
+	status = skd_ir_instantiate(&instantiate, module, ctx);
 cleanup:
 	skd_release_scratch(ctx, scratch);
 	return status;
@@ -313,7 +311,8 @@ int main(int argc, char** argv) {
 	// behind on failure.
 	skd_buffer_stream_init(&code, SKD_NULLPTR, &host.heap);
 	if (status == SKD_STATUS_OK) {
-		status = skd_gen(target->name, &module, &options, &code.stream, &host.context);
+		options.target = target->name;
+		status = skd_gen(&options, &module, &code.stream, &host.context);
 	}
 	if (status == SKD_STATUS_OK) {
 		status = skd_buffer_stream_result(&code, &bytes);

@@ -44,14 +44,25 @@ static SKDStatus host_find(Host* host, const HostImports* imports, SKDString nam
 	return SKD_STATUS_NOT_FOUND;
 }
 
-static SKDStatus host_read_import(Host* host, HostImports* imports, SKDString name,
-                                  SKDDiagnostic at)
+typedef struct HostImportContext HostImportContext;
+
+struct HostImportContext {
+	Host*        host;
+	HostImports* imports;
+};
+
+static SKDStatus host_import_callback(void* udata, SKDString name, SKDDiagnostic at,
+                                      const SKDIRModule** out)
 {
+	HostImportContext* const ctx = (HostImportContext*)udata;
+	Host* const host = ctx->host;
+	HostImports* const imports = ctx->imports;
 	const SKDString file = host->file;
 	SKDIRModule* const module = &imports->modules[imports->n_modules];
 	SKDBufferStream found;
 	for (SKDLength n = imports->n_modules, i = 0; i < n; i++) {
 		if (skd_string_equal(imports->modules[i].name, name)) {
+			*out = &imports->modules[i];
 			return SKD_STATUS_OK;
 		}
 	}
@@ -75,54 +86,20 @@ static SKDStatus host_read_import(Host* host, HostImports* imports, SKDString na
 	}
 	host->file = file;
 	skd_buffer_stream_fini(&found);
+	*out = module;
 	return status;
 }
 
-static SKDStatus host_read_module_imports(Host* host, HostImports* imports,
-                                          const SKDIRModule* module, SKDDiagnostic at)
+SKDStatus host_parse(Host* host, HostImports* imports, SKDString source, BTOAST* ast,
+                     const SKDEvalOptions* eval)
 {
-	for skd_slice_each(const SKDString, name, module->imports) {
-		const SKDStatus status = host_read_import(host, imports, *name, at);
-		if (status != SKD_STATUS_OK) {
-			return status;
-		}
+	HostImportContext import = { host, imports };
+	BTOParseOptions options = bto_parse_default_options();
+	options.name = host->file;
+	options.source = source;
+	if (eval) {
+		options.eval = *eval;
 	}
-	return SKD_STATUS_OK;
-}
-
-// Every module imported by the tree, and every module those import, is read once for sema.
-SKDStatus host_read_imports(Host* host, HostImports* imports, const BTOAST* ast) {
-	const BTOASTNodes decls = bto_ast_children(ast->root);
-	for skd_slice_each(BTOASTNode* const, elem, decls) {
-		const BTOASTNode* const decl = *elem;
-		const SKDDiagnostic at = bto_ast_diagnostic(ast, SKD_STATUS_NOT_FOUND, decl->location[0]);
-		const SKDLength first = imports->n_modules;
-		SKDStatus status = decl->kind == BTO_AST_IMPORT
-			? host_read_import(host, imports, bto_ast_ref(decl)->name, at)
-			: SKD_STATUS_OK;
-		for (SKDLength i = first; status == SKD_STATUS_OK && i < imports->n_modules; i++) {
-			status = host_read_module_imports(host, imports, &imports->modules[i], at);
-		}
-		if (status != SKD_STATUS_OK) {
-			return status;
-		}
-	}
-	for (SKDLength n = imports->n_modules, i = 0; i < n; i++) {
-		imports->given[i] = &imports->modules[i];
-	}
-	return SKD_STATUS_OK;
-}
-
-SKDStatus host_compile(Host* host, HostImports* imports, BTOAST* ast, SKDString source,
-                       SKDIRModule* module, const BTOSemaOptions* options)
-{
-	BTOParser parser;
-	bto_parse_init(&parser, ast);
-	const SKDStatus parsed = bto_parse(&parser, host->file, source, &host->context);
-	SKDStatus status = ast->root ? host_read_imports(host, imports, ast) : parsed;
-	if (status == SKD_STATUS_OK) {
-		const SKDIRModules given = { imports->given, imports->n_modules };
-		status = bto_sema(ast, given, module, options, &host->context);
-	}
-	return parsed != SKD_STATUS_OK ? parsed : status;
+	options.import = skd_agg(BTOImport){ host_import_callback, &import };
+	return bto_parse(&options, ast, &host->context);
 }

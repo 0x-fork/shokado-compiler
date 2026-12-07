@@ -15,13 +15,13 @@ static void override_math_flags(SKDIRModule* module, SKDUint32 flags) {
 
 // Generate into memory first. The targets that patch sizes and hashes go back over what they wrote,
 // and stdout can't.
-static SKDStatus generate(Host* host, SKDIRModule* module, SKDString target,
-                          const SKDGenOptions* options, SKDStream* out)
+static SKDStatus generate(Host* host, SKDIRModule* module, const SKDGenOptions* options,
+                          SKDStream* out)
 {
 	SKDBufferStream code;
 	SKDString bytes;
 	skd_buffer_stream_init(&code, SKD_NULLPTR, &host->heap);
-	SKDStatus status = skd_gen(target, module, options, &code.stream, &host->context);
+	SKDStatus status = skd_gen(options, module, &code.stream, &host->context);
 	if (status == SKD_STATUS_OK) {
 		status = skd_buffer_stream_result(&code, &bytes);
 	}
@@ -63,7 +63,7 @@ int main(int argc, char** argv) {
 	const SKDString none = skd_string_make(SKD_NULLPTR, 0);
 	SKDBool ast = false, ir = false, image = false, optimize = false, math = false;
 	SKDBool has_gen = false, has_memory = false;
-	BTOSemaOptions limits = bto_sema_default_options();
+	SKDEvalOptions eval = skd_eval_default_options();
 	SKDUint32 flags = 0, gen_index = 0;
 	SKDUint64 memory_mib = 0;
 	SKDString entry = none, derived = none;
@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
 		HOST_OPTION_BOOL("--opt", &optimize),
 		HOST_OPTION_MATH(&flags, &math),
 		HOST_OPTION_BOOL("--image", &image),
-		HOST_OPTION_U64("--steps", "N", &limits.eval.steps, SKD_NULLPTR, 1, ~(SKDUint64)0),
+		HOST_OPTION_U64("--steps", "N", &eval.steps, SKD_NULLPTR, 1, ~(SKDUint64)0),
 		HOST_OPTION_U64("--memory", "MIB", &memory_mib, &has_memory, 1, 0xffffffffull),
 		HOST_OPTION_PROFILE(&host)
 	};
@@ -91,7 +91,7 @@ int main(int argc, char** argv) {
 		return 2;
 	}
 	if (has_memory) {
-		limits.eval.memory = memory_mib << 20;
+		eval.vm.memory = memory_mib << 20;
 	}
 	const SKDString target = has_gen ? GEN_TARGETS[gen_index].name : none;
 	const SKDString path = host.paths[0];
@@ -115,31 +115,39 @@ int main(int argc, char** argv) {
 	SKDContext* const ctx = &host.context;
 	SKDIRModule built;
 	SKDIRModule copy;
-	skd_ir_module_init(&built, ctx);
-	skd_ir_module_init(&copy, ctx);
+	SKDBool compiled = false, copied = false;
 	BTOAST tree;
 	SKDString source;
-	bto_ast_init(&tree, ctx);
 	SKDStatus status = skd_file_load(SKD_NULLPTR, &host.filesystem, path, heap, &source);
-	status = status == SKD_STATUS_OK
-		? host_compile(&host, &imports, &tree, source, &built, &limits)
-		: host_report(&host, host.file, status);
-	if (status == SKD_STATUS_OK && ast) {
-		bto_ast_print(host_stdout(), &tree);
+	if (status == SKD_STATUS_OK) {
+		status = host_parse(&host, &imports, source, &tree, &eval);
+		if (status == SKD_STATUS_OK && ast) {
+			bto_ast_print(host_stdout(), &tree);
+		}
+		if (status == SKD_STATUS_OK) {
+			BTOCompileOptions compile = bto_compile_default_options();
+			compile.ast = &tree;
+			compile.eval = eval;
+			status = bto_compile(&compile, &built, ctx);
+			compiled = true;
+		}
+		bto_ast_fini(&tree);
+		skd_free(heap, (void*)skd_slice_data(source), skd_string_length(source), 1);
+	} else {
+		status = host_report(&host, host.file, status);
 	}
-	bto_ast_fini(&tree);
-	skd_free(heap, (void*)skd_slice_data(source), skd_string_length(source), 1);
 	if (status == SKD_STATUS_OK && math) {
 		override_math_flags(&built, flags);
 	}
 	if (status == SKD_STATUS_OK && optimize) {
-		SKDOptStats stats;
-		status = skd_opt(&built, SKD_OPT_ALL, &stats, ctx);
+		status = skd_opt(SKD_NULLPTR, &built, SKD_NULLPTR, ctx);
 	}
 	if (status == SKD_STATUS_OK && image) {
+		skd_ir_module_init(&copy, ctx);
+		copied = true;
 		status = bytecode_copy(&copy, &built, ctx);
 	}
-	SKDIRModule* const module = image ? &copy : &built;
+	SKDIRModule* const module = copied ? &copy : &built;
 	if (status == SKD_STATUS_OK) {
 		status = bytecode_write(&host, module, skd_slice_data(output) ? output : derived);
 	}
@@ -150,17 +158,22 @@ int main(int argc, char** argv) {
 		}
 		if (skd_slice_data(target)) {
 			SKDGenOptions options = skd_gen_default_options();
+			options.target = target;
 			options.entry = entry;
 			options.opt = optimize ? SKD_OPT_ALL : 0;
-			status = generate(&host, module, target, &options, out);
+			status = generate(&host, module, &options, out);
 		}
 		if (status == SKD_STATUS_OK) {
 			status = skd_stream_status(out);
 		}
 	}
 
-	skd_ir_module_fini(&copy);
-	skd_ir_module_fini(&built);
+	if (copied) {
+		skd_ir_module_fini(&copy);
+	}
+	if (compiled) {
+		skd_ir_module_fini(&built);
+	}
 	host_imports_fini(&imports);
 	host_free_string(derived);
 	return host_exit(&host, status);

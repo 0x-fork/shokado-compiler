@@ -215,6 +215,9 @@ typedef SKDUint32          SKDLocation;
 #define skd_array_pop(array) ((array).buffer[--(array).length])
 #define skd_array_resize(dst, size) ((dst).length = (size))
 
+#define SKDClosure(Fn)      struct { Fn fn; void* udata; }
+#define SKDConstClosure(Fn) struct { Fn fn; const void* udata; }
+
 typedef SKDSlice(SKDUint8) SKDString;
 typedef SKDSlice(SKDUint8) SKDBytes;
 typedef SKDSlice(SKDUint32) SKDWords;

@@ -165,8 +165,10 @@ static SKDBool vm_case(Suite* suite, const SKDIRModule* module, const VMCase* te
 	SKDConst result = { type, { outs, at } };
 	SKDVMLoader loader;
 	const SKDLength mark = skd_vec_length(suite->diagnostics);
-	const SKDLength memory = test->memory != 0 ? test->memory : VM_MEMORY;
-	skd_vm_loader_init(&loader, memory, checked, skd_diagnostic_locate_none, SKD_NULLPTR, ctx);
+	SKDVMOptions vm = skd_vm_default_options();
+	vm.memory = test->memory != 0 ? test->memory : VM_MEMORY;
+	vm.checked = checked;
+	skd_vm_loader_init(&vm, &loader, ctx);
 	const SKDStatus status = vm_run(suite, module, &loader, id, args, &result);
 	skd_vm_loader_fini(&loader);
 	if (skd_string_length(test->error) != 0) {
@@ -199,10 +201,11 @@ static SKDBool vm_test(Suite* suite) {
 		  || suite_fail(suite, "case {} went wrong with checking {}", i / 2, checked)) && ok;
 	}
 	SKDIRModule lowered;
-	const SKDGenOptions options = skd_gen_default_options();
+	SKDGenOptions options = skd_gen_default_options();
+	options.target = SKD_STRING("dxil");
 	skd_ir_module_init(&lowered, ctx);
 	const SKDBool made = built && skd_ir_module_clone(&lowered, module, ctx) == SKD_STATUS_OK
-		&& skd_gen_lower(SKD_STRING("dxil"), &lowered, &options, ctx) == SKD_STATUS_OK;
+		&& skd_gen_lower(&options, &lowered, ctx) == SKD_STATUS_OK;
 	ok = (!built || made || suite_fail(suite, "cases/vm.bento could not be lowered for DXIL")) && ok;
 	for (SKDLength n = 2 * SKD_COUNTOF(VM_LOWERED_CASES), i = 0; made && i < n; i++) {
 		const VMCase* const test = &VM_LOWERED_CASES[i / 2];

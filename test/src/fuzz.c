@@ -5,8 +5,7 @@
 #include <skd_host.h>
 #include <bto_lex.h>
 #include <skd_hash.h>
-#include <bto_parse.h>
-#include <bto_sema.h>
+#include <bto_compile.h>
 #include <skd_ir_verify.h>
 #include <skd_opt.h>
 #include <skd_link.h>
@@ -152,10 +151,7 @@ static void check_spans(const BTOASTNode* node, SKDLength length) {
 
 static void parse(SKDString source) {
 	BTOAST ast;
-	BTOParser parser;
-	bto_ast_init(&ast, &context);
-	bto_parse_init(&parser, &ast);
-	bto_parse(&parser, SKD_STRING("fuzz"), source, &context);
+	bto_parse_syntax(SKD_STRING("fuzz"), source, &ast, &context);
 	if (ast.root) {
 		check_spans(ast.root, skd_string_length(source));
 	}
@@ -164,18 +160,18 @@ static void parse(SKDString source) {
 
 static void sema(SKDString source) {
 	BTOAST ast;
-	BTOParser parser;
-	SKDIRModule module;
-	bto_ast_init(&ast, &context);
-	skd_ir_module_init(&module, &context);
-	bto_parse_init(&parser, &ast);
-	bto_parse(&parser, SKD_STRING("fuzz"), source, &context);
-	if (ast.root) {
-		BTOSemaOptions options = bto_sema_default_options();
-		options.eval.steps = FUZZ_STEPS;
-		bto_sema(&ast, skd_agg(SKDIRModules){ SKD_NULLPTR, 0 }, &module, &options, &context);
+	BTOParseOptions parse_options = bto_parse_default_options();
+	parse_options.name = SKD_STRING("fuzz");
+	parse_options.source = source;
+	parse_options.eval.steps = FUZZ_STEPS;
+	if (bto_parse(&parse_options, &ast, &context) == SKD_STATUS_OK) {
+		BTOCompileOptions compile_options = bto_compile_default_options();
+		compile_options.ast = &ast;
+		compile_options.eval.steps = FUZZ_STEPS;
+		SKDIRModule module;
+		bto_compile(&compile_options, &module, &context);
+		skd_ir_module_fini(&module);
 	}
-	skd_ir_module_fini(&module);
 	bto_ast_fini(&ast);
 }
 
@@ -193,16 +189,16 @@ static void generate(const SKDIRModule* module, SKDStream* stream) {
 			continue;
 		}
 		SKDGenOptions options = skd_gen_default_options();
-		const SKDString target = host_string(TARGETS[i % n_runs / 2]);
+		options.target = host_string(TARGETS[i % n_runs / 2]);
 		options.entry = fn->symbol.name;
 		options.environment = host_string(ENVIRONMENTS[i % n_runs / 2][i % 2]);
 		SKDIRModule clone;
 		skd_ir_module_init(&clone, &context);
 		if (skd_ir_module_clone(&clone, module, &context) == SKD_STATUS_OK
-		 && skd_gen_lower(target, &clone, &options, &context) == SKD_STATUS_OK)
+		 && skd_gen_lower(&options, &clone, &context) == SKD_STATUS_OK)
 		{
 			verify(&clone, "lowering");
-			skd_gen(target, &clone, &options, stream, &context);
+			skd_gen(&options, &clone, stream, &context);
 		}
 		skd_ir_module_fini(&clone);
 	}
@@ -252,7 +248,10 @@ static void run_checked(const SKDIRModule* module, SKDBool checked) {
 	SKDWords entries = none;
 	SKDVMLoader loader;
 	SKDIRModule clone;
-	skd_vm_loader_init(&loader, 1 << 20, checked, skd_diagnostic_locate_none, SKD_NULLPTR, &context);
+	SKDVMOptions vm = skd_vm_default_options();
+	vm.memory = 1 << 20;
+	vm.checked = checked;
+	skd_vm_loader_init(&vm, &loader, &context);
 	skd_ir_module_init(&clone, &context);
 	if (skd_ir_module_clone(&clone, module, &context) == SKD_STATUS_OK
 	 && skd_vm_loader_compile(&loader, &clone, none, &entries, SKD_LOCATION_NONE) == SKD_STATUS_OK)
@@ -283,14 +282,14 @@ static void trusted(SKDIRModule* module) {
 	run(module);
 	generate(module, &stream);
 	// Verified modules linked alone must still pass the verifier.
-	skd_ir_module_init(&output, &context);
-	SKDEvalOptions eval = skd_eval_default_options();
-	eval.steps = FUZZ_STEPS;
-	if (skd_link(&output, given, 1, &eval, &context) == SKD_STATUS_OK) {
+	SKDLinkOptions link = skd_link_default_options();
+	link.modules = skd_agg(SKDIRModules){ given, 1 };
+	link.eval.steps = FUZZ_STEPS;
+	if (skd_link(&link, &output, &context) == SKD_STATUS_OK) {
 		verify(&output, "the linker");
 	}
 	skd_ir_module_fini(&output);
-	if (skd_opt(module, SKD_OPT_ALL, &stats, &context) == SKD_STATUS_OK
+	if (skd_opt(SKD_NULLPTR, module, SKD_NULLPTR, &context) == SKD_STATUS_OK
 	 && verify(module, "a pass") == SKD_STATUS_OK)
 	{
 		run(module);
