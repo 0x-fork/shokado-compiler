@@ -5,7 +5,7 @@
 
 #define SKD_VERSION_MAJOR 0
 #define SKD_VERSION_MINOR 1
-#define SKD_VERSION_PATCH 0
+#define SKD_VERSION_PATCH 1
 
 // Memory
 
