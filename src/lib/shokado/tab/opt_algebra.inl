@@ -10,9 +10,9 @@ SKD(IADD,
 	R(O(ISHL),    O(ISHL),   1, OP(IADD, OP(ISHL, B, A), OP(ISHL, C, A)),                          OP(ISHL, OP(IADD, B, C), A),                             0)
 	R(ANY,        O(INEG),   1, OP(IADD, A, OP(INEG, B)),                                          OP(ISUB, A, B),                                          0))
 SKD(FADD,
-	R(ANY,        IMM,       1, IF(NSZ, FADD, A, F(0.0)),                                          OP(FCANONICALIZE, A),                                    0)
-	R(ANY,        IMM,       1, OP(FADD, A, F(-0.0)),                                              OP(FCANONICALIZE, A),                                    0)
-	R(O(SELECT),  IMM,       1, OP(FADD, B2F(A), F(0.0)),                                          B2F(A),                                                  0)
+	R(ANY,        IMM,       1, IF(NSZ, FADD, A, F(P0)),                                           OP(FCANONICALIZE, A),                                    0)
+	R(ANY,        IMM,       1, OP(FADD, A, F(N0)),                                                OP(FCANONICALIZE, A),                                    0)
+	R(O(SELECT),  IMM,       1, OP(FADD, B2F(A), F(P0)),                                           B2F(A),                                                  0)
 	R(O(FMUL),    O(FMUL),   3, OP(FADD, OP(FMUL, A, B), OP(FMUL, A, C)),                          OP(FMUL, A, OP(FADD, B, C)),                             INEXACT)
 	R(ANY,        O(FNEG),   1, OP(FADD, A, OP(FNEG, B)),                                          OP(FSUB, A, B),                                          0)
 	R(O(FMUL),    ANY,       2, OP(FADD, IF(ONCE, FMUL, IS(SAME, 0), IS(SAME, 1)), IS(SAME, 2)),   OP(FMA, A, B, C),                                        CONTRACT))
@@ -23,10 +23,10 @@ SKD(ISUB,
 	R(ANY,        O(INEG),   0, OP(ISUB, A, OP(INEG, B)),                                          OP(IADD, A, B),                                          0))
 SKD(FSUB,
 	R(ANY,        O(FNEG),   0, OP(FSUB, A, OP(FNEG, B)),                                          OP(FADD, A, B),                                          0)
-	R(ANY,        IMM,       0, OP(FSUB, A, F(0.0)),                                               A,                                                       0)
-	R(ANY,        IMM,       0, OP(FSUB, A, F(-0.0)),                                              A,                                                       NOSIGNEDZERO)
-	R(IMM,        ANY,       0, OP(FSUB, F(0.0), A),                                               OP(FNEG, A),                                             NOSIGNEDZERO)
-	R(ANY,        ANY,       0, OP(FSUB, A, A),                                                    F(0.0),                                                  NONANS | NOINFS)
+	R(ANY,        IMM,       0, OP(FSUB, A, F(P0)),                                                A,                                                       0)
+	R(ANY,        IMM,       0, OP(FSUB, A, F(N0)),                                                A,                                                       NOSIGNEDZERO)
+	R(IMM,        ANY,       0, OP(FSUB, F(P0), A),                                                OP(FNEG, A),                                             NOSIGNEDZERO)
+	R(ANY,        ANY,       0, OP(FSUB, A, A),                                                    F(P0),                                                   NONANS | NOINFS)
 	R(O(FMUL),    ANY,       1, OP(FSUB, IF(ONCE, FMUL, IS(SAME, 0), IS(SAME, 1)), IS(SAME, 2)),   OP(FMA, A, B, OP(FNEG, C)),                              CONTRACT)
 	R(ANY,        O(FMUL),   1, OP(FSUB, IS(SAME, 2), IF(ONCE, FMUL, IS(SAME, 0), IS(SAME, 1))),   OP(FMA, OP(FNEG, A), B, C),                              CONTRACT))
 SKD(IMUL,
@@ -35,11 +35,11 @@ SKD(IMUL,
 	R(ANY,        IMM,       1, OP(IMUL, A, N(-1)),                                                OP(INEG, A),                                             0)
 	R(O(INEG),    O(INEG),   1, OP(IMUL, OP(INEG, A), OP(INEG, B)),                                OP(IMUL, A, B),                                          0))
 SKD(FMUL,
-	R(O(FSIGN),   O(FFLOOR), 2, OP(FMUL, OP(FSIGN, A), OP(FFLOOR, OP(FADD, OP(FABS, A), F(0.5)))), OP(FTRUNC, OP(FADD, A, OP(FMUL, OP(FSIGN, A), F(0.5)))), 0)
+	R(O(FSIGN),   O(FFLOOR), 2, OP(FMUL, OP(FSIGN, A), OP(FFLOOR, OP(FADD, OP(FABS, A), F(H)))),   OP(FTRUNC, OP(FADD, A, OP(FMUL, OP(FSIGN, A), F(H)))),   0)
 	R(O(FNEG),    O(FNEG),   1, OP(FMUL, OP(FNEG, A), OP(FNEG, B)),                                OP(FMUL, A, B),                                          0)
-	R(ANY,        IMM,       1, OP(FMUL, A, F(1.0)),                                               A,                                                       0)
-	R(ANY,        IMM,       1, OP(FMUL, A, F(-1.0)),                                              OP(FNEG, A),                                             0)
-	R(ANY,        IMM,       1, OP(FMUL, A, F(0.0)),                                               F(0.0),                                                  NONANS | NOINFS | NOSIGNEDZERO))
+	R(ANY,        IMM,       1, OP(FMUL, A, F(P1)),                                                A,                                                       0)
+	R(ANY,        IMM,       1, OP(FMUL, A, F(N1)),                                                OP(FNEG, A),                                             0)
+	R(ANY,        IMM,       1, OP(FMUL, A, F(P0)),                                                F(P0),                                                   NONANS | NOINFS | NOSIGNEDZERO))
 SKD(IDIV,
 	R(ANY,        IMM,       0, OP(IDIV, A, N(1)),                                                 A,                                                       0)
 	R(ANY,        IMM,       0, OP(IDIV, A, N(-1)),                                                OP(INEG, A),                                             0)
@@ -49,9 +49,9 @@ SKD(UDIV,
 	SPLIT(UDIV))
 SKD(FDIV,
 	R(O(FNEG),    O(FNEG),   0, OP(FDIV, OP(FNEG, A), OP(FNEG, B)),                                OP(FDIV, A, B),                                          0)
-	R(ANY,        IMM,       0, OP(FDIV, A, F(1.0)),                                               A,                                                       0)
-	R(ANY,        IMM,       0, OP(FDIV, A, F(-1.0)),                                              OP(FNEG, A),                                             0)
-	R(ANY,        ANY,       0, OP(FDIV, A, A),                                                    F(1.0),                                                  NONANS | NOINFS))
+	R(ANY,        IMM,       0, OP(FDIV, A, F(P1)),                                                A,                                                       0)
+	R(ANY,        IMM,       0, OP(FDIV, A, F(N1)),                                                OP(FNEG, A),                                             0)
+	R(ANY,        ANY,       0, OP(FDIV, A, A),                                                    F(P1),                                                   NONANS | NOINFS))
 SKD(IREM,
 	R(ANY,        IMM,       0, OP(IREM, A, N(1)),                                                 N(0),                                                    0)
 	R(ANY,        IMM,       0, OP(IREM, A, N(-1)),                                                N(0),                                                    0)

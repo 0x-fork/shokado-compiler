@@ -453,7 +453,6 @@ static void skd_opt_algebra_shift_signed(SKDOptAlgebra* algebra, const SKDOptAlg
 }
 
 typedef struct SKDRuleNode SKDRuleNode;
-typedef struct SKDRule SKDRule;
 typedef struct SKDRuleMatch SKDRuleMatch;
 
 enum SKDRuleKind {
@@ -480,34 +479,42 @@ enum SKDRuleTest {
 	SKD_RULE_TEST_CANONICAL
 };
 
+enum SKDRuleReal {
+	SKD_RULE_REAL_P0,
+	SKD_RULE_REAL_N0,
+	SKD_RULE_REAL_H,
+	SKD_RULE_REAL_P1,
+	SKD_RULE_REAL_N1
+};
+
+static const SKDUint32 SKD_RULE_REALS[] = {
+	0x00000000u, //  0.0
+	0x80000000u, // -0.0
+	0x3f000000u, //  0.5
+	0x3f800000u, //  1.0
+	0xbf800000u  // -1.0
+};
+
 struct SKDRuleNode {
-	SKDUint8   kind;
-	SKDUint8   test; // extra test for the matched value
-	SKDUint16  code; // opcode of an op, or index of a variable
-	SKDFloat32 real;
-	SKDUint64  bits; // an integer literal, normalized to the type
+	SKDUint8  kind;
+	SKDUint8  test; // extra test for the matched value
+	SKDUint16 code; // opcode, var index, (SKDSint16) int literal, or SKDRuleReal index
 };
+SKD_STATIC_ASSERT(sizeof(SKDRuleNode) == 4, SKDRuleNode);
+SKD_STATIC_ASSERT(SKD_IR_FAST_COUNT <= 8, SKDRuleFast);
 
-// Maximum number of nodes in the search or replace pattern of one algebra rule, and of variables it
-// binds.
-#define SKD_RULE_NODES  13
-#define SKD_RULE_VALUES 4
-
-struct SKDRule {
-	SKDRuleNode search[SKD_RULE_NODES];
-	SKDRuleNode replace[SKD_RULE_NODES];
-	SKDUint32   fast;    // fast-math flags required on every matched block
-	SKDUint16   want[2]; // required root opcode/constant for operands 0 and 1, or SKD_RULE_ANY
-	SKDUint8    turns;   // count of commutative ops in search
-};
+// Maximum number of variables or matched literals in one algebra rule.
+#define SKD_RULE_VALUES   4
+#define SKD_RULE_LITERALS 4
 
 struct SKDRuleMatch {
 	SKDOptAlgebra*           algebra;
 	const SKDOptAlgebraSite* site;
-	const SKDRule*           rule;
+	const SKDRuleNode*       replace;
 	SKDOptTerm               values[SKD_RULE_VALUES];
-	SKDOptTerm               literals[SKD_RULE_NODES];
+	SKDOptTerm               literals[SKD_RULE_LITERALS];
 	SKDLength                n_literals; // count of matched literals
+	SKDUint32                fast;       // fast-math flags required on every matched block
 	SKDUint32                bound;
 	SKDUint32                swaps;      // bit per commutative op with swapped operands
 	SKDUint32                turns;
@@ -572,18 +579,18 @@ enum {
 };
 
 #define IF(test, name, ...) \
-	{ SKD_RULE_OP, SKD_RULE_TEST_##test, SKD_IR_##name, 0.0, 0 }, __VA_ARGS__, \
-	{ SKD_RULE_END, SKD_RULE_TEST_NONE, 0, 0.0, 0 }
+	{ SKD_RULE_OP, SKD_RULE_TEST_##test, SKD_IR_##name }, __VA_ARGS__, \
+	{ SKD_RULE_END, SKD_RULE_TEST_NONE, 0 }
 #define OP(name, ...) IF(NONE, name, __VA_ARGS__)
-#define LET(var, ...) { SKD_RULE_LET, SKD_RULE_TEST_NONE, (var), 0.0, 0 }, __VA_ARGS__
-#define IS(test, var) { SKD_RULE_VAR, SKD_RULE_TEST_##test, (var), 0.0, 0 }
+#define LET(var, ...) { SKD_RULE_LET, SKD_RULE_TEST_NONE, (var) }, __VA_ARGS__
+#define IS(test, var) { SKD_RULE_VAR, SKD_RULE_TEST_##test, (var) }
 #define A IS(NONE, 0)
 #define B IS(NONE, 1)
 #define C IS(NONE, 2)
 #define D IS(NONE, 3)
-#define N(bits) { SKD_RULE_INT, SKD_RULE_TEST_NONE, 0, 0.0, (SKDUint64)(bits) }
-#define F(real) { SKD_RULE_REAL, SKD_RULE_TEST_NONE, 0, (real), 0 }
-#define B2F(a) IF(B2F, SELECT, a, F(1.0), F(0.0))
+#define N(bits) { SKD_RULE_INT, SKD_RULE_TEST_NONE, (SKDUint16)(bits) }
+#define F(name) { SKD_RULE_REAL, SKD_RULE_TEST_NONE, SKD_RULE_REAL_##name }
+#define B2F(a) IF(B2F, SELECT, a, F(P1), F(P0))
 #define ANY          SKD_RULE_ANY
 #define IMM          SKD_RULE_CONSTANT
 #define O(op)        SKD_IR_##op
@@ -593,7 +600,7 @@ enum {
 #define NOINFS       SKD_IR_FAST_NOINFS
 #define NOSIGNEDZERO SKD_IR_FAST_NOSIGNEDZERO
 #define R(w0, w1, turns, search, replace, fast) \
-	{ { search }, { replace }, (fast), { (w0), (w1) }, (turns) },
+	{ (fast), (turns), (w0) }, { 0, 0, (w1) }, search, replace,
 #define FLIP(x, y, fast) \
 	R(O(x), ANY, SKD_COMMUTES_##x, OP(LNOT, IF(ONCE, x, A, B)), OP(y, A, B), fast) \
 	R(O(y), ANY, SKD_COMMUTES_##y, OP(LNOT, IF(ONCE, y, A, B)), OP(x, A, B), fast)
@@ -625,16 +632,16 @@ enum {
 	IDEM(op) \
 	R(ANY, O(other), 2, OP(op, A, OP(other, A, B)), A, 0)
 
-#define SKD(op, ...) static const SKDRule SKD_OPT_ALGEBRA_RULES_##op[] = { __VA_ARGS__ };
+#define SKD(op, ...) static const SKDRuleNode SKD_OPT_ALGEBRA_RULES_##op[] = { __VA_ARGS__ };
 #include "tab/opt_algebra.inl"
 
-static SKDLength skd_opt_algebra_rules(SKDIROpcode opcode, const SKDRule** rules) {
+static SKDLength skd_opt_algebra_rules(SKDIROpcode opcode, const SKDRuleNode** nodes) {
 	switch (opcode) {
 #define SKD(op, ...) \
-	case SKD_IR_##op: *rules = SKD_OPT_ALGEBRA_RULES_##op; \
+	case SKD_IR_##op: *nodes = SKD_OPT_ALGEBRA_RULES_##op; \
 		return SKD_COUNTOF(SKD_OPT_ALGEBRA_RULES_##op);
 #include "tab/opt_algebra.inl"
-	default: *rules = SKD_NULLPTR; return 0;
+	default: *nodes = SKD_NULLPTR; return 0;
 	}
 }
 
@@ -688,13 +695,20 @@ static SKDLength skd_rule_arity(const SKDRuleNode* nodes, SKDLength cursor) {
 	return n_operands;
 }
 
+static SKDUint64 skd_rule_bits(const SKDRuleNode* node) {
+	return node->kind == SKD_RULE_REAL
+		? (SKDUint64)SKD_RULE_REALS[node->code]
+		: (SKDUint64)(SKDSint16)node->code;
+}
+
 static SKDBool skd_rule_match_literal(const SKDRuleMatch* match, const SKDRuleNode* node,
                                       SKDOptTerm term)
 {
 	SKDUint64 imm;
+	const SKDUint64 bits = skd_rule_bits(node);
 	return node->kind == SKD_RULE_INT
-		? skd_opt_algebra_is(match->algebra, term, node->bits)
-		: skd_opt_algebra_splat(match->algebra, term, &imm) && imm == skd_f32_bits(node->real);
+		? skd_opt_algebra_is(match->algebra, term, bits)
+		: skd_opt_algebra_splat(match->algebra, term, &imm) && imm == bits;
 }
 
 static SKDBool skd_rule_match(SKDRuleMatch* match, const SKDRuleNode* nodes, SKDLength* cursor,
@@ -707,7 +721,7 @@ static SKDBool skd_rule_match_op(SKDRuleMatch* match, const SKDRuleNode* nodes, 
 	const SKDRuleNode* const node = &nodes[*cursor - 1];
 	const SKDIRInst* const source = skd_opt_algebra_def(match->algebra, term);
 	if (!source || skd_ir_opcode(source) != node->code
-	 || !skd_opt_algebra_allows(match->algebra, match->site->fast, term, match->rule->fast)
+	 || !skd_opt_algebra_allows(match->algebra, match->site->fast, term, match->fast)
 	 || !skd_rule_test(match, node->test, term))
 	{
 		return false;
@@ -801,9 +815,8 @@ static SKDOptTerm skd_rule_build_value(SKDRuleMatch* match, const SKDRuleNode* n
 		skd_opt_algebra_add_uses(algebra, match->values[node->code], 1);
 		return match->values[node->code];
 	} else if (node->kind != SKD_RULE_OP) {
-		const SKDUint64 imm = node->kind == SKD_RULE_REAL
-			? skd_const_round(site->type, skd_f32_bits(node->real))
-			: node->bits;
+		const SKDUint64 bits = skd_rule_bits(node);
+		const SKDUint64 imm = node->kind == SKD_RULE_REAL ? skd_const_round(site->type, bits) : bits;
 		return skd_rule_reuse(match, node, true, &term)
 			? term
 			: skd_opt_algebra_literal(site->type, imm);
@@ -829,7 +842,7 @@ static SKDBool skd_rule_has_operand(const SKDIRInst* inst, SKDIROperand operand)
 static void skd_rule_apply(SKDRuleMatch* match) {
 	SKDOptAlgebra* const algebra = match->algebra;
 	const SKDOptAlgebraSite* const site = match->site;
-	const SKDRuleNode* const nodes = match->rule->replace;
+	const SKDRuleNode* const nodes = match->replace;
 	const SKDUint8 kind = nodes[0].kind;
 	const SKDBool literal = kind == SKD_RULE_INT || kind == SKD_RULE_REAL;
 	SKDOptTerm term;
@@ -840,7 +853,7 @@ static void skd_rule_apply(SKDRuleMatch* match) {
 		skd_opt_algebra_replace(algebra, site, term);
 	} else if (literal) {
 		const SKDOptTerm result = skd_opt_algebra_value(algebra, site->result);
-		const SKDUint64 bits = kind == SKD_RULE_REAL ? skd_f32_bits(nodes[0].real) : nodes[0].bits;
+		const SKDUint64 bits = skd_rule_bits(&nodes[0]);
 		const SKDUint64 imm = skd_opt_algebra_has_kind(result, SKD_SCALAR_KIND_FLOAT)
 			? bits
 			: skd_const_normalize(site->type, bits);
@@ -897,16 +910,21 @@ static SKDBool skd_opt_algebra_rules_find(SKDOptAlgebra* algebra, const SKDOptAl
 	const SKDUint16 a = skd_opt_algebra_opcode_at(algebra, source, first);
 	const SKDUint16 b = skd_opt_algebra_opcode_at(algebra, source, first + 1);
 	const SKDBool commutes = SKD_IR_OPCODES[opcode].commutes;
-	const SKDRule* rules = SKD_NULLPTR;
+	const SKDRuleNode* nodes = SKD_NULLPTR;
 	match->algebra = algebra;
 	match->site = site;
-	for (SKDLength n = skd_opt_algebra_rules(opcode, &rules), i = 0; i < n; i++) {
-		const SKDRule* const rule = &rules[i];
-		if (!skd_rule_wants(rule->want, a, b) && !(commutes && skd_rule_wants(rule->want, b, a))) {
+	for (SKDLength n = skd_opt_algebra_rules(opcode, &nodes), at = 0; at < n;) {
+		const SKDUint32 fast = nodes[at].kind;
+		const SKDUint32 turns = nodes[at].test;
+		const SKDUint16 want[2] = { nodes[at].code, nodes[at + 1].code };
+		const SKDLength search = at + 2;
+		const SKDLength replace = skd_rule_skip(nodes, search);
+		at = skd_rule_skip(nodes, replace);
+		if (!skd_rule_wants(want, a, b) && !(commutes && skd_rule_wants(want, b, a))) {
 			continue;
 		}
-		const SKDUint32 turns = rule->turns;
-		match->rule = rule;
+		match->replace = nodes + replace;
+		match->fast = fast;
 		match->turns = turns;
 		for (SKDUint32 m = 1u << turns, j = 0; j < m; j += 1u << (turns - match->turn)) {
 			SKDLength cursor = 0;
@@ -914,8 +932,8 @@ static SKDBool skd_opt_algebra_rules_find(SKDOptAlgebra* algebra, const SKDOptAl
 			match->bound = 0;
 			match->swaps = j;
 			match->turn = 0;
-			if (skd_rule_match(match, rule->search, &cursor, root)
-			 && skd_rule_fits(match, rule->replace, 0))
+			if (skd_rule_match(match, nodes + search, &cursor, root)
+			 && skd_rule_fits(match, match->replace, 0))
 			{
 				return true;
 			}
