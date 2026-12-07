@@ -58,8 +58,8 @@ static void skd_opt_execute(SKDStack* stack, void* udata) {
 	skd_opt_maybe(call, SKD_OPT_BIT_SROA, skd_opt_sroa, &stats->sroa);
 	skd_opt_maybe(call, SKD_OPT_BIT_INVERT, skd_opt_invert, &stats->invert);
 	skd_opt_maybe(call, SKD_OPT_BIT_FOLD, skd_opt_fold, &stats->fold);
-	skd_opt_maybe(call, SKD_OPT_BIT_ALGEBRA, skd_opt_algebra, &stats->algebra);
 	skd_opt_maybe(call, SKD_OPT_BIT_IFCONV, skd_opt_ifconv, &stats->ifconv);
+	skd_opt_maybe(call, SKD_OPT_BIT_ALGEBRA, skd_opt_algebra, &stats->algebra);
 	skd_opt_maybe(call, SKD_OPT_BIT_CSE, skd_opt_cse, &stats->cse);
 	skd_opt_run_mem(call, flags & (SKD_OPT_RLE | SKD_OPT_DSE));
 	skd_opt_maybe(call, SKD_OPT_BIT_BITS, skd_opt_bits, &stats->bits);
