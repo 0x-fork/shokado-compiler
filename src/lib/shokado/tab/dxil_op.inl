@@ -33,6 +33,8 @@ SKD(ROUND_Z,                      29,  "unary",                        READNONE,
 SKD(BFREV,                        30,  "unary",                        READNONE,     NONE)
 SKD(COUNTBITS,                    31,  "unaryBits",                    READNONE,     NONE)
 SKD(FIRSTBIT_LO,                  32,  "unaryBits",                    READNONE,     NONE)
+SKD(FIRSTBIT_HI,                  33,  "unaryBits",                    READNONE,     NONE)
+SKD(FIRSTBIT_SHI,                 34,  "unaryBits",                    READNONE,     NONE)
 SKD(FMAX,                         35,  "binary",                       READNONE,     NONE)
 SKD(FMIN,                         36,  "binary",                       READNONE,     NONE)
 SKD(IMAX,                         37,  "binary",                       READNONE,     NONE)

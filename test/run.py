@@ -452,7 +452,7 @@ DXIL_IMAGE_ENTRIES = entries('''
 ''')
 LINKED_ENTRIES = entries('''
 	lower-integers:integers lower-reals:reals lower-narrow:narrow lower-bytes:narrow
-	lower-bitfields:wide
+	lower-bitfields:wide lower-widths:wide lower-widths:narrow lower-widths:negate
 ''')
 VULKAN_ENTRIES = entries('''
 	spirv-texture:paint spirv-texture:copy spirv-bindings:joined sampling:joined
@@ -2291,6 +2291,41 @@ def es_reals():
 
 
 @test
+def width_extensions():
+	wide = compile('lower-widths', name='wide')
+	narrow = compile('lower-narrow', name='narrow')
+	shaders = []
+	for name, sbc, entry, flags, want in (
+		('int64.comp', wide, 'wide', ('--gl-arb-gpu-shader-int64',),
+			r'^#extension GL_ARB_gpu_shader_int64 : require'),
+		('nv5.comp', wide, 'narrow', ('--gl-nv-gpu-shader5',),
+			r'^#extension GL_NV_gpu_shader5 : require'),
+		('amd16.comp', narrow, 'narrow',
+			('--gl-amd-gpu-shader-int16', '--gl-amd-gpu-shader-half-float',
+				'--gl-shader-trinary-minmax'),
+			r'^#extension GL_AMD_gpu_shader_int16 : require'),
+	):
+		out = work(name)
+		skd_llc('--target=glsl', '--entry=' + entry, *flags, sbc, '-o', out)
+		text = expect(Path(out).read_text())
+		text.has(want)
+		text.lacks(r'GL_EXT_shader_explicit_arithmetic_types')
+		if name == 'amd16.comp':
+			text.has(r'^#extension GL_AMD_gpu_shader_half_float : require')
+			text.has(r'\bmin3\(')
+		shaders.append(out)
+	glslang(shaders)
+	if found('spirv-val') and found('spirv-dis'):
+		for entry in ('wide', 'narrow'):
+			out = spirv(work(entry + '.fn2.spv'), 'vulkan1.3', '--vk-shader-integer-functions2',
+				'--entry=' + entry, wide)
+			dis = expect(spirv_dis(out))
+			dis.has(r'OpUCountLeadingZerosINTEL')
+			dis.has(r'OpUCountTrailingZerosINTEL')
+			dis.lacks(r'Find[ISU][ML]sb')
+
+
+@test
 def invariant():
 	for opt in RAW_AND_OPT:
 		sbc = compile('invariant', *opt, name='opt' if opt else 'raw')
@@ -2522,6 +2557,9 @@ COLUMNS = values('''
 DXIL_BOOLS = repeat('96 69 8 49 2 3 162 131', 8)
 BOOLS = repeat('40 14 40 30 98 71 114 71', 8)
 BITFIELDS = values('188 84 61455 22136 242 92 120 0 1 376 85')
+WIDTHS = values('''
+	-1 0 32 63 -1 0 32 63 -1 -1 0 62 3164 633264 643200 15 7 7 3 3 3 15 7 7
+''')
 BYTES = values('''
 	0 255 230 255 0 0 0 254 5 255 255 255 0 239 74 254
 	0 135 115 128 0 136 115 128 0 15 46 0 5 14 45 0
@@ -2834,6 +2872,12 @@ def narrow():
 def bitfields():
 	compute('lower-bitfields', 'vk', 'dx', expect=BITFIELDS)
 	compute('lower-bitfields', 'vk', '--vk-maintenance9', expect=BITFIELDS)
+
+
+@gpu
+def widths():
+	compute('lower-widths', 'vk', 'dx', expect=WIDTHS)
+	compute('lower-widths', 'vk', '--vk-maintenance9', expect=WIDTHS)
 
 
 # Bools narrower than 32 bits are stored as bytes and shorts in buffers and run in Vulkan alone.

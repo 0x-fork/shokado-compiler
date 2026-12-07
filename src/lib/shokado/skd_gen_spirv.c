@@ -334,6 +334,10 @@ void skd_gen_spirv_environment(const SKDGenOptions* options, SKDGenEnvironment* 
 	environment->missing = found->missing;
 	environment->native = found->native;
 	environment->api = found->vulkan ? SKD_GEN_API_VK : SKD_GEN_API_GL;
+	if (found->vulkan && options->vk_shader_integer_functions2) {
+		static const SKDLowerFlags INTEL_FINDS = SKD_LOWER_FLAGS(SKD_LOWERS_FIND);
+		environment->missing = skd_lower_join(environment->missing, INTEL_FINDS);
+	}
 }
 
 #define skd_spirv_acquire(spirv) skd_acquire_scratch((spirv)->base.ctx)

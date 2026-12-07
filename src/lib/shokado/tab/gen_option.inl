@@ -9,7 +9,7 @@ SKD(vk_descriptor_heap,                1, NONE)       // VK_EXT_descriptor_heap,
 SKD(vk_maintenance8,                   1, IREM)       // VK_KHR_maintenance8, which defines signed remainders of negative numbers
 SKD(vk_maintenance9,                   1, WIDTHS)     // VK_KHR_maintenance9, which allows bit counts, reversals, and bit fields at any width
 SKD(vk_shader_integer_dot_product,     1, DOTS)       // VK_KHR_shader_integer_dot_product, core in Vulkan 1.3
-SKD(vk_shader_integer_functions2,      1, FUNCTIONS2) // VK_INTEL_shader_integer_functions2
+SKD(vk_shader_integer_functions2,      1, VK_FUNCTIONS2) // VK_INTEL_shader_integer_functions2
 SKD(vk_shader_trinary_minmax,          1, TRINARY)    // VK_AMD_shader_trinary_minmax
 SKD(vk_shader_mixed_float_dot_product, 1, HALFDOT)    // VK_VALVE_shader_mixed_float_dot_product
 SKD(vk_shader_float_controls2,         1, NONE)       // VK_KHR_shader_float_controls2, core in Vulkan 1.4
@@ -29,5 +29,9 @@ SKD(gl_shader_atomic_float,            0, NONE)       // GL_EXT_shader_atomic_fl
 SKD(gl_shader_atomic_float2,           0, NONE)       // GL_EXT_shader_atomic_float2, for minimums and maximums of 32-bit floats
 SKD(gl_shader_atomic_int64,            0, NONE)       // GL_EXT_shader_atomic_int64, for atomics on 64-bit integers
 SKD(gl_shader_subgroup_rotate,         0, SIMDROTATE) // GL_KHR_shader_subgroup_rotate, which is otherwise emulated with shuffles
+SKD(gl_arb_gpu_shader_int64,           0, NONE)       // GL_ARB_gpu_shader_int64, for 64-bit integers in desktop OpenGL
+SKD(gl_nv_gpu_shader5,                 0, NONE)       // GL_NV_gpu_shader5, for 8-, 16-, and 64-bit integers and 16-bit floats in desktop OpenGL
+SKD(gl_amd_gpu_shader_int16,           0, NONE)       // GL_AMD_gpu_shader_int16, for 16-bit integers in desktop OpenGL
+SKD(gl_amd_gpu_shader_half_float,      0, NONE)       // GL_AMD_gpu_shader_half_float, for 16-bit floats in desktop OpenGL
 
 #undef SKD

@@ -64,7 +64,7 @@ struct SKDGLSL {
 	SKDUint64                    affixes[2]; // the lengths of the prefix words and of the suffix words
 	SKDBool                      int64;
 	SKDBool                      immediates;
-	SKDUint64                    extensions;
+	SKDUint64                    extensions[(SKD_GEN_EXT_COUNT + 63) / 64];
 	SKDIRBindCounts              counts;
 	SKDVec(SKDUint8)             uses;       // per global, 1 read, 2 written, 4 declared, 8 atomic, 32 queried, backed by a scratch arena of the context
 	SKDVec(SKDUint8)             samples;
@@ -188,7 +188,11 @@ static void skd_glsl_block(SKDGLSL* glsl, SKDStream* stream, const SKDGLSLFrame*
 #define skd_glsl_fail(glsl, ...) skd_fail((glsl)->base.ctx, SKD_STATUS_GEN, __VA_ARGS__)
 
 static void skd_glsl_require(SKDGLSL* glsl, SKDGenExtension extension, SKDBool needed) {
-	glsl->extensions |= (SKDUint64)needed << extension;
+	glsl->extensions[extension / 64] |= (SKDUint64)needed << (extension % 64);
+}
+
+static SKDBool skd_glsl_has_ext(const SKDGLSL* glsl, SKDGenExtension extension) {
+	return (glsl->extensions[extension / 64] >> (extension % 64) & 1) != 0;
 }
 
 static SKDString skd_glsl_lane(SKDUint32 index) {
@@ -365,11 +369,35 @@ static const struct {
 #include "tab/scalar.inl"
 };
 
+static void skd_glsl_require_scalar(SKDGLSL* glsl, SKDScalarType scalar) {
+	if (scalar.bits == 32) {
+		return;
+	}
+	const SKDGenOptions* const options = glsl->base.options;
+	glsl->int64 |= scalar.bits == 64;
+	if (options->es) {
+		skd_glsl_require(glsl, SKD_GEN_EXT_EXPLICIT_TYPES, true);
+	} else if (scalar.bits == 64 && options->gl_arb_gpu_shader_int64) {
+		skd_glsl_require(glsl, SKD_GEN_EXT_INT64, true);
+	} else if (scalar.bits == 16 && scalar.kind == SKD_SCALAR_KIND_FLOAT
+	        && options->gl_amd_gpu_shader_half_float)
+	{
+		skd_glsl_require(glsl, SKD_GEN_EXT_AMD_HALF_FLOAT, true);
+	} else if (scalar.bits == 16 && scalar.kind != SKD_SCALAR_KIND_FLOAT
+	        && options->gl_amd_gpu_shader_int16)
+	{
+		skd_glsl_require(glsl, SKD_GEN_EXT_AMD_INT16, true);
+	} else if (options->gl_nv_gpu_shader5) {
+		skd_glsl_require(glsl, SKD_GEN_EXT_NV_SHADER5, true);
+	} else {
+		skd_glsl_require(glsl, SKD_GEN_EXT_EXPLICIT_TYPES, true);
+	}
+}
+
 static void skd_glsl_scalar_name(SKDGLSL* glsl, SKDStream* stream, SKDScalarType scalar,
                                  SKDBool prefix)
 {
-	skd_glsl_require(glsl, SKD_GEN_EXT_EXPLICIT_TYPES, scalar.bits != 32);
-	glsl->int64 |= scalar.bits == 64;
+	skd_glsl_require_scalar(glsl, scalar);
 	skd_stream_print(stream, SKD_GLSL_SCALARS[skd_type_scalar_row(scalar)].names[prefix]);
 }
 
@@ -471,7 +499,7 @@ static void skd_glsl_literal(SKDGLSL* glsl, SKDStream* stream, const SKDType* ty
 	const SKDScalarKind kind = scalar.kind;
 	const SKDUint32 bits = scalar.bits;
 	const SKDBool real = kind == SKD_SCALAR_KIND_FLOAT;
-	glsl->int64 |= bits == 64;
+	skd_glsl_require_scalar(glsl, scalar);
 	// Infinity and NaN are written as a division by zero because GLSL has no literal for either.
 	const SKDFloat32 value = skd_f32_from_bits((SKDUint32)imm);
 	// Literals of a width with no suffix in GLSL are wrapped in a constructor.
@@ -752,8 +780,15 @@ static void skd_glsl_operator(SKDGLSL* glsl, SKDStream* stream, const SKDIRInst*
 		: skd_glsl_operand_type(glsl, inst, first + 1);
 	const SKDBool has_function = wide->kind == SKD_TYPE_KIND_VECTOR && skd_string_length(vector) != 0;
 	if (unary && !has_function) {
+		const SKDBool parens = op == SKD_OPERATOR_SUB && skd_ir_is_literal_at(inst, first);
 		skd_stream_print(stream, symbol);
+		if (parens) {
+			skd_stream_print_char(stream, '(');
+		}
 		skd_glsl_operand(glsl, stream, inst, first);
+		if (parens) {
+			skd_stream_print_char(stream, ')');
+		}
 	} else if (unary) {
 		skd_glsl_print_call_(glsl, stream, inst, vector);
 	} else if (!has_function && (op == SKD_OPERATOR_LSHIFT || op == SKD_OPERATOR_RSHIFT)) {
@@ -2017,11 +2052,11 @@ static void skd_glsl_write(SKDGLSL* glsl, SKDStream* stream) {
 	if (es) {
 		if (glsl->int64) {
 			skd_glsl_fail(glsl, "GLSL ES has no 64-bit integers");
-		} else if (glsl->extensions >> SKD_GEN_EXT_CLAMP & 1) {
+		} else if (skd_glsl_has_ext(glsl, SKD_GEN_EXT_CLAMP)) {
 			skd_glsl_fail(glsl, "GLSL ES has no clamp on the level of detail");
-		} else if (glsl->extensions >> SKD_GEN_EXT_DRAW & 1) {
+		} else if (skd_glsl_has_ext(glsl, SKD_GEN_EXT_DRAW)) {
 			skd_glsl_fail(glsl, "GLSL ES has no base vertex or base instance");
-		} else if (glsl->extensions >> SKD_GEN_EXT_VIEWPORT_LAYER & 1) {
+		} else if (skd_glsl_has_ext(glsl, SKD_GEN_EXT_VIEWPORT_LAYER)) {
 			skd_glsl_fail(glsl, "GLSL ES has no layer or viewport written by a vertex shader");
 		}
 	}
@@ -2029,7 +2064,8 @@ static void skd_glsl_write(SKDGLSL* glsl, SKDStream* stream) {
 	// Everything is written into buffers first because these flags are only settled once every body
 	// is written.
 	for (SKDUint32 i = 0; i < SKD_GEN_EXT_COUNT; i++) {
-		const SKDBool needed = (glsl->extensions >> i & 1) && (es || !SKD_GLSL_EXTENSIONS[i].es);
+		const SKDBool needed = skd_glsl_has_ext(glsl, (SKDGenExtension)i)
+		                    && (es || !SKD_GLSL_EXTENSIONS[i].es);
 		if (needed && skd_string_length(SKD_GLSL_EXTENSIONS[i].name) != 0) {
 			skd_fmt(stream, "#extension {} : require\n", SKD_GLSL_EXTENSIONS[i].name);
 		}

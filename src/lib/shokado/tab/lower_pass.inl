@@ -42,15 +42,17 @@ SKD(MODF,         ARITH,   0)  // modf as a truncation and a difference that kee
 SKD(FREXP,        ARITH,   0)  // frexp as ilogb and ldexp
 SKD(TRINARY,      ARITH,   0)  // min3, max3, and median3 as chains of min and max
 SKD(NANS,         ARITH,   0)  // Float min3, max3, and median3 as chains outside nonans blocks, where AMD_shader_trinary_minmax leaves NaN undefined
-SKD(NARROW,       ARITH,   0)  // Saturating, absdiff, and halving ops at 8 bits and min3, max3, and median3 below 32, which GLSL extensions lack
-SKD(WIDTHS,       ARITH,   0)  // 8- and 16-bit bit counts, reversals, and bit fields through 32 bits, and 64-bit bit fields as shifts and masks
+SKD(NARROW,       ARITH,   0)  // Saturating, absdiff, and halving ops at 8 bits and min3, max3, and median3 outside 32, which GLSL extensions lack
+SKD(WIDTHS,       ARITH,   0)  // Bit counts, reversals, and bit fields outside 32 bits through 32 bits or shifts and masks
+SKD(FINDWIDTHS,   ARITH,   0)  // 8-, 16-, and 64-bit findLSB and findMSB through 32 bits
+SKD(CARRIES,      ARITH,   0)  // Add with carry and subtract with borrow as wrapping ops and unsigned compares
+SKD(EXTENDED,     ARITH,   0)  // 8-, 16-, and 64-bit add with carry, subtract with borrow, and extended multiplies
 SKD(ZEROS,        ARITH,   0)  // 8- and 16-bit leading and trailing zero counts through 32 bits
 SKD(LEADING,      ARITH,   0)  // 32-bit leading zero counts from findMSB
 SKD(LEADING64,    ARITH,   0)  // 64-bit leading zero counts from findMSB
 SKD(TRAILING,     ARITH,   0)  // 32-bit trailing zero counts from findLSB and a select
 SKD(TRAILING64,   ARITH,   0)  // 64-bit trailing zero counts from findLSB and a select
 SKD(UNSIGNED,     ARITH,   0)  // Carries, borrows, and zero counts of signed lanes on unsigned ones
-SKD(REVERSED,     ARITH,   0)  // Leading zero counts as the trailing zero counts of the bit reverse
 SKD(FINDLSB,      ARITH,   0)  // findLSB from trailing zero counts and a select
 SKD(FINDMSB,      ARITH,   0)  // findMSB from leading zero counts
 SKD(ROTATE,       ARITH,   0)  // Rotates as two shifts and an or

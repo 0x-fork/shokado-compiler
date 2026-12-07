@@ -1197,72 +1197,6 @@ static SKDUint64 skd_llvmbc_convert(SKDLLVMBCGen* gen, const SKDIRInst* inst, co
 	return skd_llvmbc_cast(gen, value, to, code);
 }
 
-static SKDUint64 skd_llvmbc_mulhi(SKDLLVMBCGen* gen, const SKDType* operand, SKDBool sign,
-                                  SKDUint64 a, SKDUint64 b)
-{
-	const SKDUint32 lanes = skd_type_lanes(operand);
-	const SKDUint32 bits = skd_llvmbc_lane(operand).bits;
-	const SKDUint32 type = skd_llvmbc_lower(gen, operand);
-	const SKDUint64 half = skd_llvmbc_splat_int(gen, type, lanes, bits, bits / 2);
-	const SKDUint64 mask = skd_llvmbc_splat_int(gen, type, lanes, bits, (1ull << bits / 2) - 1);
-	const SKDUint64 a0 = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_AND, type, a, mask);
-	const SKDUint64 a1 = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_LSHR, type, a, half);
-	const SKDUint64 b0 = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_AND, type, b, mask);
-	const SKDUint64 b1 = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_LSHR, type, b, half);
-	const SKDUint64 p00 = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_MUL, type, a0, b0);
-	const SKDUint64 p01 = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_MUL, type, a0, b1);
-	const SKDUint64 p10 = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_MUL, type, a1, b0);
-	const SKDUint64 p11 = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_MUL, type, a1, b1);
-	const SKDUint64 carry = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_LSHR, type, p00, half);
-	const SKDUint64 t = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_ADD, type, p10, carry);
-	const SKDUint64 low = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_AND, type, t, mask);
-	const SKDUint64 w = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_ADD, type, low, p01);
-	const SKDUint64 th = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_LSHR, type, t, half);
-	const SKDUint64 wh = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_LSHR, type, w, half);
-	SKDUint64 high = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_ADD, type, p11, th);
-	high = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_ADD, type, high, wh);
-	if (!sign) {
-		return high;
-	}
-	const SKDUint64 top = skd_llvmbc_splat_int(gen, type, lanes, bits, bits - 1);
-	const SKDUint64 as = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_ASHR, type, a, top);
-	const SKDUint64 bs = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_ASHR, type, b, top);
-	const SKDUint64 fa = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_AND, type, as, b);
-	const SKDUint64 fb = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_AND, type, bs, a);
-	high = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_SUB, type, high, fa);
-	return skd_llvmbc_binary(gen, SKD_LLVMBC_OP_SUB, type, high, fb);
-}
-
-// Carry and borrow come from an unsigned compare.
-static SKDUint64 skd_llvmbc_extended(SKDLLVMBCGen* gen, const SKDIRInst* inst, const SKDType* type)
-{
-	const SKDIROpcode opcode = skd_ir_opcode(inst);
-	const SKDIRValue result = skd_ir_result(inst);
-	const SKDUint32 lanes = skd_type_lanes(type);
-	const SKDUint32 lowered = skd_llvmbc_lower(gen, type);
-	SKDUint64 a = 0;
-	SKDUint64 b = 0;
-	const SKDType* const wide = skd_llvmbc_spread(gen, inst, &a, &b);
-	SKDUint64 low = 0;
-	SKDUint64 high = 0;
-	if (opcode == SKD_IR_IADDC || opcode == SKD_IR_ISUBB) {
-		const SKDUint32 flags = skd_llvmbc_vector(gen, lanes, skd_llvmbc_int(gen, 1));
-		if (opcode == SKD_IR_IADDC) {
-			low = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_ADD, lowered, a, b);
-			high = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_ULT, flags, low, a);
-		} else {
-			low = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_SUB, lowered, a, b);
-			high = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_ULT, flags, a, b);
-		}
-		high = skd_llvmbc_cast(gen, high, lowered, SKD_LLVMBC_ZEXT);
-	} else {
-		low = skd_llvmbc_binary(gen, SKD_LLVMBC_OP_MUL, lowered, a, b);
-		high = skd_llvmbc_mulhi(gen, wide, opcode == SKD_IR_IMULE, a, b);
-	}
-	gen->values[result + 1] = high;
-	return low;
-}
-
 static SKDUint64 skd_llvmbc_select(SKDLLVMBCGen* gen, SKDUint32 type, SKDUint64 condition,
                                    SKDUint64 yes, SKDUint64 no)
 {
@@ -1851,8 +1785,6 @@ static SKDUint64 skd_llvmbc_translate_op(SKDLLVMBCGen* gen, const SKDIRInst* ins
 	}
 	case SKD_IR_GLOBAL: return skd_llvmbc_global(gen, skd_ir_index(inst, 0), type, result);
 	case SKD_IR_CALL: return skd_llvmbc_translate_call(gen, inst);
-	case SKD_IR_IADDC: case SKD_IR_ISUBB: case SKD_IR_IMULE: case SKD_IR_UMULE:
-		return skd_llvmbc_extended(gen, inst, type);
 	case SKD_IR_SELECT: {
 		const SKDUint32 lowered = skd_llvmbc_lower(gen, type);
 		const SKDUint32 lanes = skd_type_lanes(type);

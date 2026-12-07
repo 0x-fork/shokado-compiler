@@ -1970,9 +1970,6 @@ static void skd_dxil_prepare(void* udata, const SKDIRFunction* function) {
 static SKDUint64 skd_dxil_extended(SKDDXIL* dxil, SKDDXILOp op, const SKDIRInst* inst) {
 	SKDLLVMBCGen* const gen = dxil->llvm;
 	const SKDBool carries = op == SKD_DXIL_OP_UADDC || op == SKD_DXIL_OP_USUBB;
-	if (skd_type_scalar_of(skd_llvmbc_operand_type(gen, inst, 0)).bits != 32) {
-		return 0;
-	}
 	SKDUint64 a = 0;
 	SKDUint64 b = 0;
 	const SKDType* const operand = skd_llvmbc_spread(gen, inst, &a, &b);
@@ -2100,6 +2097,14 @@ static SKDUint64 skd_dxil_math(SKDDXIL* dxil, SKDDXILOp op, const SKDIRInst* ins
 			args[k] = skd_dxil_lane(gen, lane, values[k], widths[k], i);
 		}
 		parts[i] = skd_dxil_call(dxil, op, overload, ret, skd_agg(SKDLLVMBCValues){ args, count });
+		if (op == SKD_DXIL_OP_FIRSTBIT_HI || op == SKD_DXIL_OP_FIRSTBIT_SHI) {
+			const SKDUint64 clamp[2] = { parts[i], skd_llvmbc_i32(gen, 32) };
+			parts[i] = skd_dxil_call(dxil, SKD_DXIL_OP_UMIN, overload, ret,
+				skd_agg(SKDLLVMBCValues){ clamp, 2 });
+			if (skd_ir_opcode(inst) != SKD_IR_ICLZ) {
+				parts[i] = skd_llvmbc_op(gen, SKD_IR_ISUB, skd_llvmbc_i32(gen, 31), parts[i]);
+			}
+		}
 	}
 	const SKDUint32 lowered = skd_llvmbc_lower(gen, result);
 	return skd_llvmbc_build_vector(gen, lowered, skd_agg(SKDLLVMBCValues){ parts, lanes });
