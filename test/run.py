@@ -542,7 +542,7 @@ def spirv_word_counts():
 @test
 def generated_by_bto_c():
 	sbc = compile('air-kernel', name='gen')
-	for target in ('glsl', 'spirv', 'dxil', 'air', 'vm'):
+	for target in ('glsl', 'spirv', 'dxil', 'air'):
 		direct = bto_c('-o', NULL, '--gen=' + target, '--entry=twice', source('air-kernel')).out
 		expect.same(direct, skd_llc('--target=' + target, '--entry=twice', sbc, '-o', '-').out,
 			'%s from bto-c and skd-llc' % target)
@@ -2152,9 +2152,8 @@ def feature_resources():
 		for flags in RAW_AND_OPT:
 			for entry in ('main', 'filtered'):
 				dxil(work('resources.%d.%s.dxil' % (n, entry)), '--entry=' + entry, *flags, *given, sbc)
-				for target in ('air', 'vm'):
-					skd_llc('--target=' + target, '--entry=' + entry, *flags, *given, sbc, '-o',
-						work('resources.%d.%s.%s' % (n, entry, target)))
+				skd_llc('--target=air', '--entry=' + entry, *flags, *given, sbc, '-o',
+					work('resources.%d.%s.air' % (n, entry)))
 
 
 # Compile-time reads of features stay in the module until values are given to skd-llc with
@@ -2220,9 +2219,9 @@ def refused_targets():
 		(bto_c('--math-flags=nonans,nosignedzeros', '-o', NULL, source('test'), fails=True),
 			r"^--math-flags: unknown flag 'nosignedzeros' \(.*nosignedzero.*\)$"),
 		(skd_llc('--target=bogus', sbc, '-o', NULL, fails=True),
-			r"^--target: unknown value 'bogus' \(glsl, bto, spirv, air, dxil, vm, null\)$"),
+			r"^--target: unknown value 'bogus' \(glsl, bto, spirv, air, dxil, null\)$"),
 		(bto_c('--gen=bogus', '-o', NULL, source('test'), fails=True),
-			r"^--gen: unknown value 'bogus' \(glsl, bto, spirv, air, dxil, vm, null\)$"),
+			r"^--gen: unknown value 'bogus' \(glsl, bto, spirv, air, dxil, null\)$"),
 		(skd_llc('--spirv=1.9', '--target=spirv', sbc, '-o', NULL, fails=True),
 			r"^--spirv: unknown value '1\.9' \(1\.0, 1\.1, 1\.2, 1\.3, 1\.4, 1\.5, 1\.6\)$"),
 		(skd_llc('--feature=bad', sbc, '-o', NULL, fails=True),

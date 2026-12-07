@@ -314,6 +314,11 @@ void skd_gen_walk(SKDGenerator* generator, SKDUint8* samples, SKDGenEnter enter,
 SKD_API SKDStatus skd_gen(const SKDGenOptions* options, SKDIRModule* module, SKDStream* stream,
                           SKDContext* ctx);
 SKD_API SKDStatus skd_gen_lower(const SKDGenOptions* options, SKDIRModule* module, SKDContext* ctx);
+// Internal VM code generator called by skd_vm_loader. VM bytecode is only trusted when built in
+// process, so the VM is not exposed in SKD_GEN_TARGETS; keeping it separate also lets tools that
+// only evaluate const fns (skd-link, bto-lsp) omit the GPU backends via --gc-sections.
+SKDStatus skd_gen_for_vm(const SKDGenOptions* options, SKDIRModule* module, SKDStream* stream,
+                         SKDContext* ctx);
 
 SKD_EXTERN_C_END
 

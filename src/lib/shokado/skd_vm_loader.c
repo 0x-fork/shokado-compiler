@@ -214,11 +214,10 @@ SKDStatus skd_vm_loader_compile(SKDVMLoader* loader, SKDIRModule* module, SKDWor
 	SKDStream* const stream = skd_acquire_scratch_stream(ctx, &image);
 	SKDGenOptions options = skd_gen_default_options();
 	SKDVMLoaderLoad load = { loader, { SKD_NULLPTR, 0 }, entries, from, false };
-	options.target = SKD_STRING("VM");
 	options.opt = SKD_OPT_MEM2REG;
 	options.origin = loader->image_end;
 	options.externs = externs;
-	SKDStatus status = stream ? skd_gen(&options, module, stream, ctx) : SKD_STATUS_OOM;
+	SKDStatus status = stream ? skd_gen_for_vm(&options, module, stream, ctx) : SKD_STATUS_OOM;
 	if (status == SKD_STATUS_OK) {
 		status = skd_buffer_stream_result(&image, &load.image);
 	}
