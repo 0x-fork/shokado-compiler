@@ -385,6 +385,17 @@ static SKDLength skd_ir_image_position(SKDUint32 opcode, SKDUint32 bits) {
 	     + skd_popcount(bits & SKD_IR_IMAGE_WIDER[1]);
 }
 
+SKDLength skd_ir_image_layout(SKDUint32 opcode, SKDUint32 bits, SKDLength* positions) {
+	SKDLength at = skd_ir_image_mask(opcode) + 1;
+	for (SKDLength i = 0; i < SKD_IR_IMAGE_OPERAND_COUNT; i++) {
+		const SKDIRImageOperandRow* const row = &SKD_IR_IMAGE_OPERANDS[i];
+		const SKDBool present = (bits & row->bit) != 0;
+		positions[i] = present ? at : SKD_LENGTH_MAX;
+		at += present ? row->operands : 0;
+	}
+	return at;
+}
+
 SKDLength skd_ir_image_operand(const SKDIRInst* inst, SKDIRImageOperand bit) {
 	const SKDUint32 opcode = skd_ir_opcode(inst);
 	const SKDUint32 bits = skd_ir_index(inst, skd_ir_image_mask(opcode));
@@ -1556,25 +1567,25 @@ static SKDBool skd_ir_check_sample(const SKDIRTypingView* view) {
 	const SKDUint32 shifts = bits & (SKD_IR_IMAGE_OFFSET | SKD_IR_IMAGE_OFFSETS);
 	const SKDBool explicit_lod = uncompared == SKD_IR_SAMPLELOD;
 	const SKDBool sparse_allowed = SKD_IMAGE_DIMENSIONS[dimension].sparse;
+	SKDLength positions[SKD_IR_IMAGE_OPERAND_COUNT];
 	if (!texel || (sparse && (!sparse_allowed || !skd_ir_has_bits(s, SKD_KINDS_BOOL, 1, 32)))
 	 || (bits & ~(SKDUint32)SKD_IR_OPCODES[opcode].image) != 0
 	 || (shifts & (shifts - 1)) != 0
-	 || skd_ir_image_position(opcode, bits) != view->types->count
+	 || skd_ir_image_layout(opcode, bits, positions) != view->types->count
 	 || (explicit_lod && (lod == 0 || (lod & (lod - 1)) != 0))
 	 || (explicit_lod && (bits & SKD_IR_IMAGE_CLAMP) != 0 && lod != SKD_IR_IMAGE_GRAD))
 	{
 		return false;
 	}
-	SKDLength operand = skd_ir_image_mask(opcode) + 1;
 	for (SKDLength i = 0; i < SKD_IR_IMAGE_OPERAND_COUNT; i++) {
 		const SKDIRImageOperandRow* const row = &SKD_IR_IMAGE_OPERANDS[i];
-		if ((bits & row->bit) == 0) {
+		if (positions[i] == SKD_LENGTH_MAX) {
 			continue;
 		} else if ((row->dimensions >> dimension & 1u) == 0) {
 			return false;
 		}
-		for (SKDLength end = operand + row->operands; operand < end; operand++) {
-			const SKDType* const type = skd_ir_types_operand(view->types, operand);
+		for (SKDLength k = 0; k < row->operands; k++) {
+			const SKDType* const type = skd_ir_types_operand(view->types, positions[i] + k);
 			if (!skd_ir_fits_image_operand(row, type, skd_type_coordinates(image))) {
 				return false;
 			}
@@ -1714,16 +1725,17 @@ SKDBool skd_ir_takes_matrices(SKDUint32 opcode) {
 static const SKDIRImageOperandRow* skd_ir_image_operand_row(const SKDIRInst* inst,
                                                             SKDLength operand)
 {
-	const SKDLength mask = skd_ir_image_mask(skd_ir_opcode(inst));
-	const SKDUint32 bits = skd_ir_index(inst, mask);
-	SKDLength first = mask + 1;
+	const SKDUint32 opcode = skd_ir_opcode(inst);
+	const SKDUint32 bits = skd_ir_index(inst, skd_ir_image_mask(opcode));
+	SKDLength positions[SKD_IR_IMAGE_OPERAND_COUNT];
+	skd_ir_image_layout(opcode, bits, positions);
 	for (SKDLength i = 0; i < SKD_IR_IMAGE_OPERAND_COUNT; i++) {
 		const SKDIRImageOperandRow* const row = &SKD_IR_IMAGE_OPERANDS[i];
-		const SKDLength end = first + ((bits & row->bit) != 0 ? row->operands : 0);
-		if (operand >= first && operand < end) {
+		if (positions[i] != SKD_LENGTH_MAX && operand >= positions[i]
+		 && operand < positions[i] + row->operands)
+		{
 			return row;
 		}
-		first = end;
 	}
 	return SKD_NULLPTR;
 }

@@ -952,6 +952,7 @@ SKD_API SKDBool skd_ir_is_scan(SKDUint32 opcode);
 SKD_API SKDLength skd_ir_find_invalid_operand(SKDUint32 opcode, SKDIRValues operands);
 SKD_API SKDUint64 skd_ir_identity(SKDUint32 opcode, SKDScalarType scalar);
 SKD_API SKDLength skd_ir_image_mask(SKDUint32 opcode);
+SKD_API SKDLength skd_ir_image_layout(SKDUint32 opcode, SKDUint32 bits, SKDLength* positions);
 SKD_API SKDLength skd_ir_image_operand(const SKDIRInst* inst, SKDIRImageOperand bit);
 
 SKD_API SKDLength skd_ir_inst_size(const SKDIRInst* inst);

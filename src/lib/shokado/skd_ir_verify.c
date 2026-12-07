@@ -669,11 +669,14 @@ static SKDBool skd_ir_verify_passes_constants(const SKDIRVerifier* verifier, con
 }
 
 static SKDBool skd_ir_verify_offsets(const SKDIRVerifier* verifier, const SKDIRInst* inst) {
-	const SKDLength count = skd_slice_length(skd_ir_operands(inst));
+	const SKDUint32 opcode = skd_ir_opcode(inst);
+	const SKDUint32 bits = skd_ir_index(inst, skd_ir_image_mask(opcode));
+	SKDLength positions[SKD_IR_IMAGE_OPERAND_COUNT];
+	skd_ir_image_layout(opcode, bits, positions);
 	for (SKDLength i = 0; i < SKD_IR_IMAGE_OPERAND_COUNT; i++) {
-		const SKDIRImageOperandRow* const row = &SKD_IR_IMAGE_OPERANDS[i];
-		const SKDLength operand = skd_ir_image_operand(inst, (SKDIRImageOperand)row->bit);
-		if (row->constant && operand != count && !skd_ir_is_literal_at(inst, operand)
+		const SKDLength operand = positions[i];
+		if (SKD_IR_IMAGE_OPERANDS[i].constant && operand != SKD_LENGTH_MAX
+		 && !skd_ir_is_literal_at(inst, operand)
 		 && !skd_bitset_test(&verifier->constructs, skd_ir_index(inst, operand)))
 		{
 			return false;
