@@ -325,21 +325,15 @@ static SKDUint64 skd_vm_alu_mulhi(SKDUint64 a, SKDUint64 b, SKDUint32 bits, SKDB
 #define SKD_VM_EACH(suffix, M, F, C, TI, LOAD, STORE, K, name, lower, slots, ...) \
 	SKD_VM_EACH_##slots(K, suffix, M, F, C, TI, LOAD, STORE, name, lower, slots, __VA_ARGS__)
 
-#define SKD_VM_FILL(H) H(illegal, ) H(illegal, ) H(illegal, ) H(illegal, )
-#define SKD_VM_SKIP(H) SKD_VM_FILL(H) SKD_VM_FILL(H)
 #define SKD_VM_FOUR_LANES(x, E, H) E(x##_1) E(x##_2) E(x##_3) E(x##_4)
 #define SKD_VM_FOUR_SCALE SKD_VM_FOUR_LANES
-#define SKD_VM_FOUR_ALIAS SKD_VM_FOUR_LANES
 #define SKD_VM_FOUR_REDUCE(x, E, H) H(illegal, ) E(x##_2) E(x##_3) E(x##_4)
 #define SKD_VM_FOUR(suffix, M, F, C, TI, LOAD, STORE, x, slots, E, H) \
 	SKD_VM_FOUR_##slots(x##_##suffix, E, H)
 
-#define SKD_VM_ROW_INT(x, slots, E, H) \
-	SKD_VM_INT(SKD_VM_FOUR, x, slots, E, H) SKD_VM_SKIP(H)
-#define SKD_VM_ROW_FLOAT(x, slots, E, H) \
-	SKD_VM_SKIP(H) SKD_VM_SKIP(H) SKD_VM_FLOAT(SKD_VM_FOUR, x, slots, E, H)
-#define SKD_VM_ROW_BOOL(x, slots, E, H) \
-	SKD_VM_BOOL(SKD_VM_FOUR, x, slots, E, H) SKD_VM_FILL(H) SKD_VM_SKIP(H)
+#define SKD_VM_ROW_INT(x, slots, E, H)   SKD_VM_INT(SKD_VM_FOUR, x, slots, E, H)
+#define SKD_VM_ROW_FLOAT(x, slots, E, H) SKD_VM_FLOAT(SKD_VM_FOUR, x, slots, E, H)
+#define SKD_VM_ROW_BOOL(x, slots, E, H)  SKD_VM_BOOL(SKD_VM_FOUR, x, slots, E, H)
 
 #define SKD_VM_FN(name) \
 	SKD_INLINE SKDVMFaults name(SKDUint32 fast, void* out, const void* a, const void* b, \
@@ -454,7 +448,6 @@ SKD_VM_CONVERSIONS(SKD_VM_CONVERT)
 
 #define SKD_VM_PAIR(P, u, i, E, H) \
 	SKD_VM_FOUR_LANES(P##u, E, H) SKD_VM_FOUR_LANES(P##i, E, H)
-#define SKD_VM_ONE(P, x, E, H) SKD_VM_PAIR(P, x, x, E, H)
 #define SKD_VM_TO_FLOATS(P, w, E, H) \
 	SKD_VM_PAIR(P, uitofp_##w##_f16, sitofp_##w##_f16, E, H) \
 	SKD_VM_PAIR(P, uitofp_##w##_f32, sitofp_##w##_f32, E, H)
@@ -465,22 +458,16 @@ SKD_VM_CONVERSIONS(SKD_VM_CONVERT)
 	SKD_VM_PAIR(P, fptoui_##f##_64, fptosi_##f##_64, E, H)
 
 #define SKD_VM_CONVERTS(P, E, H) \
-	SKD_VM_SKIP(H) SKD_VM_PAIR(P, zext_8_16, sext_8_16, E, H) \
-	SKD_VM_PAIR(P, zext_8_32, sext_8_32, E, H) \
-	SKD_VM_PAIR(P, zext_8_64, sext_8_64, E, H) SKD_VM_TO_FLOATS(P, 8, E, H) \
-	SKD_VM_ONE(P, trunc_16_8, E, H) SKD_VM_SKIP(H) \
-	SKD_VM_PAIR(P, zext_16_32, sext_16_32, E, H) \
-	SKD_VM_PAIR(P, zext_16_64, sext_16_64, E, H) SKD_VM_TO_FLOATS(P, 16, E, H) \
-	SKD_VM_ONE(P, trunc_32_8, E, H) SKD_VM_ONE(P, trunc_32_16, E, H) \
-	SKD_VM_SKIP(H) SKD_VM_PAIR(P, zext_32_64, sext_32_64, E, H) \
-	SKD_VM_TO_FLOATS(P, 32, E, H) \
-	SKD_VM_ONE(P, trunc_64_8, E, H) SKD_VM_ONE(P, trunc_64_16, E, H) \
-	SKD_VM_ONE(P, trunc_64_32, E, H) SKD_VM_SKIP(H) \
-	SKD_VM_TO_FLOATS(P, 64, E, H) \
-	SKD_VM_TO_INTS(P, f16, E, H) SKD_VM_SKIP(H) \
-	SKD_VM_ONE(P, fpext_f16_f32, E, H) \
-	SKD_VM_TO_INTS(P, f32, E, H) SKD_VM_ONE(P, fptrunc_f32_f16, E, H) \
-	SKD_VM_SKIP(H)
+	SKD_VM_PAIR(P, zext_8_16, sext_8_16, E, H) SKD_VM_PAIR(P, zext_8_32, sext_8_32, E, H) \
+	SKD_VM_PAIR(P, zext_8_64, sext_8_64, E, H) SKD_VM_PAIR(P, zext_16_32, sext_16_32, E, H) \
+	SKD_VM_PAIR(P, zext_16_64, sext_16_64, E, H) SKD_VM_PAIR(P, zext_32_64, sext_32_64, E, H) \
+	SKD_VM_FOUR_LANES(P##trunc_16_8, E, H) SKD_VM_FOUR_LANES(P##trunc_32_8, E, H) \
+	SKD_VM_FOUR_LANES(P##trunc_32_16, E, H) SKD_VM_FOUR_LANES(P##trunc_64_8, E, H) \
+	SKD_VM_FOUR_LANES(P##trunc_64_16, E, H) SKD_VM_FOUR_LANES(P##trunc_64_32, E, H) \
+	SKD_VM_TO_FLOATS(P, 8, E, H) SKD_VM_TO_FLOATS(P, 16, E, H) \
+	SKD_VM_TO_FLOATS(P, 32, E, H) SKD_VM_TO_FLOATS(P, 64, E, H) \
+	SKD_VM_TO_INTS(P, f16, E, H) SKD_VM_TO_INTS(P, f32, E, H) \
+	SKD_VM_FOUR_LANES(P##fpext_f16_f32, E, H) SKD_VM_FOUR_LANES(P##fptrunc_f32_f16, E, H)
 
 // Vectors are matrices of one row on the left and of one column on the right.
 #define SKD_VM_PRODUCT(suffix, M, F, C, I, LOAD, STORE, ...) \
@@ -509,14 +496,20 @@ SKD_VM_CONVERSIONS(SKD_VM_CONVERT)
 
 SKD_VM_FLOAT(SKD_VM_PRODUCT, 0)
 
-#define SKD_VM_CASE_NONE(name)
-#define SKD_VM_CASE_INT(name) case SKD_IR_##name: return SKD_VM_OP_##name;
-#define SKD_VM_CASE_FLOAT SKD_VM_CASE_INT
-#define SKD_VM_CASE_BOOL SKD_VM_CASE_INT
+#define SKD_VM_CASE_FIXED(name, lower)
+#define SKD_VM_CASE_CHECKED(name, lower)
+#define SKD_VM_CASE_WIDTHS(name, lower)
+#define SKD_VM_CASE_SCALARS(name, lower)
+#define SKD_VM_CASE_SPLATS(name, lower)
+#define SKD_VM_CASE_CONVERTS(name, lower)
+#define SKD_VM_CASE_LANES(name, lower)  case SKD_IR_##name: return SKD_VM_OP_##name;
+#define SKD_VM_CASE_SCALE               SKD_VM_CASE_LANES
+#define SKD_VM_CASE_REDUCE              SKD_VM_CASE_LANES
+#define SKD_VM_CASE_ALIAS(name, target) case SKD_IR_##name: return SKD_VM_OP_##target;
 
 SKDUint32 skd_vm_kernel(SKDIROpcode opcode) {
 	switch (opcode) {
-#define SKD(name, lower, slots, family, ...) SKD_VM_CASE_##family(name)
+#define SKD(name, lower, slots, family, ...) SKD_VM_CASE_##slots(name, lower)
 #include "tab/vm.inl"
 	default: return SKD_VM_OP_ILLEGAL;
 	}
@@ -538,7 +531,7 @@ SKDUint32 skd_vm_kernel(SKDIROpcode opcode) {
 	SKD_VM_ROW_##family(P##lower, slots, E, H)
 #define SKD_VM_ENTRIES_SCALE SKD_VM_ENTRIES_LANES
 #define SKD_VM_ENTRIES_REDUCE SKD_VM_ENTRIES_LANES
-#define SKD_VM_ENTRIES_ALIAS SKD_VM_ENTRIES_LANES
+#define SKD_VM_ENTRIES_ALIAS(H, E, P, lower, family, slots)
 #define SKD_VM_ENTRIES_CONVERTS(H, E, P, lower, family, slots) SKD_VM_CONVERTS(P, E, H)
 
 #define SKD_VM_NO_KERNEL(x, checked) SKD_NULLPTR,
