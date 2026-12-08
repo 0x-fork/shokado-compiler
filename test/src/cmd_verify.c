@@ -753,7 +753,7 @@ static SKDBool verify_table(Suite* suite, SKDUint32 index, SKDBool stores, SKDSt
 }
 
 static SKDBool verify_aliased_record(Suite* suite, const SKDIRModule* source) {
-	static const SKDString MESSAGE = SKD_STRING_INIT("record names another instruction");
+	static const SKDString MESSAGE = SKD_STRING_INIT("the IR image is damaged");
 	SKDContext* const ctx = &suite->host.context;
 	SKDIRModule module;
 	SKDString bytes;

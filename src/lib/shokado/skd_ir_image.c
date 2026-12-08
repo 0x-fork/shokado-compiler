@@ -43,21 +43,20 @@ struct SKDIRImageFixup {
 };
 
 struct SKDIRImage {
-	SKDContext*                           ctx;          // The context for this image
+	SKDContext*                           ctx;      // The context for this image
 	SKDBool                               writing;
-	SKDLength                             depth;        // of the type being walked, in enclosing types
-	SKDUint8*                             base;         // the bytes given to skd_ir_image_read, after the header
-	SKDUint64                             size;         // bytes of the image when reading, counted from the start of base
-	SKDUint64                             end;          // end of the last object placed, counted from the start of base
-	SKDMap(const void*, SKDIRImageObject) objects;      // by source, in offset order, backed by a scratch arena of the context
-	SKDVec(SKDIRImageFixup)               fixups;       // backed by a scratch arena of the context
-	SKDArena*                             arena;        // the flattened blocks, on the stack of the execute
-	SKDSet(const SKDType*)                types;        // claimed, backed by a scratch arena of the context
-	SKDTable                              inst_offsets; // image offset of each instruction written, backed by a scratch arena of the context
-	SKDIRModule*                          module;       // the module read into or written
-	const SKDIRFunction*                  function;     // of that module, being written
-	SKDStream*                            stream;       // of skd_ir_image_write
-	SKDString                             bytes;        // of skd_ir_image_read
+	SKDLength                             depth;    // of the type being walked, in enclosing types
+	SKDUint8*                             base;     // the bytes given to skd_ir_image_read, after the header
+	SKDUint64                             size;     // bytes of the image when reading, counted from the start of base
+	SKDUint64                             end;      // end of the last object placed, counted from the start of base
+	SKDMap(const void*, SKDIRImageObject) objects;  // by source, in offset order, backed by a scratch arena of the context
+	SKDVec(SKDIRImageFixup)               fixups;   // backed by a scratch arena of the context
+	SKDArena*                             arena;    // the flattened blocks, on the stack of the execute
+	SKDSet(const SKDType*)                types;    // claimed, backed by a scratch arena of the context
+	SKDIRModule*                          module;   // the module read into or written
+	const SKDIRFunction*                  function; // of that module, being written
+	SKDStream*                            stream;   // of skd_ir_image_write
+	SKDString                             bytes;    // of skd_ir_image_read
 };
 
 #define skd_ir_image_fail(image, ...) skd_fail((image)->ctx, SKD_STATUS_INVALID, __VA_ARGS__)
@@ -401,7 +400,6 @@ static void skd_ir_image_flatten(SKDIRImage* image, SKDIRBlock** field) {
 	const SKDLength align = SKD_ALIGNOF(SKDIRImageBlock);
 	SKDIRImageBlock* const flat = SKD_ALLOC(ctx, allocator, SKDIRImageBlock, true);
 	const SKDUint64 head = skd_ir_image_place(image, flat, sizeof *flat, align);
-	const SKDUint64 start = SKD_ALIGN(head + sizeof *flat, SKD_ALIGNOF(SKDUint32));
 	SKDLength length = 0, count = 0;
 	SKDLength n_words = 0, n_locations = 0;
 	skd_ir_image_fixup(image, field, head);
@@ -419,8 +417,6 @@ static void skd_ir_image_flatten(SKDIRImage* image, SKDIRBlock** field) {
 		SKDIRInst* const word = (SKDIRInst*)skd_slice_addr(flat->words, n_words);
 		SKDIROperand operands[SKD_IR_LIMIT];
 		const SKDIRImageLocation location = { (SKDUint32)n_words, slot->location };
-		const SKDUint64 at = start + sizeof(SKDUint32) * n_words;
-		skd_table_insert(ctx, &image->inst_offsets, skd_hash_key(inst), (SKDUint32)at);
 		if (slot->location != SKD_LOCATION_NONE) {
 			skd_slice_store(flat->locations, n_locations++, location);
 		}
@@ -490,13 +486,60 @@ static void skd_ir_image_walk_blocks(SKDIRImage* image, SKDIRBlocks* blocks) {
 	}
 }
 
+static SKDUint32 skd_ir_image_results(const SKDIRModule* module, const SKDIRFunction* function,
+                                      const SKDIRInst* inst)
+{
+	const SKDUint32 opcode = skd_ir_opcode(inst);
+	if (opcode != SKD_IR_CALL && opcode != SKD_IR_CALL_CONST) {
+		return SKD_IR_OPCODES[opcode].results;
+	} else if (skd_slice_length(skd_ir_operands(inst)) == 0) {
+		return 0;
+	}
+	const SKDUint32 callee_id = skd_ir_index(inst, 0);
+	const SKDType* type = SKD_NULLPTR;
+	if (opcode == SKD_IR_CALL && callee_id < skd_slice_length(module->functions)) {
+		type = skd_slice_load(module->functions, callee_id)->symbol.type;
+	} else if (opcode == SKD_IR_CALL_CONST && callee_id < skd_slice_length(function->callees)) {
+		type = skd_slice_addr(function->callees, callee_id)->type;
+	}
+	const SKDType* const sig =
+		type && (type->kind == SKD_TYPE_KIND_SIG || type->kind == SKD_TYPE_KIND_PARAM)
+		? skd_type_sig(type)
+		: SKD_NULLPTR;
+	return sig && sig->kind == SKD_TYPE_KIND_SIG
+		? (SKDUint32)skd_slice_length(skd_type_results(sig))
+		: 0;
+}
+
+static void skd_ir_image_refill_defs(const SKDIRModule* module, SKDIRFunctions functions) {
+	for skd_slice_each(SKDIRFunction*, fn, functions) {
+		SKDIRFunction* const function = *fn;
+		const SKDLength n_values = skd_slice_length(function->values);
+		for skd_slice_each(SKDIRBlock*, block, function->blocks) {
+			for skd_slice_each(SKDIRSlot, slot, (*block)->insts) {
+				SKDIRInst* const inst = slot->inst;
+				const SKDIRValue first = skd_ir_result(inst);
+				if (first == SKD_IR_VALUE_NONE) {
+					continue;
+				}
+				const SKDUint32 count = skd_ir_image_results(module, function, inst);
+				for (SKDUint32 k = 0; k < count && k < n_values && first < n_values - k; k++) {
+					SKDIRValueInfo* const info = skd_slice_addr(function->values, first + k);
+					if (!info->def) {
+						info->def = inst;
+					}
+				}
+			}
+		}
+	}
+}
+
 static void skd_ir_image_walk_functions(SKDIRImage* image, SKDIRFunctions functions) {
 	for skd_slice_each(SKDIRFunction*, fn, functions) {
 		image->function = *fn;
 		SKD_IR_IMAGE_TAKE(image, fn, SKDIRFunction);
 		SKDIRFunction* const function = *fn;
 		SKDIRValueInfos* const values = &function->values;
-		SKDUint32 at = 0;
 		if (!image->writing && function->opcode >= SKD_IR_OPCODE_COUNT) {
 			skd_ir_image_damaged(image);
 		}
@@ -513,17 +556,13 @@ static void skd_ir_image_walk_functions(SKDIRImage* image, SKDIRFunctions functi
 		skd_ir_image_walk_blocks(image, &function->blocks);
 		SKD_IR_IMAGE_SLICE(image, *values, SKDIRValueInfo);
 		for skd_slice_each(SKDIRValueInfo, info, *values) {
-			const SKDUint64 offset = (SKDUint64)(SKDAddress)info->def;
 			skd_ir_image_walk_type(image, &info->type);
 			if (!info->def) {
 				continue;
 			} else if (image->writing) {
-				skd_table_find_key(&image->inst_offsets, skd_hash_key(info->def), &at);
-				skd_ir_image_fixup(image, &info->def, at);
-			} else if (offset >= image->size) {
-				skd_ir_image_damaged(image);
+				skd_ir_image_fixup(image, &info->def, 0);
 			} else {
-				info->def = (SKDIRInst*)(image->base + offset);
+				skd_ir_image_damaged(image);
 			}
 		}
 	}
@@ -551,6 +590,10 @@ static void skd_ir_image_walk_module(SKDIRImage* image, SKDIRModule* module) {
 	skd_ir_image_walk_types(image, &module->named);
 	skd_ir_image_walk_functions(image, module->functions);
 	skd_ir_image_walk_functions(image, module->templates);
+	if (!image->writing) {
+		skd_ir_image_refill_defs(module, module->functions);
+		skd_ir_image_refill_defs(module, module->templates);
+	}
 	for (SKDLength n = image->writing ? 0 : skd_slice_length(module->templates), i = 0; i < n; i++) {
 		skd_slice_load(module->templates, i)->untrusted = true;
 	}
@@ -576,7 +619,6 @@ static void skd_ir_image_acquire(SKDIRImage* image, SKDStack* stack) {
 	skd_acquire_scratch_set(image->ctx, &image->types, 64);
 	if (image->writing) {
 		image->arena = stack->arena;
-		image->inst_offsets = skd_acquire_scratch_table(image->ctx);
 		skd_acquire_scratch_map(image->ctx, &image->objects, 256);
 		image->fixups = skd_acquire_scratch_vec(image->ctx, SKDIRImageFixup, 256);
 	}
@@ -586,7 +628,6 @@ static void skd_ir_image_release(SKDIRImage* image) {
 	SKDContext* const ctx = image->ctx;
 	skd_release_scratch_set(ctx, &image->types);
 	skd_release_scratch_vec(ctx, image->fixups);
-	skd_release_scratch_table(ctx, &image->inst_offsets);
 	skd_release_scratch_map(ctx, &image->objects);
 }
 

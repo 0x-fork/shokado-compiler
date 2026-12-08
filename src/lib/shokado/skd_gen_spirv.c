@@ -1003,11 +1003,31 @@ static SKDUint32 skd_spirv_constant_composite(SKDSPIRV* spirv, SKDUint32 type,
 		const SKDUint32 words[2] = { type, parts[0] };
 		skd_spirv_require(spirv, SKD_GEN_EXT_REPLICATED);
 		return skd_spirv_intern_constant(spirv, SKD_SPV_OP_CONSTANT_COMPOSITE_REPLICATE, words, 2);
+	} else if (count <= SKD_IR_LIMIT) {
+		SKDUint32 words[SKD_IR_LIMIT + 1];
+		words[0] = type;
+		skd_memory_copy(words + 1, parts, sizeof(SKDUint32) * count);
+		return skd_spirv_intern_constant(spirv, SKD_SPV_OP_CONSTANT_COMPOSITE, words, count + 1);
 	}
-	SKDUint32 words[SKD_IR_LIMIT + 8];
+	SKDArena* const scratch = skd_spirv_acquire(spirv);
+	SKDUint32* const words = skd_spirv_alloc_ids(spirv, scratch, count + 2);
+	const SKDUint32 id = skd_spirv_id(spirv);
 	words[0] = type;
-	skd_memory_copy(words + 1, parts, sizeof(SKDUint32) * count);
-	return skd_spirv_intern_constant(spirv, SKD_SPV_OP_CONSTANT_COMPOSITE, words, count + 1);
+	words[1] = id;
+	skd_memory_copy(words + 2, parts, sizeof(SKDUint32) * count);
+	skd_spirv_emit(spirv, SKD_SPIRV_GLOBALS, SKD_SPV_OP_CONSTANT_COMPOSITE, words, count + 2);
+	skd_spirv_release(spirv, scratch);
+	return id;
+}
+
+static SKDUint32 skd_spirv_construct(SKDSPIRV* spirv, SKDUint32 type, const SKDUint32* parts,
+                                     SKDLength count, SKDBool replicate)
+{
+	if (replicate && skd_spirv_can_replicate(spirv, parts, count)) {
+		skd_spirv_require(spirv, SKD_GEN_EXT_REPLICATED);
+		return skd_spirv_op(spirv, SKD_SPV_OP_COMPOSITE_CONSTRUCT_REPLICATE, type, parts, 1);
+	}
+	return skd_spirv_op(spirv, skd_spirv_code(CONSTRUCT), type, parts, count);
 }
 
 static SKDUint32 skd_spirv_workgroup_size(SKDSPIRV* spirv, SKDUint32 type) {
@@ -1024,13 +1044,10 @@ static SKDUint32 skd_spirv_splat(SKDSPIRV* spirv, SKDUint32 type, SKDUint32 scal
 	const SKDUint32 parts[4] = { scalar, scalar, scalar, scalar };
 	if (lanes == 1) {
 		return scalar;
-	} else if (constant) {
-		return skd_spirv_constant_composite(spirv, type, parts, lanes);
-	} else if (spirv->base.options->vk_shader_replicated_composites && spirv->environment->vulkan) {
-		skd_spirv_require(spirv, SKD_GEN_EXT_REPLICATED);
-		return skd_spirv_op(spirv, SKD_SPV_OP_COMPOSITE_CONSTRUCT_REPLICATE, type, &scalar, 1);
 	}
-	return skd_spirv_op(spirv, skd_spirv_code(CONSTRUCT), type, parts, lanes);
+	return constant
+		? skd_spirv_constant_composite(spirv, type, parts, lanes)
+		: skd_spirv_construct(spirv, type, parts, lanes, true);
 }
 
 static SKDUint32 skd_spirv_convert_bool(SKDSPIRV* spirv, SKDUint32 id, const SKDType* type,
@@ -1489,13 +1506,62 @@ static SKDUint32 skd_spirv_expression(SKDSPIRV* spirv, const SKDIRInst* inst) {
 	} else if (code == 0) {
 		const SKDString name = SKD_IR_OPCODES[opcode].name;
 		return skd_spirv_fail(spirv, "the SPIR-V target does not have '{}'", name);
-	} else if (opcode == SKD_IR_CONSTRUCT && count == skd_type_length(type)
-	        && skd_spirv_can_replicate(spirv, operands, count))
-	{
-		skd_spirv_require(spirv, SKD_GEN_EXT_REPLICATED);
-		return skd_spirv_op(spirv, SKD_SPV_OP_COMPOSITE_CONSTRUCT_REPLICATE, id, operands, 1);
+	} else if (opcode == SKD_IR_CONSTRUCT) {
+		return skd_spirv_construct(spirv, id, operands, count, count == skd_type_length(type));
 	}
 	return skd_spirv_decorate_math(spirv, code, skd_spirv_op(spirv, code, id, operands, count));
+}
+
+static SKDUint32 skd_spirv_constant_data(SKDSPIRV* spirv, const SKDType* type, SKDIRImms data,
+                                         SKDLength* cursor)
+{
+	const SKDType* const elem = skd_type_elem(type);
+	if (!spirv->base.options->vk_shader_constant_data || !spirv->environment->vulkan || !elem) {
+		return 0;
+	}
+	const SKDType* const under = skd_type_underlying(elem);
+	if (under->kind != SKD_TYPE_KIND_SCALAR) {
+		return 0;
+	}
+	const SKDScalarType scalar = skd_type_scalar_of(under);
+	if (scalar.kind != SKD_SCALAR_KIND_SINT && scalar.kind != SKD_SCALAR_KIND_UINT) {
+		return 0;
+	}
+	const SKDLength count = skd_type_length(type);
+	const SKDLength n_words = (count * scalar.bits + 31) / 32;
+	if (count == 0 || n_words + 2 >= SKD_SPIRV_WORD_LIMIT) {
+		return 0;
+	}
+	const SKDUint64 mask = scalar.bits == 64 ? ~0ull : (1ull << scalar.bits) - 1;
+	const SKDUint64 first = skd_slice_load(data, *cursor) & mask;
+	SKDBool same = true;
+	for (SKDLength i = 1; i < count; i++) {
+		if ((skd_slice_load(data, *cursor + i) & mask) != first) {
+			same = false;
+			break;
+		}
+	}
+	if (same && (first == 0 || (count > 1 && spirv->base.options->vk_shader_replicated_composites))) {
+		return 0;
+	}
+	SKDArena* const scratch = skd_spirv_acquire(spirv);
+	SKDUint32* const words = skd_spirv_alloc_ids(spirv, scratch, n_words + 2);
+	words[0] = skd_spirv_type(spirv, type, SKD_SPV_NO_LAYOUT);
+	const SKDUint32 id = words[1] = skd_spirv_id(spirv);
+	for (SKDLength i = 0; i < count; i++) {
+		const SKDUint64 value = skd_slice_load(data, (*cursor)++) & mask;
+		if (scalar.bits == 64) {
+			words[2 + i * 2] = (SKDUint32)value;
+			words[2 + i * 2 + 1] = (SKDUint32)(value >> 32);
+		} else {
+			const SKDLength bit = i * scalar.bits;
+			words[2 + bit / 32] |= (SKDUint32)value << (bit % 32);
+		}
+	}
+	skd_spirv_require(spirv, SKD_GEN_EXT_CONSTANT_DATA);
+	skd_spirv_emit(spirv, SKD_SPIRV_GLOBALS, SKD_SPV_OP_CONSTANT_DATA, words, n_words + 2);
+	skd_spirv_release(spirv, scratch);
+	return id;
 }
 
 // Rebuild the flat data of a constant global into one composite. Every scalar is listed in order
@@ -1508,25 +1574,18 @@ static SKDUint32 skd_spirv_initializer(SKDSPIRV* spirv, const SKDType* type, SKD
 		const SKDScalarType scalar = skd_type_scalar_of(type);
 		return skd_spirv_imm(spirv, scalar, skd_slice_load(data, (*cursor)++));
 	}
+	const SKDUint32 packed = skd_spirv_constant_data(spirv, type, data, cursor);
+	if (packed != 0) {
+		return packed;
+	}
 	const SKDLength count = skd_type_length(type);
+	const SKDUint32 type_id = skd_spirv_type(spirv, type, SKD_SPV_NO_LAYOUT);
 	SKDArena* const scratch = skd_spirv_acquire(spirv);
-	SKDUint32* const parts = skd_spirv_alloc_ids(spirv, scratch, count + 2);
-	parts[0] = skd_spirv_type(spirv, type, SKD_SPV_NO_LAYOUT);
+	SKDUint32* const parts = skd_spirv_alloc_ids(spirv, scratch, count);
 	for (SKDLength i = 0; i < count; i++) {
-		parts[i + 2] = skd_spirv_initializer(spirv, skd_type_member(type, i), data, cursor);
+		parts[i] = skd_spirv_initializer(spirv, skd_type_member(type, i), data, cursor);
 	}
-	if (skd_spirv_all_null(spirv, parts + 2, count)) {
-		const SKDUint32 result_type = parts[0];
-		skd_spirv_release(spirv, scratch);
-		return skd_spirv_intern_constant(spirv, SKD_SPV_OP_CONSTANT_NULL, &result_type, 1);
-	} else if (skd_spirv_can_replicate(spirv, parts + 2, count)) {
-		const SKDUint32 words[2] = { parts[0], parts[2] };
-		skd_spirv_require(spirv, SKD_GEN_EXT_REPLICATED);
-		skd_spirv_release(spirv, scratch);
-		return skd_spirv_intern_constant(spirv, SKD_SPV_OP_CONSTANT_COMPOSITE_REPLICATE, words, 2);
-	}
-	const SKDUint32 id = parts[1] = skd_spirv_id(spirv);
-	skd_spirv_emit(spirv, SKD_SPIRV_GLOBALS, SKD_SPV_OP_CONSTANT_COMPOSITE, parts, count + 2);
+	const SKDUint32 id = skd_spirv_constant_composite(spirv, type_id, parts, count);
 	skd_spirv_release(spirv, scratch);
 	return id;
 }

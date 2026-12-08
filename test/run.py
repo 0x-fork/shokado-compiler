@@ -2349,6 +2349,13 @@ def spirv_replicated():
 	plain_dis = expect(spirv_dis(plain))
 	plain_dis.has(r'OpConstantNull %_arr_float_uint_70000')
 	plain_dis.lacks(r'ReplicatedCompositesEXT')
+	packed = spirv(work('packed.spv'), 'vulkan1.3', '--vk-shader-constant-data',
+		'--entry=packed', sbc)
+	packed_dis = expect(spirv_dis(packed))
+	packed_dis.has(r'OpCapability ConstantDataKHR')
+	packed_dis.has(r'OpExtension "SPV_KHR_constant_data"')
+	packed_dis.count(r'OpConstantDataKHR ', 4)
+	packed_dis.lacks(r'OpConstantComposite ')
 
 
 @test

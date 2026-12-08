@@ -71,5 +71,6 @@ SKD(SAMPLE_MASK,         "GL_OES_sample_variables",                       1, "",
 SKD(SAMPLE_INTERPOLATE,  "GL_OES_shader_multisample_interpolation",       1, "",                                     35,   0,   "")
 SKD(CONSERVATIVE_DEPTH,  "GL_EXT_conservative_depth",                     1, "",                                     1,    0,   "")
 SKD(REPLICATED,          "",                                              0, "SPV_EXT_replicated_composites",        6024, 0,   "")
+SKD(CONSTANT_DATA,       "",                                              0, "SPV_KHR_constant_data",                5146, 0,   "")
 
 #undef SKD
