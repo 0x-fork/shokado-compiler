@@ -270,6 +270,7 @@ struct SKDSPIRV {
 	SKDVec(SKDSPIRVKey)               keys;                              // backed by a scratch arena of the context
 	SKDTable                          key_ids;                           // backed by a scratch arena of the context
 	SKDTable                          global_of;                         // global of each variable in variable_of, by its ID, backed by a scratch arena of the context
+	SKDSet(SKDUint64)                 nulls;                             // IDs of zero-bit constants, backed by a scratch arena of the context
 	SKDMap(SKDUint64, SKDSPIRVStruct) structs;                           // backed by a scratch arena of the context
 	SKDVec(SKDSPIRVValue)             values;                            // one per value of the function being written, backed by a scratch arena of the context
 	SKDVec(SKDBool)                   constants;                         // one per value, true for a constant of the module, backed by a scratch arena of the context
@@ -508,7 +509,16 @@ static SKDUint32 skd_spirv_intern_type(SKDSPIRV* spirv, SKDUint32 opcode, const 
 static SKDUint32 skd_spirv_intern_constant(SKDSPIRV* spirv, SKDUint32 opcode,
                                            const SKDUint32* operands, SKDLength count)
 {
-	return skd_spirv_intern(spirv, SKD_SPV_NO_LAYOUT, opcode, operands, count, true);
+	const SKDUint32 id = skd_spirv_intern(spirv, SKD_SPV_NO_LAYOUT, opcode, operands, count, true);
+	const SKDBool zero = opcode == SKD_SPV_OP_CONSTANT_FALSE
+	                  || opcode == SKD_SPV_OP_CONSTANT_NULL
+	                  || (opcode == SKD_SPV_OP_CONSTANT && operands[1] == 0
+	                      && (count < 3 || operands[2] == 0));
+	if (zero) {
+		const SKDUint64 key = id;
+		skd_set_insert(spirv->base.ctx, skd_u64, &spirv->nulls, key);
+	}
+	return id;
 }
 
 static SKDUint32 skd_spirv_int(SKDSPIRV* spirv, SKDUint32 bits, SKDBool sign) {
@@ -954,6 +964,20 @@ static SKDUint32 skd_spirv_local(SKDSPIRV* spirv, SKDUint32 pointee) {
 	return id;
 }
 
+static SKDBool skd_spirv_all_null(const SKDSPIRV* spirv, const SKDUint32* parts, SKDLength count) {
+	if (count == 0) {
+		return false;
+	}
+	for (SKDLength i = 0; i < count; i++) {
+		const SKDUint64 key = parts[i];
+		SKDUint32 at = 0;
+		if (!skd_set_find(skd_u64, &spirv->nulls, key, &at)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 static SKDBool skd_spirv_can_replicate(const SKDSPIRV* spirv, const SKDUint32* parts,
                                        SKDLength count)
 {
@@ -973,7 +997,9 @@ static SKDBool skd_spirv_can_replicate(const SKDSPIRV* spirv, const SKDUint32* p
 static SKDUint32 skd_spirv_constant_composite(SKDSPIRV* spirv, SKDUint32 type,
                                               const SKDUint32* parts, SKDLength count)
 {
-	if (skd_spirv_can_replicate(spirv, parts, count)) {
+	if (skd_spirv_all_null(spirv, parts, count)) {
+		return skd_spirv_intern_constant(spirv, SKD_SPV_OP_CONSTANT_NULL, &type, 1);
+	} else if (skd_spirv_can_replicate(spirv, parts, count)) {
 		const SKDUint32 words[2] = { type, parts[0] };
 		skd_spirv_require(spirv, SKD_GEN_EXT_REPLICATED);
 		return skd_spirv_intern_constant(spirv, SKD_SPV_OP_CONSTANT_COMPOSITE_REPLICATE, words, 2);
@@ -1489,7 +1515,11 @@ static SKDUint32 skd_spirv_initializer(SKDSPIRV* spirv, const SKDType* type, SKD
 	for (SKDLength i = 0; i < count; i++) {
 		parts[i + 2] = skd_spirv_initializer(spirv, skd_type_member(type, i), data, cursor);
 	}
-	if (skd_spirv_can_replicate(spirv, parts + 2, count)) {
+	if (skd_spirv_all_null(spirv, parts + 2, count)) {
+		const SKDUint32 result_type = parts[0];
+		skd_spirv_release(spirv, scratch);
+		return skd_spirv_intern_constant(spirv, SKD_SPV_OP_CONSTANT_NULL, &result_type, 1);
+	} else if (skd_spirv_can_replicate(spirv, parts + 2, count)) {
 		const SKDUint32 words[2] = { parts[0], parts[2] };
 		skd_spirv_require(spirv, SKD_GEN_EXT_REPLICATED);
 		skd_spirv_release(spirv, scratch);
@@ -3094,7 +3124,7 @@ static void skd_spirv_write(SKDSPIRV* spirv, SKDStream* stream) {
 }
 
 #define SKD_SPIRV_SCRATCH(o, V, H, M, S) \
-	H(o, key_ids) H(o, global_of) M(o, structs, 64) V(o, key_words, SKDUint32, 1024) \
+	H(o, key_ids) H(o, global_of) S(o, nulls, 32) M(o, structs, 64) V(o, key_words, SKDUint32, 1024) \
 	V(o, keys, SKDSPIRVKey, 256) V(o, values, SKDSPIRVValue, 256) V(o, indexes, SKDSPIRVIndex, 64) \
 	V(o, functions, SKDUint32, 16) V(o, callees, SKDUint32, 16) V(o, interfaces, SKDUint32, 16) \
 	V(o, globals, SKDUint32, 16) V(o, selections, SKDSPIRVSelection, 16) \

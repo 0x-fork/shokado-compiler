@@ -2342,8 +2342,13 @@ def spirv_replicated():
 	dis = expect(spirv_dis(out))
 	dis.has(r'OpCapability ReplicatedCompositesEXT')
 	dis.has(r'OpExtension "SPV_EXT_replicated_composites"')
-	dis.has(r'OpConstantCompositeReplicateEXT')
+	dis.has(r'OpConstantNull %_arr_float_uint_70000')
+	dis.has(r'OpConstantCompositeReplicateEXT %_arr_float_uint_70000')
 	dis.has(r'OpCompositeConstructReplicateEXT')
+	plain = spirv(work('nulls.spv'), 'vulkan1.3', '--entry=nulls', sbc)
+	plain_dis = expect(spirv_dis(plain))
+	plain_dis.has(r'OpConstantNull %_arr_float_uint_70000')
+	plain_dis.lacks(r'ReplicatedCompositesEXT')
 
 
 @test
