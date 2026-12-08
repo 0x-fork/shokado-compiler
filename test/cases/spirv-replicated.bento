@@ -1,0 +1,22 @@
+// Replicated composite constants and constructs under VK_EXT_shader_replicated_composites.
+
+const BIG = [array; 70000]f32 { 0..<70000 = 1.5 };
+
+struct Data {
+	[[storage(0)]] out: [array; _]f32,
+}
+
+[[stage(.Compute), workgroup_size(4)]]
+fn main(d: Data) {
+	let s = d.out[0];
+	let idx = (s as u32) % 70000;
+	let v = f32x4 { s, s, s, s };
+	let c = f32x4 { 2.0, 2.0, 2.0, 2.0 };
+	let pair = f32x2 { s, s + 1.0 };
+	let joined = f32x4 { ...pair, ...pair };
+	let res = v * s + c + joined + BIG[idx];
+	d.out[1] = res.x;
+	d.out[2] = res.y;
+	d.out[3] = res.z;
+	d.out[4] = res.w;
+}

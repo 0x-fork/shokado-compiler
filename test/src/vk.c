@@ -131,10 +131,11 @@ struct VKTexture {
 };
 
 struct VKFeatures {
-	VkPhysicalDeviceShaderAtomicFloatFeaturesEXT    atomic_float;
-	VkPhysicalDeviceShaderAtomicFloat2FeaturesEXT   atomic_float2;
-	VkPhysicalDeviceShaderSubgroupRotateFeaturesKHR subgroup_rotate;
-	VkPhysicalDeviceVulkan12Features                vulkan12;
+	VkPhysicalDeviceShaderAtomicFloatFeaturesEXT          atomic_float;
+	VkPhysicalDeviceShaderAtomicFloat2FeaturesEXT         atomic_float2;
+	VkPhysicalDeviceShaderSubgroupRotateFeaturesKHR       subgroup_rotate;
+	VkPhysicalDeviceShaderReplicatedCompositesFeaturesEXT replicated;
+	VkPhysicalDeviceVulkan12Features                      vulkan12;
 };
 
 struct VKProgram {
@@ -309,7 +310,8 @@ static void* vk_chain(SKDBool has, void* feature, void* tail) {
 }
 
 static void* vk_chain_features(VKFeatures* features, const SKDBool* known, void* tail) {
-	void* const rotate = vk_chain(known[2], &features->subgroup_rotate, tail);
+	void* const replicated = vk_chain(known[4], &features->replicated, tail);
+	void* const rotate = vk_chain(known[2], &features->subgroup_rotate, replicated);
 	void* const float2 = vk_chain(known[1], &features->atomic_float2, rotate);
 	features->vulkan12.pNext = vk_chain(known[0], &features->atomic_float, float2);
 	return &features->vulkan12;
@@ -327,14 +329,17 @@ static void* vk_enable_features(VKDevice* vk, VKFeatures* features, SKDGenOption
 		VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_FLOAT_2_FEATURES_EXT;
 	features->subgroup_rotate.sType =
 		VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_SUBGROUP_ROTATE_FEATURES_KHR;
+	features->replicated.sType =
+		VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_REPLICATED_COMPOSITES_FEATURES_EXT;
 	features->vulkan12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
 	vk->EnumerateDeviceExtensionProperties(vk->physical, SKD_NULLPTR, &n_have, have);
-	const char* const names[4] = {
+	const char* const names[5] = {
 		VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME, VK_EXT_SHADER_ATOMIC_FLOAT_2_EXTENSION_NAME,
-		VK_KHR_SHADER_SUBGROUP_ROTATE_EXTENSION_NAME, VK_EXT_SHADER_VIEWPORT_INDEX_LAYER_EXTENSION_NAME
+		VK_KHR_SHADER_SUBGROUP_ROTATE_EXTENSION_NAME, VK_EXT_SHADER_VIEWPORT_INDEX_LAYER_EXTENSION_NAME,
+		VK_EXT_SHADER_REPLICATED_COMPOSITES_EXTENSION_NAME
 	};
-	SKDBool known[4];
-	for (SKDUint32 i = 0; i < 4; i++) {
+	SKDBool known[5];
+	for (SKDUint32 i = 0; i < 5; i++) {
 		known[i] = vk_has_extension(have, n_have, names[i]);
 		extensions[*n_extensions] = names[i];
 		*n_extensions += known[i];
@@ -350,6 +355,8 @@ static void* vk_enable_features(VKDevice* vk, VKFeatures* features, SKDGenOption
 	options->vk_shader_atomic_int64 = features->vulkan12.shaderBufferInt64Atomics
 	                               && features->vulkan12.shaderSharedInt64Atomics;
 	options->vk_shader_subgroup_rotate = features->subgroup_rotate.shaderSubgroupRotate != VK_FALSE;
+	options->vk_shader_replicated_composites =
+		features->replicated.shaderReplicatedComposites != VK_FALSE;
 	options->vk_scalar_block_layout = features->vulkan12.scalarBlockLayout != VK_FALSE;
 	options->vk_uniform_buffer_standard_layout =
 		features->vulkan12.uniformBufferStandardLayout != VK_FALSE;
@@ -364,7 +371,7 @@ static void* vk_enable_features(VKDevice* vk, VKFeatures* features, SKDGenOption
 
 static SKDBool vk_create_device(VKDevice* vk, SKDGenOptions* options) {
 	const float priority = 1.0f;
-	const char* extensions[6] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+	const char* extensions[8] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
 	SKDUint32 n_extensions = 1;
 	VKFeatures features;
 	VkPhysicalDeviceMaintenance9FeaturesKHR maintenance9 = {

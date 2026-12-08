@@ -20,6 +20,7 @@ SKD(vk_shader_atomic_int64,            1, NONE)       // VK_KHR_shader_atomic_in
 SKD(vk_shader_subgroup_rotate,         1, SIMDROTATE) // VK_KHR_shader_subgroup_rotate, core in Vulkan 1.4, which is otherwise emulated with shuffles
 SKD(vk_scalar_block_layout,            1, NONE)       // scalarBlockLayout of VK_EXT_scalar_block_layout, core in Vulkan 1.2, for scalar buffers
 SKD(vk_uniform_buffer_standard_layout, 1, NONE)       // uniformBufferStandardLayout of VK_KHR_uniform_buffer_standard_layout, core in Vulkan 1.2, for std430 constant buffers
+SKD(vk_shader_replicated_composites,   1, NONE)       // VK_EXT_shader_replicated_composites, for replicated composite constants and constructs
 
 SKD(gl_demote_to_helper_invocation,    0, DEMOTE)     // GL_EXT_demote_to_helper_invocation, which is otherwise emulated
 SKD(gl_integer_dot_product,            0, DOTS)       // GL_EXT_integer_dot_product

@@ -2333,6 +2333,20 @@ def width_extensions():
 
 
 @test
+def spirv_replicated():
+	if not found('spirv-val') or not found('spirv-dis'):
+		return
+	sbc = compile('spirv-replicated', '--opt', name='rep')
+	out = spirv(work('replicated.spv'), 'vulkan1.3', '--vk-shader-replicated-composites',
+		'--entry=main', sbc)
+	dis = expect(spirv_dis(out))
+	dis.has(r'OpCapability ReplicatedCompositesEXT')
+	dis.has(r'OpExtension "SPV_EXT_replicated_composites"')
+	dis.has(r'OpConstantCompositeReplicateEXT')
+	dis.has(r'OpCompositeConstructReplicateEXT')
+
+
+@test
 def invariant():
 	for opt in RAW_AND_OPT:
 		sbc = compile('invariant', *opt, name='opt' if opt else 'raw')
